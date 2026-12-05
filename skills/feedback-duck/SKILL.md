@@ -55,7 +55,7 @@ Ask the user: "Do you already have a deployed Feedback Duck Worker? If yes, send
 
 ## Rules
 
-- **Do not pin versions from memory.** Find the latest SDK tag with `git ls-remote --tags https://github.com/FeedbackDuck/sdk`. Use that tag in place of `v1.1.0` (and the version without "v" in place of `1.1.0`) in the snippets below.
+- **Do not pin versions from memory.** Find the latest SDK tag with `git ls-remote --tags https://github.com/FeedbackDuck/sdk`. Use that tag in place of `v2.0.0` (and the version without "v" in place of `2.0.0`) in the snippets below.
 - **Never read or print secrets.** Do not open, print, or copy `.env`, `.dev.vars`, the `.pem` key file, or any token. Pipe the key file straight into `wrangler secret put`.
 - **Never commit secrets.** Do not commit `.env`, `.dev.vars`, or any `.pem` file.
 - **Keep the Worker fork private.** `apps.json` lists the user's repositories.
@@ -216,7 +216,7 @@ targets:
 Call `FeedbackDuck.configure` once at launch, for example in the `App` initializer. Add `.feedbackDuck()` to the root view. The modifier installs the floating bubble, the shake trigger, and the presenter.
 
 ```swift
-// Package URL: https://github.com/FeedbackDuck/sdk (1.1.0)
+// Package URL: https://github.com/FeedbackDuck/sdk (2.0.0)
 import FeedbackDuck
 
 let endpoint = URL(
@@ -245,7 +245,7 @@ Use the latest tag from the Rules section:
 
 ```bash
 git submodule add https://github.com/FeedbackDuck/sdk feedback-duck-sdk
-git -C feedback-duck-sdk checkout v1.1.0
+git -C feedback-duck-sdk checkout v2.0.0
 ```
 
 CI checkouts must fetch submodules (for GitHub Actions: `submodules: recursive` in `actions/checkout`).
@@ -258,7 +258,7 @@ includeBuild("feedback-duck-sdk/android")
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.eslamx.feedbackduck:sdk:1.1.0")
+    implementation("com.eslamx.feedbackduck:sdk:2.0.0")
 }
 ```
 
@@ -268,7 +268,7 @@ Call `FeedbackDuck.configure` in `Application.onCreate`. If the app has no `Appl
 
 ```kotlin
 // settings.gradle.kts: includeBuild("feedback-duck-sdk/android")
-// dependency: implementation("com.eslamx.feedbackduck:sdk:1.1.0")
+// dependency: implementation("com.eslamx.feedbackduck:sdk:2.0.0")
 val config = FeedbackDuckConfig(
   appId = "my-app-android",
   appName = "My App",
@@ -336,8 +336,6 @@ val config = FeedbackDuckConfig(
 | `bubbleBottomInset` | CGFloat / Dp | `100` | Keeps the snapped floating bubble above bottom host app controls. |
 | `branding` | Bool | `true` | Controls only the 'Sent with Feedback Duck' footer line inside the form. |
 | `theme` | FeedbackDuckTheme | `.default` | Custom light and dark color tokens, card radii, and font overrides. |
-| `isPublicRepo` | Bool | `false` | **Deprecated.** Use `publicRepo`. |
-| `screenshots` | Bool | `true` | **Deprecated.** Use `fields.screenshot`. |
 
 ## Verify
 
@@ -350,7 +348,7 @@ val config = FeedbackDuckConfig(
 
 Tell the user to do these steps. You cannot do them.
 
-- When `screenshots` is `true` (the default), add **Photos** (optional, user-initiated) to the App Store privacy form and to the Google Play Data safety form.
+- When `fields.screenshot` is `optional` or `required` (the default), add **Photos** (optional, user-initiated) to the App Store privacy form and to the Google Play Data safety form.
 - State on the app privacy page that Feedback Duck stores attached screenshots in Cloudflare R2 for 180 days.
 
 ## Fallback links

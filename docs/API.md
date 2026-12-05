@@ -1,6 +1,6 @@
 # Feedback Duck SDK — API Contract (iOS + Android)
 
-- **Version:** 1.1.0
+- **Version:** 2.0.0
 - **Status:** Locked before parallel work (`qa.parity-contract-before-parallel-workers`)
 - **Wire and behavior rules:** contract v1 (`contract/feedback.v1.schema.json`). This file adds the public API, the UI, and the triggers.
 - **Shared test vectors:** `contract/vectors.json`. Both platforms load this file in unit tests. A vector that fails on one platform is a parity bug.
@@ -40,8 +40,6 @@ Setters: `setBubbleEnabled(Bool)`, `setShakeEnabled(Bool)`. Each setter persists
 | `bubbleBottomInset` | points / dp | `100` | The bubble never enters this band at the bottom (host bottom buttons) |
 | `branding` | Bool | `true` | Hides only the form footer line |
 | `theme` | `FeedbackDuckTheme` | `.default` | Section 4 |
-| `isPublicRepo` | Bool | `false` | **Deprecated.** Use `publicRepo`. `true` still means public with no slug. |
-| `screenshots` | Bool | `true` | **Deprecated.** Use `fields.screenshot`. `false` maps to `.off`. |
 
 An invalid endpoint never crashes the host app. The SDK logs one clear error
 and disables itself. No bubble, shake, send, or draft retry runs. Reconfigure
@@ -65,8 +63,6 @@ Beta build: iOS `AppTransaction.shared` verified with `environment` `.sandbox` (
   on. If no capture exists, the check does nothing.
 - A public repo forces `email` and `screenshot` to `off` and `markup` to false.
 
-Deprecated aliases: `screenshots: Bool` maps to `fields.screenshot` and
-`branding: Bool` keeps its footer behavior.
 
 ### 2.2 Types
 
@@ -87,10 +83,14 @@ bundled. Quack A (`open`) plays when the form opens. Quack B (`sent`) plays
 after a successful send. A nil source disables that one sound. A file or
 resource that fails to load never crashes the app.
 
-- iOS uses `AVAudioSession` category `.ambient`. The silent switch mutes the
-  quack. The quack mixes with other audio.
-- Android plays only when the ringer mode is `RINGER_MODE_NORMAL`. It uses
-  `AudioAttributes.USAGE_ASSISTANCE_SONIFICATION`.
+- Quack A plays only when the user opens the form: a bubble tap or a shake.
+  A programmatic `present()` is silent.
+- A quack plays only after the UI starts. A failed presentation is silent.
+- iOS uses System Sound Services. It changes no audio session, mixes with other
+  audio, and obeys the silent switch.
+- Android plays only when the ringer mode is `RINGER_MODE_NORMAL`. It uses a
+  `SoundPool` with `USAGE_ASSISTANCE_SONIFICATION`, loads in the background,
+  and releases on teardown.
 - Sources: iOS `.bundled` or `.file(URL)`. Android `Bundled`,
   `Resource(resId)`, or `UriSource(uri)`.
 - Sources and licenses: `sounds/LICENSES.md`.
@@ -109,14 +109,17 @@ key. `{app}` becomes `appName`.
 
 ### 2.5 Public repositories
 
-A public repo is `publicRepo != nil` or deprecated `isPublicRepo == true`.
+A public repo is `publicRepo != nil`.
 
 - The Form hides the email field.
 - The Preview shows `feedback.preview.public`: "This will be posted publicly
   on GitHub. Do not include private data."
 - The report strips email and screenshot, as in contract v1.
 
-When a slug is present, the Preview also shows a secondary link
+The slug must match `owner/name`, with ASCII letters, digits, `.`, `_`, or `-`
+in each part and no `.` or `..` part. An invalid slug shows no own-account link.
+
+When a slug is valid, the Preview also shows a secondary link
 `feedback.preview.github_link`. It opens
 `https://github.com/<slug>/issues/new` in the browser with the title, message,
 and diagnostics table prefilled. The link notes that the screenshot is not
@@ -128,8 +131,9 @@ Title rule, same as the Worker: use `title` when it is not blank. Else use
 The SDK trims the body so the full URL stays under 8000 bytes. It keeps the
 diagnostics table and cuts the message from the end.
 
-The Result page shows `feedback.result.view_on_github` when a delivered
-response contains `issueUrl`.
+The Result page shows `feedback.result.view_on_github` only when a delivered
+response contains a trusted `issueUrl`: scheme `https` and host exactly
+`github.com` (case-insensitive). Any other URL is hidden.
 
 ### 2.6 Shared prefilled URL vectors
 
@@ -145,8 +149,8 @@ Presentation:
 
 | Page | Content | Primary button | Other |
 | :--- | :--- | :--- | :--- |
-| Form | Back/close icon top start. Title "Send feedback". Lead. Waiting-draft panel (only when a draft exists). Segmented Bug / Idea / Other. Title (optional). What happened? (multiline). Email (optional) unless `isPublicRepo`. Inline validation hint under the failing field | Preview (disabled while message is empty after trim) | |
-| Preview | Title "Preview". Lead. Panel 1: type label (small caps), title, message, email. Panel 2 "Also sent": Phone system, App version (`appVersion (build)`), Language. Note line (private) or public warning (`isPublicRepo`). Public repos with a slug also show the own-account GitHub link. | Send (shows progress, disabled while sending) | Back |
+| Form | Back/close icon top start. Title "Send feedback". Lead. Waiting-draft panel (only when a draft exists). Segmented Bug / Idea / Other. Title (optional). What happened? (multiline). Email (optional) unless `publicRepo`. Inline validation hint under the failing field | Preview (disabled while message is empty after trim) | |
+| Preview | Title "Preview". Lead. Panel 1: type label (small caps), title, message, email. Panel 2 "Also sent": Phone system, App version (`appVersion (build)`), Language. Note line (private) or public warning (`publicRepo`). Public repos with a slug also show the own-account GitHub link. | Send (shows progress, disabled while sending) | Back |
 | Result | Icon in an inset square, title, body. One per result kind (section 5) | Done (closes) | Secondary per section 5 |
 
 Waiting-draft panel: "One note is waiting", the draft title or the first 40 code points of its message in quotes, then "Not sent yet." Buttons Send now (primary) and Discard (secondary). Send now opens Result with the new result. Discard clears the draft after no confirmation (it is the user's own text and the panel already shows it).
@@ -294,8 +298,7 @@ Visual spec approved for the screenshots feature. These rules win over earlier s
 
 ### 9.1 Config and wire
 - Config field `fields.screenshot: FeedbackDuckFieldMode`, default `optional`.
-  Deprecated `screenshots: Bool` maps to it. `.off`, a public repo, or
-  `screenshots == false` turns the feature off: no capture, no row.
+  `.off` or a public repo turns the feature off: no capture, no row.
 - Request: optional top-level `screenshot` = standard base64 (RFC 4648, `=` padding, no line breaks) of one JPEG. Send the key only when the user attached a screenshot.
 - Limits: decoded JPEG 1 to 460800 bytes, each side 1 to 2048 px. The 16384-byte body rule applies to the JSON body WITHOUT the `screenshot` key (the old text rules stay exactly the same). A JPEG over 460800 bytes → validation error `screenshotTooLarge` (the encoder in 9.4 prevents it).
 - Request timeout: 30 s when the body has a screenshot, else the old 8 s.

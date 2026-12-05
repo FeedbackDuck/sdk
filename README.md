@@ -42,7 +42,7 @@ Run `./scripts/sync-skill.sh` before each release to update it.
 
 ### iOS (Swift Package Manager)
 
-Add the package by URL in Xcode. Use the package from version `1.1.0`.
+Add the package by URL in Xcode. Use the package from version `2.0.0`.
 
 ```
 https://github.com/FeedbackDuck/sdk
@@ -50,11 +50,11 @@ https://github.com/FeedbackDuck/sdk
 
 ### Android (Gradle composite build)
 
-Add the SDK as a git submodule and check out tag `v1.1.0`.
+Add the SDK as a git submodule and check out tag `v2.0.0`.
 
 ```bash
 git submodule add https://github.com/FeedbackDuck/sdk feedback-duck-sdk
-git -C feedback-duck-sdk checkout v1.1.0
+git -C feedback-duck-sdk checkout v2.0.0
 ```
 
 Include the build in your `settings.gradle.kts`.
@@ -67,7 +67,7 @@ Add the dependency in your module `build.gradle.kts`.
 
 ```kotlin
 dependencies {
-    implementation("com.eslamx.feedbackduck:sdk:1.1.0")
+    implementation("com.eslamx.feedbackduck:sdk:2.0.0")
 }
 ```
 
@@ -85,7 +85,7 @@ Maven Central coordinates come later.
 
 The Gradle module is now `:sdk`. It was `:feedbackduck`.
 
-- Change your dependency to `com.eslamx.feedbackduck:sdk:1.1.0`.
+- Change your dependency to `com.eslamx.feedbackduck:sdk:2.0.0`.
 - Pass `endpoint` in `FeedbackDuckConfig`. The endpoint is now required.
 
 ## Configure
@@ -137,9 +137,8 @@ FeedbackDuckHost {
 
 ## Customize
 
-The config has four groups with the same names on iOS and Android: `fields`,
-`types`, `sounds`, and `strings`. The old flat flags still work. They are
-deprecated aliases.
+The config has grouped options with the same names on iOS and Android:
+`fields`, `types`, `sounds`, `strings`, and `theme`. There are no flat flags.
 
 ### Fields
 
@@ -197,11 +196,12 @@ types = listOf(
 
 ### Sounds
 
-Two CC0 quacks ship with the SDK. Quack A plays when the form opens. Quack B
-plays after a successful send. The iOS `AVAudioSession` category is `.ambient`,
-so the silent switch mutes the sound. Android plays only when the ringer mode
-is normal. Pass `nil` or `null` to disable one sound. A custom file never
-crashes the app.
+Two CC0 quacks ship with the SDK. Quack A plays only when the user opens the
+form with a bubble tap or a shake. A programmatic `present()` is silent. Quack
+B plays after a successful send. iOS uses System Sound Services, which changes
+no audio session and obeys the silent switch. Android plays only when the
+ringer mode is normal. Pass `nil` or `null` to disable one sound. A custom file
+never crashes the app.
 
 ```swift
 sounds: FeedbackDuckSounds(
@@ -223,7 +223,7 @@ sounds = FeedbackDuckSounds(
 
 One key set is used on both platforms. Lookup order is: the app `strings`
 override map, the app localized resource with the same key, then the SDK
-default. Android gets the override map in v1.1.0.
+default.
 
 ```swift
 strings: ["feedback.row.title": "Send a note to {app}"]
