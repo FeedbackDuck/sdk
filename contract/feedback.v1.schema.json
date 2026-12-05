@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://feedbackduck.eslamx.com/contract/feedback.v1.schema.json",
+  "title": "Feedback Duck request v1",
+  "description": "Request body for POST /v1/feedback. This schema mirrors src/contract.ts. The server rejects unknown keys at the top level and in diagnostics. The server trims message before it checks the 1 to 5000 character limit, so leading and trailing whitespace does not count.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "appId", "reportId", "installId", "type", "message", "diagnostics"],
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "Contract version. Must be 1."
+    },
+    "appId": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9-]+$",
+      "description": "Public allowlist key from apps.json."
+    },
+    "reportId": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+      "description": "UUID v4. Generate one per report. The server pattern is case-insensitive."
+    },
+    "installId": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Random 16 bytes in base64url form (22 characters). It is a rate-limit key only. The server never writes it to the issue."
+    },
+    "type": {
+      "enum": ["bug", "idea", "other"],
+      "description": "Feedback type."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "Optional. The server builds a title from message when this is absent."
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 5000,
+      "description": "Required. The server trims the value first and then checks the 1 to 5000 character limit."
+    },
+    "email": {
+      "type": "string",
+      "maxLength": 254,
+      "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+      "description": "Optional contact address. The server keeps it only for private repos."
+    },
+    "screenshot": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "contentMediaType": "image/jpeg",
+      "maxLength": 614400,
+      "description": "Optional JPEG screenshot in standard base64 (max 460800 decoded bytes, 1 to 2048 px per side). Kept only for private repos."
+    },
+    "diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "osVersion", "appVersion", "build", "locale"],
+      "properties": {
+        "platform": {
+          "enum": ["ios", "android", "web", "macos", "windows", "linux", "cli"]
+        },
+        "osVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "appVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "build": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "locale": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 35
+        }
+      }
+    }
+  }
+}

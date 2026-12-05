@@ -1,0 +1,11 @@
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+*.xcodeproj/xcuserdata/
+android/.gradle/
+android/build/
+android/**/build/
+android/local.properties
+.idea/
+android/.kotlin/

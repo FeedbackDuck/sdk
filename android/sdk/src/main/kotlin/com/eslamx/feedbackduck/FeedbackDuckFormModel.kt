@@ -1,0 +1,910 @@
+package com.eslamx.feedbackduck
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import java.util.Base64
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+internal enum class FeedbackDuckScreen {
+    Form,
+    Editor,
+    Preview,
+    Result,
+}
+
+internal enum class FeedbackFormFieldError {
+    MESSAGE_EMPTY,
+    MESSAGE_TOO_LONG,
+    TITLE_TOO_LONG,
+    EMAIL_INVALID,
+    TOO_LARGE,
+    TITLE_INVALID,
+    MESSAGE_INVALID,
+    SCREENSHOT_INVALID,
+    SCREENSHOT_TOO_LARGE,
+    REJECTED,
+}
+
+internal data class FeedbackDuckPreviewUi(
+    val type: FeedbackType,
+    val title: String?,
+    val message: String,
+    val email: String?,
+    val diagnostics: FeedbackDiagnostics,
+    val isPublicRepo: Boolean,
+    val screenshotBitmap: Bitmap? = null,
+) {
+    val hasScreenshot: Boolean get() = screenshotBitmap != null
+}
+
+internal data class FeedbackDuckUiState(
+    val screen: FeedbackDuckScreen = FeedbackDuckScreen.Form,
+    val type: FeedbackType = FeedbackType.BUG,
+    val title: String = "",
+    val message: String = "",
+    val email: String = "",
+    val titleError: FeedbackFormFieldError? = null,
+    val messageError: FeedbackFormFieldError? = null,
+    val emailError: FeedbackFormFieldError? = null,
+    val screenshotError: FeedbackFormFieldError? = null,
+    val isPublicRepo: Boolean = false,
+    val branding: Boolean = true,
+    val appName: String = "",
+    val hasWaitingDraft: Boolean = false,
+    val waitingDraftLabel: String? = null,
+    val waitingDraftReportId: String? = null,
+    val isSending: Boolean = false,
+    val isDraftSaved: Boolean = true,
+    val unsavedMessage: String? = null,
+    val hasScreenshotCapture: Boolean = false,
+    val isScreenshotAttached: Boolean = false,
+    val canMarkupScreenshot: Boolean = false,
+    val screenshotThumbnail: Bitmap? = null,
+    val editorSourceBitmap: Bitmap? = null,
+    val editorMarks: List<ScreenshotMark> = emptyList(),
+    val editorTool: EditorTool = EditorTool.PEN,
+    val editorError: FeedbackFormFieldError? = null,
+    val isEncodingScreenshot: Boolean = false,
+    val preview: FeedbackDuckPreviewUi? = null,
+    val result: FeedbackDuckResult? = null,
+) {
+    val canPreview: Boolean
+        get() = message.trimFeedbackEdges().isNotEmpty()
+}
+
+internal data class FeedbackSendOutcome(
+    val report: FeedbackReport,
+    val result: FeedbackDuckResult,
+    val loadedAfter: FeedbackDuckDraftLoad,
+    val isDraftSaved: Boolean,
+)
+
+internal class FeedbackSendExecutor(
+    private val draftStore: FeedbackDuckDraftStore,
+    private val client: FeedbackDuckClient,
+    private val draftMutex: Mutex,
+    private val inFlightMutex: Mutex,
+    private val inFlightIds: MutableSet<String>,
+    private val onDraftStateChanged: (Boolean) -> Unit = {},
+    private val onInFlightStarted: (String) -> Unit = {},
+    private val onInFlightFinished: (String) -> Unit = {},
+) {
+    suspend fun executeSend(
+        report: FeedbackReport,
+        wasInitiallySaved: Boolean,
+    ): FeedbackSendOutcome? {
+        val requestId = report.reportId
+        val acquired = inFlightMutex.withLock {
+            inFlightIds.add(requestId)
+        }
+        if (!acquired) return null
+        onInFlightStarted(requestId)
+
+        return try {
+            val result = client.send(report)
+            val (loadedAfter, isDraftSaved) = draftMutex.withLock {
+                if (result is FeedbackDuckResult.Delivered) {
+                    draftStore.clearDraft(requestId)
+                    val after = draftStore.load()
+                    after to false
+                } else {
+                    val savedOnDisk = draftStore.recordAttemptIfMatching(
+                        reportId = requestId,
+                        retryable = result.isRetryable,
+                    )
+                    val after = draftStore.load()
+                    after to (savedOnDisk && wasInitiallySaved)
+                }
+            }
+            when (loadedAfter) {
+                is FeedbackDuckDraftLoad.Found -> onDraftStateChanged(true)
+                FeedbackDuckDraftLoad.Missing -> onDraftStateChanged(false)
+                FeedbackDuckDraftLoad.Unknown -> Unit
+            }
+            FeedbackSendOutcome(
+                report = report,
+                result = result,
+                loadedAfter = loadedAfter,
+                isDraftSaved = isDraftSaved,
+            )
+        } finally {
+            withContext(NonCancellable) {
+                inFlightMutex.withLock {
+                    inFlightIds.remove(requestId)
+                }
+                onInFlightFinished(requestId)
+            }
+        }
+    }
+}
+
+@Suppress("LongParameterList", "TooManyFunctions")
+internal class FeedbackDuckFormModel(
+    private val config: FeedbackDuckConfig,
+    private val draftStore: FeedbackDuckDraftStore,
+    private val client: FeedbackDuckClient,
+    private val diagnosticsProvider: () -> FeedbackDiagnostics,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val draftMutex: Mutex = Mutex(),
+    private val inFlightMutex: Mutex = Mutex(),
+    private val inFlightIds: MutableSet<String> = mutableSetOf(),
+    private val onDraftStateChanged: (Boolean) -> Unit = {},
+    private val onClearCapture: () -> Unit = {},
+    initialCapture: Bitmap? = null,
+    private val screenshotEncoder: (Bitmap, List<ScreenshotMark>) -> EncodedScreenshot? = { bitmap, marks ->
+        ScreenshotBitmapCodec.burnAndEncode(bitmap, marks)
+    },
+    private val sendExecutor: FeedbackSendExecutor = FeedbackSendExecutor(
+        draftStore = draftStore,
+        client = client,
+        draftMutex = draftMutex,
+        inFlightMutex = inFlightMutex,
+        inFlightIds = inFlightIds,
+        onDraftStateChanged = onDraftStateChanged,
+    ),
+) {
+    private val screenshotsEnabled = config.screenshots && !config.isPublicRepo
+    private val captureLock = Any()
+
+    @Volatile
+    private var formClosed: Boolean = false
+
+    @Volatile
+    private var sendCompleted: Boolean = false
+
+    @Volatile
+    private var originalCapture: Bitmap? = if (screenshotsEnabled) initialCapture else null
+
+    @Volatile
+    private var editBaseBitmap: Bitmap? = null
+
+    @Volatile
+    private var editBaseBitmapSource: String? = null
+
+    @Volatile
+    private var committedMarks: List<ScreenshotMark> = emptyList()
+
+    @Volatile
+    private var attachedScreenshotBase64: String? = null
+
+    @Volatile
+    private var attachedThumbnailBitmap: Bitmap? = null
+
+    private val _uiState = MutableStateFlow(
+        FeedbackDuckUiState(
+            isPublicRepo = config.isPublicRepo,
+            branding = config.branding,
+            appName = config.appName,
+            hasScreenshotCapture = originalCapture != null,
+            isScreenshotAttached = false,
+            canMarkupScreenshot = originalCapture != null,
+            screenshotThumbnail = originalCapture,
+            editorSourceBitmap = originalCapture,
+        ),
+    )
+    val uiState: StateFlow<FeedbackDuckUiState> = _uiState.asStateFlow()
+
+    @Volatile
+    private var activeReport: FeedbackReport? = null
+
+    @Volatile
+    private var localSending: Boolean = false
+
+    fun refreshWaitingDraft(): Job = scope.launch {
+        val loaded = draftMutex.withLock { draftStore.load() }
+        val inFlight = inFlightMutex.withLock { inFlightIds.toSet() }
+        applyDraftLoad(loaded, inFlight)
+    }
+
+    internal fun onExternalSendStarted(reportId: String) {
+        if (localSending) return
+        if (_uiState.value.waitingDraftReportId == reportId) {
+            _uiState.update { it.copy(isSending = true) }
+        }
+    }
+
+    internal fun onExternalSendFinished() {
+        if (localSending) return
+        refreshWaitingDraft()
+    }
+
+    internal fun markClosed() {
+        synchronized(captureLock) {
+            formClosed = true
+        }
+    }
+
+    internal fun canAcceptLateCapture(): Boolean = synchronized(captureLock) {
+        canAcceptLateCaptureLocked()
+    }
+
+    internal fun attachLateCapture(bitmap: Bitmap): Boolean {
+        synchronized(captureLock) {
+            if (!canAcceptLateCaptureLocked()) {
+                return false
+            }
+            originalCapture = bitmap
+            _uiState.update { state ->
+                state.copy(
+                    hasScreenshotCapture = true,
+                    isScreenshotAttached = false,
+                    canMarkupScreenshot = true,
+                    screenshotThumbnail = bitmap,
+                    editorSourceBitmap = if (state.screen == FeedbackDuckScreen.Editor) {
+                        state.editorSourceBitmap
+                    } else {
+                        bitmap
+                    },
+                )
+            }
+            return true
+        }
+    }
+
+    private fun canAcceptLateCaptureLocked(): Boolean {
+        if (!screenshotsEnabled || formClosed || sendCompleted || localSending) return false
+        val state = _uiState.value
+        if (state.isSending || state.screen == FeedbackDuckScreen.Result) return false
+        return originalCapture == null &&
+            attachedScreenshotBase64 == null &&
+            !state.hasScreenshotCapture
+    }
+
+    fun onTypeChanged(type: FeedbackType) {
+        _uiState.update { it.copy(type = type) }
+    }
+
+    fun onTitleChanged(title: String) {
+        _uiState.update { it.copy(title = title, titleError = null) }
+    }
+
+    fun onMessageChanged(message: String) {
+        _uiState.update { it.copy(message = message, messageError = null) }
+    }
+
+    fun onEmailChanged(email: String) {
+        _uiState.update { it.copy(email = email, emailError = null) }
+    }
+
+    fun onScreenshotToggled(attached: Boolean) {
+        if (!screenshotsEnabled) return
+        if (!attached && originalCapture == null) {
+            attachedScreenshotBase64 = null
+            attachedThumbnailBitmap = null
+            committedMarks = emptyList()
+            _uiState.update {
+                it.copy(
+                    hasScreenshotCapture = false,
+                    isScreenshotAttached = false,
+                    canMarkupScreenshot = false,
+                    screenshotThumbnail = null,
+                    editorSourceBitmap = null,
+                    screenshotError = null,
+                )
+            }
+            recycleEditBaseBitmapIfUnused()
+            return
+        }
+        _uiState.update {
+            it.copy(
+                isScreenshotAttached = attached,
+                screenshotError = null,
+            )
+        }
+    }
+
+    fun onOpenEditor() {
+        if (!screenshotsEnabled || _uiState.value.isSending) return
+        val currentBase64 = attachedScreenshotBase64
+        if (originalCapture != null || (editBaseBitmap != null && editBaseBitmapSource != currentBase64)) {
+            if (_uiState.value.editorSourceBitmap === editBaseBitmap) {
+                _uiState.update { it.copy(editorSourceBitmap = null) }
+            }
+            recycleEditBaseBitmapIfUnused()
+        }
+        val source = originalCapture
+            ?: editBaseBitmap
+            ?: decodeBase64Bitmap(currentBase64)
+        if (source == null) {
+            if (currentBase64 != null) {
+                _uiState.update { it.copy(screenshotError = FeedbackFormFieldError.SCREENSHOT_INVALID) }
+            }
+            return
+        }
+        if (originalCapture == null && editBaseBitmap == null) {
+            editBaseBitmap = source
+            editBaseBitmapSource = currentBase64
+        }
+        _uiState.update {
+            it.copy(
+                screen = FeedbackDuckScreen.Editor,
+                editorSourceBitmap = source,
+                editorMarks = committedMarks,
+                editorTool = EditorTool.PEN,
+                editorError = null,
+            )
+        }
+    }
+
+    fun onEditorToolSelected(tool: EditorTool) {
+        _uiState.update { it.copy(editorTool = tool) }
+    }
+
+    fun onEditorAddMark(mark: ScreenshotMark) {
+        _uiState.update { state ->
+            state.copy(
+                editorMarks = state.editorMarks + mark,
+                editorError = null,
+            )
+        }
+    }
+
+    fun onEditorUndo() {
+        _uiState.update { state ->
+            if (state.editorMarks.isEmpty()) {
+                state
+            } else {
+                state.copy(
+                    editorMarks = state.editorMarks.dropLast(1),
+                    editorError = null,
+                )
+            }
+        }
+    }
+
+    fun onEditorCancel() {
+        if (_uiState.value.isEncodingScreenshot) return
+        _uiState.update {
+            it.copy(
+                screen = FeedbackDuckScreen.Form,
+                editorSourceBitmap = null,
+                editorMarks = committedMarks,
+                editorTool = EditorTool.PEN,
+                editorError = null,
+            )
+        }
+        recycleEditBaseBitmapIfUnused()
+    }
+
+    fun onEditorDone(): Job {
+        val source = _uiState.value.editorSourceBitmap ?: originalCapture ?: return CompletableDeferred(Unit)
+        var accepted = false
+        var marksSnapshot: List<ScreenshotMark> = emptyList()
+        _uiState.update { state ->
+            if (state.isEncodingScreenshot || state.screen != FeedbackDuckScreen.Editor) {
+                state
+            } else {
+                accepted = true
+                marksSnapshot = state.editorMarks
+                state.copy(isEncodingScreenshot = true, editorError = null)
+            }
+        }
+        if (!accepted) return CompletableDeferred(Unit)
+
+        return scope.launch {
+            try {
+                val encoded = withContext(defaultDispatcher) {
+                    screenshotEncoder(source, marksSnapshot)
+                }
+                if (encoded == null) {
+                    _uiState.update {
+                        it.copy(
+                            isEncodingScreenshot = false,
+                            editorError = FeedbackFormFieldError.SCREENSHOT_INVALID,
+                        )
+                    }
+                    return@launch
+                }
+                committedMarks = marksSnapshot
+                attachedScreenshotBase64 = encoded.base64
+                attachedThumbnailBitmap = encoded.previewBitmap
+                _uiState.update {
+                    it.copy(
+                        screen = FeedbackDuckScreen.Form,
+                        isScreenshotAttached = true,
+                        screenshotError = null,
+                        editorError = null,
+                        editorSourceBitmap = null,
+                        screenshotThumbnail = encoded.previewBitmap ?: source,
+                        isEncodingScreenshot = false,
+                    )
+                }
+                recycleEditBaseBitmapIfUnused()
+            } finally {
+                _uiState.update { it.copy(isEncodingScreenshot = false) }
+            }
+        }
+    }
+
+    fun onPreviewTapped(): Job = scope.launch {
+        val current = _uiState.value
+        if (current.screen != FeedbackDuckScreen.Form) return@launch
+        val diagnostics = diagnosticsProvider()
+
+        var screenshotBase64: String? = null
+        var previewBitmap: Bitmap? = null
+        if (screenshotsEnabled && current.isScreenshotAttached) {
+            if (attachedScreenshotBase64 == null) {
+                val source = originalCapture
+                if (source != null) {
+                    val encoded = withContext(defaultDispatcher) {
+                        screenshotEncoder(source, committedMarks)
+                    }
+                    if (encoded == null) {
+                        _uiState.update { it.copy(screenshotError = FeedbackFormFieldError.SCREENSHOT_INVALID) }
+                        return@launch
+                    }
+                    attachedScreenshotBase64 = encoded.base64
+                    attachedThumbnailBitmap = encoded.previewBitmap
+                }
+            } else if (attachedThumbnailBitmap == null) {
+                attachedThumbnailBitmap = withContext(defaultDispatcher) {
+                    decodeBase64Bitmap(attachedScreenshotBase64)
+                }
+            }
+            screenshotBase64 = attachedScreenshotBase64
+            previewBitmap = attachedThumbnailBitmap ?: originalCapture
+        }
+
+        val candidate = FeedbackReport(
+            appId = config.appId,
+            reportId = "00000000-0000-4000-8000-000000000000",
+            installId = "placeholder",
+            type = current.type,
+            message = current.message,
+            title = current.title,
+            email = current.email,
+            diagnostics = diagnostics,
+            screenshot = screenshotBase64,
+        )
+        val problem = candidate.validationProblem(config.isPublicRepo)
+        if (problem != null) {
+            applyValidationProblem(problem)
+            return@launch
+        }
+
+        val clean = candidate.forRepo(config.isPublicRepo).normalized()
+        activeReport = null
+        _uiState.update {
+            it.copy(
+                screen = FeedbackDuckScreen.Preview,
+                titleError = null,
+                messageError = null,
+                emailError = null,
+                screenshotError = null,
+                screenshotThumbnail = attachedThumbnailBitmap ?: originalCapture,
+                preview = FeedbackDuckPreviewUi(
+                    type = clean.type,
+                    title = clean.title,
+                    message = clean.message,
+                    email = clean.email,
+                    diagnostics = clean.diagnostics,
+                    isPublicRepo = config.isPublicRepo,
+                    screenshotBitmap = if (clean.screenshot != null) previewBitmap else null,
+                ),
+            )
+        }
+    }
+
+    fun onBackFromPreview() {
+        if (_uiState.value.isSending) return
+        _uiState.update { it.copy(screen = FeedbackDuckScreen.Form) }
+    }
+
+    fun onSendTapped(): Job {
+        var accepted = false
+        _uiState.update { state ->
+            if (state.isSending) {
+                state
+            } else {
+                accepted = true
+                localSending = true
+                state.copy(isSending = true)
+            }
+        }
+        if (!accepted) return CompletableDeferred(Unit)
+
+        return scope.launch {
+            try {
+                val current = _uiState.value
+                val diagnostics = current.preview?.diagnostics ?: diagnosticsProvider()
+                val screenshotForReport = if (screenshotsEnabled && current.isScreenshotAttached) {
+                    if (attachedScreenshotBase64 == null) {
+                        val source = originalCapture
+                        if (source != null) {
+                            val encoded = withContext(defaultDispatcher) {
+                                screenshotEncoder(source, committedMarks)
+                            }
+                            if (encoded == null) {
+                                _uiState.update {
+                                    it.copy(
+                                        screen = FeedbackDuckScreen.Form,
+                                        screenshotError = FeedbackFormFieldError.SCREENSHOT_INVALID,
+                                    )
+                                }
+                                return@launch
+                            }
+                            attachedScreenshotBase64 = encoded.base64
+                            attachedThumbnailBitmap = encoded.previewBitmap
+                        }
+                    } else if (attachedThumbnailBitmap == null) {
+                        attachedThumbnailBitmap = withContext(defaultDispatcher) {
+                            decodeBase64Bitmap(attachedScreenshotBase64)
+                        }
+                    }
+                    attachedScreenshotBase64
+                } else {
+                    null
+                }
+                val (created, saveResult) = draftMutex.withLock {
+                    val report = draftStore.newReport(
+                        appId = config.appId,
+                        type = current.type,
+                        message = current.message,
+                        title = current.title,
+                        email = current.email,
+                        diagnostics = diagnostics,
+                        isPublicRepo = config.isPublicRepo,
+                        screenshot = screenshotForReport,
+                    )
+                    val draft = FeedbackDuckDraft(
+                        report = report,
+                        createdAtMillis = clock(),
+                        attemptCount = 0,
+                        lastResultRetryable = false,
+                    )
+                    val saved = draftStore.save(draft)
+                    draft to saved
+                }
+                activeReport = created.report
+                val wasInitiallySaved = saveResult == SaveResult.Saved
+                if (wasInitiallySaved) {
+                    onDraftStateChanged(true)
+                    _uiState.update {
+                        it.copy(
+                            hasWaitingDraft = true,
+                            waitingDraftLabel = created.label(),
+                            waitingDraftReportId = created.report.reportId,
+                        )
+                    }
+                }
+
+                val outcome = sendExecutor.executeSend(
+                    report = created.report,
+                    wasInitiallySaved = wasInitiallySaved,
+                )
+                if (outcome != null) {
+                    applySendOutcome(outcome)
+                }
+            } finally {
+                localSending = false
+                val inFlight = inFlightMutex.withLock { inFlightIds.toSet() }
+                _uiState.update { state ->
+                    val stillInFlight = state.waitingDraftReportId != null && state.waitingDraftReportId in inFlight
+                    state.copy(isSending = stillInFlight)
+                }
+            }
+        }
+    }
+
+    fun onSendWaitingDraftTapped(): Job {
+        var accepted = false
+        _uiState.update { state ->
+            if (state.isSending) {
+                state
+            } else {
+                accepted = true
+                localSending = true
+                state.copy(isSending = true)
+            }
+        }
+        if (!accepted) return CompletableDeferred(Unit)
+
+        return scope.launch {
+            try {
+                val (reportToSend, wasInitiallySaved) = draftMutex.withLock {
+                    when (val loaded = draftStore.load()) {
+                        is FeedbackDuckDraftLoad.Found -> loaded.draft.report to true
+                        else -> {
+                            val fallback = activeReport?.takeIf { _uiState.value.screen == FeedbackDuckScreen.Result }
+                            if (fallback != null) {
+                                val draft = FeedbackDuckDraft(
+                                    report = fallback,
+                                    createdAtMillis = clock(),
+                                    attemptCount = 0,
+                                    lastResultRetryable = false,
+                                )
+                                val saved = draftStore.save(draft)
+                                fallback to (saved == SaveResult.Saved)
+                            } else {
+                                null to false
+                            }
+                        }
+                    }
+                }
+                if (reportToSend == null) {
+                    val loaded = draftMutex.withLock { draftStore.load() }
+                    val inFlight = inFlightMutex.withLock { inFlightIds.toSet() }
+                    applyDraftLoad(loaded, inFlight)
+                    return@launch
+                }
+
+                activeReport = reportToSend
+                if (screenshotsEnabled && reportToSend.screenshot != null && attachedScreenshotBase64 == null) {
+                    attachedScreenshotBase64 = reportToSend.screenshot
+                    if (attachedThumbnailBitmap == null) {
+                        attachedThumbnailBitmap = withContext(defaultDispatcher) {
+                            runCatching {
+                                val bytes = Base64.getDecoder().decode(reportToSend.screenshot)
+                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            }.getOrNull()
+                        }
+                    }
+                }
+                val outcome = sendExecutor.executeSend(
+                    report = reportToSend,
+                    wasInitiallySaved = wasInitiallySaved,
+                )
+                if (outcome != null) {
+                    applySendOutcome(outcome)
+                }
+            } finally {
+                localSending = false
+                val inFlight = inFlightMutex.withLock { inFlightIds.toSet() }
+                _uiState.update { state ->
+                    val trackedId = activeReport?.reportId ?: state.waitingDraftReportId
+                    val stillInFlight = trackedId != null && trackedId in inFlight
+                    state.copy(isSending = stillInFlight)
+                }
+            }
+        }
+    }
+
+    fun onDiscardWaitingDraftTapped(): Job {
+        if (_uiState.value.isSending) return CompletableDeferred(Unit)
+        return scope.launch {
+            draftMutex.withLock {
+                draftStore.discardDraft()
+            }
+            activeReport = null
+            onDraftStateChanged(false)
+            _uiState.update {
+                it.copy(
+                    hasWaitingDraft = false,
+                    waitingDraftLabel = null,
+                    waitingDraftReportId = null,
+                )
+            }
+        }
+    }
+
+    fun onEditFromResult() {
+        val current = _uiState.value
+        val report = activeReport
+        val result = current.result
+        var nextTitleError: FeedbackFormFieldError? = null
+        var nextMessageError: FeedbackFormFieldError? = null
+        var nextEmailError: FeedbackFormFieldError? = null
+        var nextScreenshotError: FeedbackFormFieldError? = null
+
+        when (result) {
+            is FeedbackDuckResult.TooLarge -> nextMessageError = FeedbackFormFieldError.TOO_LARGE
+            is FeedbackDuckResult.Rejected -> when (result.field) {
+                "title" -> nextTitleError = FeedbackFormFieldError.TITLE_INVALID
+                "email" -> nextEmailError = FeedbackFormFieldError.EMAIL_INVALID
+                "message" -> nextMessageError = FeedbackFormFieldError.MESSAGE_INVALID
+                "screenshot" -> nextScreenshotError = FeedbackFormFieldError.SCREENSHOT_INVALID
+                else -> Unit
+            }
+            else -> Unit
+        }
+
+        val attachedB64 = if (screenshotsEnabled) report?.screenshot ?: attachedScreenshotBase64 else null
+        if (screenshotsEnabled && attachedB64 != null) {
+            attachedScreenshotBase64 = attachedB64
+        }
+        committedMarks = emptyList()
+        val hasAttachedOnEdit = screenshotsEnabled && attachedB64 != null
+        _uiState.update { state ->
+            state.copy(
+                screen = FeedbackDuckScreen.Form,
+                type = report?.type ?: state.type,
+                title = report?.title.orEmpty(),
+                message = report?.message ?: state.message,
+                email = if (config.isPublicRepo) "" else report?.email.orEmpty(),
+                titleError = nextTitleError,
+                messageError = nextMessageError,
+                emailError = nextEmailError,
+                screenshotError = nextScreenshotError,
+                editorSourceBitmap = null,
+                editorError = null,
+                hasScreenshotCapture = hasAttachedOnEdit || originalCapture != null,
+                isScreenshotAttached = hasAttachedOnEdit,
+                canMarkupScreenshot = hasAttachedOnEdit || originalCapture != null,
+                screenshotThumbnail = if (hasAttachedOnEdit) {
+                    attachedThumbnailBitmap ?: originalCapture
+                } else {
+                    originalCapture
+                },
+            )
+        }
+        recycleEditBaseBitmapIfUnused()
+        if (hasAttachedOnEdit && attachedThumbnailBitmap == null) {
+            scope.launch {
+                val decoded = withContext(defaultDispatcher) { decodeBase64Bitmap(attachedB64) }
+                if (decoded != null && attachedScreenshotBase64 == attachedB64 && attachedThumbnailBitmap == null) {
+                    attachedThumbnailBitmap = decoded
+                    _uiState.update { state ->
+                        if (state.isScreenshotAttached && state.screenshotThumbnail == null) {
+                            state.copy(screenshotThumbnail = decoded)
+                        } else {
+                            state
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun decodeBase64Bitmap(base64: String?): Bitmap? {
+        val raw = base64 ?: return null
+        return runCatching {
+            val bytes = Base64.getDecoder().decode(raw)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+    }
+
+    private fun applySendOutcome(outcome: FeedbackSendOutcome) {
+        synchronized(captureLock) {
+            sendCompleted = true
+            onClearCapture()
+            originalCapture = null
+        }
+        committedMarks = emptyList()
+        if (outcome.result is FeedbackDuckResult.Delivered) {
+            attachedScreenshotBase64 = null
+            attachedThumbnailBitmap = null
+        }
+
+        val unsavedRetryText = if (!outcome.isDraftSaved && outcome.result is FeedbackDuckResult.Retry) {
+            outcome.report.message
+        } else {
+            null
+        }
+        _uiState.update { state ->
+            val withDraft = applyDraftToState(state, outcome.loadedAfter, emptySet())
+            withDraft.copy(
+                isSending = false,
+                screen = FeedbackDuckScreen.Result,
+                result = outcome.result,
+                isDraftSaved = outcome.isDraftSaved,
+                unsavedMessage = unsavedRetryText,
+                canMarkupScreenshot = false,
+                editorSourceBitmap = null,
+                editorMarks = emptyList(),
+                editorError = null,
+                hasScreenshotCapture = if (outcome.result is FeedbackDuckResult.Delivered) {
+                    false
+                } else {
+                    state.hasScreenshotCapture
+                },
+                isScreenshotAttached = if (outcome.result is FeedbackDuckResult.Delivered) {
+                    false
+                } else {
+                    state.isScreenshotAttached
+                },
+                screenshotThumbnail = if (outcome.result is FeedbackDuckResult.Delivered) {
+                    null
+                } else {
+                    state.screenshotThumbnail
+                },
+            )
+        }
+        recycleEditBaseBitmapIfUnused()
+    }
+
+    private fun recycleEditBaseBitmapIfUnused() {
+        val candidate = editBaseBitmap ?: return
+        editBaseBitmap = null
+        editBaseBitmapSource = null
+        if (candidate.isRecycled) return
+        val state = _uiState.value
+        val inUse = candidate === originalCapture ||
+            candidate === attachedThumbnailBitmap ||
+            candidate === state.screenshotThumbnail ||
+            candidate === state.editorSourceBitmap ||
+            candidate === state.preview?.screenshotBitmap
+        if (!inUse) {
+            candidate.recycle()
+        }
+    }
+
+    private fun applyDraftLoad(loaded: FeedbackDuckDraftLoad, inFlight: Set<String>) {
+        when (loaded) {
+            is FeedbackDuckDraftLoad.Found -> {
+                activeReport = activeReport ?: loaded.draft.report
+                onDraftStateChanged(true)
+                _uiState.update { state -> applyDraftToState(state, loaded, inFlight) }
+            }
+            FeedbackDuckDraftLoad.Missing -> {
+                onDraftStateChanged(false)
+                _uiState.update { state -> applyDraftToState(state, loaded, inFlight) }
+            }
+            FeedbackDuckDraftLoad.Unknown -> Unit
+        }
+    }
+
+    private fun applyDraftToState(
+        state: FeedbackDuckUiState,
+        loaded: FeedbackDuckDraftLoad,
+        inFlight: Set<String>,
+    ): FeedbackDuckUiState = when (loaded) {
+        is FeedbackDuckDraftLoad.Found -> {
+            val draftId = loaded.draft.report.reportId
+            state.copy(
+                hasWaitingDraft = true,
+                waitingDraftLabel = loaded.draft.label(),
+                waitingDraftReportId = draftId,
+                isSending = localSending || draftId in inFlight,
+            )
+        }
+        FeedbackDuckDraftLoad.Missing -> state.copy(
+            hasWaitingDraft = false,
+            waitingDraftLabel = null,
+            waitingDraftReportId = null,
+            isSending = localSending,
+        )
+        FeedbackDuckDraftLoad.Unknown -> state
+    }
+
+    private fun applyValidationProblem(problem: FeedbackProblem) {
+        _uiState.update { state ->
+            when (problem) {
+                FeedbackProblem.EMPTY_MESSAGE -> state.copy(messageError = FeedbackFormFieldError.MESSAGE_EMPTY)
+                FeedbackProblem.MESSAGE_TOO_LONG -> state.copy(messageError = FeedbackFormFieldError.MESSAGE_TOO_LONG)
+                FeedbackProblem.TITLE_TOO_LONG -> state.copy(titleError = FeedbackFormFieldError.TITLE_TOO_LONG)
+                FeedbackProblem.INVALID_EMAIL -> state.copy(emailError = FeedbackFormFieldError.EMAIL_INVALID)
+                FeedbackProblem.BODY_TOO_LARGE -> state.copy(messageError = FeedbackFormFieldError.TOO_LARGE)
+                FeedbackProblem.SCREENSHOT_TOO_LARGE ->
+                    state.copy(screenshotError = FeedbackFormFieldError.SCREENSHOT_TOO_LARGE)
+                FeedbackProblem.BAD_APP_ID -> state.copy(messageError = FeedbackFormFieldError.REJECTED)
+            }
+        }
+    }
+}

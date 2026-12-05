@@ -1,0 +1,144 @@
+import Foundation
+
+/// Resolves localized strings from `config.strings` overrides, then `Bundle.module`.
+struct FeedbackDuckStrings: Sendable {
+    private static let missingSentinel = "__FEEDBACK_DUCK_MISSING_STRING__"
+
+    let appName: String
+    let overrides: [String: String]
+
+    init(appName: String, overrides: [String: String] = [:]) {
+        self.appName = appName
+        self.overrides = overrides
+    }
+
+    func string(for key: String, replacements: [String: String] = [:]) -> String {
+        let template: String
+        if let override = overrides[key] {
+            template = override
+        } else {
+            let localized = Bundle.module.localizedString(
+                forKey: key,
+                value: Self.missingSentinel,
+                table: nil
+            )
+            if localized != Self.missingSentinel {
+                template = localized
+            } else {
+                template = Self.englishFallbacks[key] ?? key
+            }
+        }
+
+        var result = template.replacingOccurrences(of: "{app}", with: appName)
+        for (placeholder, value) in replacements {
+            result = result.replacingOccurrences(of: placeholder, with: value)
+        }
+        return result
+    }
+
+    func label(for type: FeedbackType) -> String {
+        switch type {
+        case .bug:
+            string(for: "feedback.type.bug")
+        case .idea:
+            string(for: "feedback.type.idea")
+        case .other:
+            string(for: "feedback.type.other")
+        }
+    }
+
+    func errorMessage(for error: FeedbackDuckValidationError) -> String? {
+        switch error {
+        case .messageEmpty:
+            string(for: "feedback.form.error.message_empty")
+        case .messageTooLong:
+            string(for: "feedback.form.error.message_too_long")
+        case .titleTooLong:
+            string(for: "feedback.form.error.title_too_long")
+        case .emailInvalid:
+            string(for: "feedback.form.error.email_invalid")
+        case .bodyTooLarge:
+            string(for: "feedback.form.error.too_large")
+        case .screenshotTooLarge:
+            string(for: "feedback.form.error.screenshot_invalid")
+        case .appIdInvalid, .diagnosticsTooLong:
+            string(for: "feedback.status.unexpected.body")
+        }
+    }
+
+    private static let englishFallbacks: [String: String] = [
+        "feedback.row.title": "Send feedback",
+        "feedback.row.detail": "Report a problem or share an idea",
+        "feedback.form.lead": "Tell us what went wrong or what would help. We read every note.",
+        "feedback.type.bug": "Bug",
+        "feedback.type.idea": "Idea",
+        "feedback.type.other": "Other",
+        "feedback.form.title": "Title (optional)",
+        "feedback.form.title.placeholder": "A few words",
+        "feedback.form.message": "What happened?",
+        "feedback.form.message.placeholder": "Tell us in your own words",
+        "feedback.form.email": "Email (optional)",
+        "feedback.form.email.placeholder": "For a reply",
+        "feedback.form.screenshot": "Attach screenshot",
+        "feedback.form.screenshot.detail": "Of the screen you were on. You can hide private parts.",
+        "feedback.form.screenshot.markup": "Mark up",
+        "feedback.form.preview": "Preview",
+        "feedback.form.error.message_empty": "Write a few words first.",
+        "feedback.form.error.message_invalid": "Check this field.",
+        "feedback.form.error.message_too_long": "Make it shorter. The limit is 5000 characters.",
+        "feedback.form.error.title_invalid": "Check this field.",
+        "feedback.form.error.title_too_long": "Make the title shorter. The limit is 120 characters.",
+        "feedback.form.error.email_invalid": "Check the email address.",
+        "feedback.form.error.screenshot_invalid": "Remove the screenshot and try again.",
+        "feedback.form.error.too_large": "Your note is too long. Make it shorter.",
+        "feedback.editor.title": "Mark up",
+        "feedback.editor.pen": "Pen",
+        "feedback.editor.box": "Box",
+        "feedback.editor.hide": "Hide",
+        "feedback.editor.undo": "Undo",
+        "feedback.editor.hint": "Hide covers private parts in black before the image leaves this phone.",
+        "feedback.editor.canvas": "Screenshot. Drag to mark it.",
+        "feedback.footer.brand": "Sent with Feedback Duck",
+        "feedback.preview.title": "Preview",
+        "feedback.preview.lead": "This is everything we receive.",
+        "feedback.preview.also_sent": "Also sent",
+        "feedback.preview.os": "Phone system",
+        "feedback.preview.app_version": "App version",
+        "feedback.preview.language": "Language",
+        "feedback.preview.screenshot": "Screenshot",
+        "feedback.preview.private": "Only the {app} team sees this. No photos, files, or other app data are sent.",
+        "feedback.preview.private_screenshot":
+            "Only the {app} team sees this. The screenshot is kept for 180 days.",
+        "feedback.preview.public": "This will be posted publicly on GitHub.",
+        "feedback.preview.send": "Send",
+        "feedback.draft.waiting": "One note is waiting",
+        "feedback.draft.not_sent": "\"{title}\". Not sent yet.",
+        "feedback.draft.sendNow": "Send now",
+        "feedback.draft.discard": "Discard",
+        "feedback.settings.shake": "Shake to send feedback",
+        "feedback.settings.shake.detail": "Shake your phone on any screen to open Send feedback.",
+        "feedback.settings.bubble": "Show feedback button",
+        "feedback.settings.bubble.detail": "A small button that floats over every screen.",
+        "feedback.bubble.label": "Send feedback",
+        "feedback.common.done": "Done",
+        "feedback.common.close": "Close",
+        "feedback.common.back": "Back",
+        "feedback.status.delivered.title": "Sent. Thank you.",
+        "feedback.status.delivered.body": "We read every note. If you added your email, we may write back.",
+        "feedback.status.retry.title": "Not sent yet",
+        "feedback.status.retry.body":
+            "Your note is saved on this phone. {app} tries again the next time you open it.",
+        "feedback.status.retry.body_unsaved":
+            "Not sent. We could not save your note on this phone. Copy it before you close this page.",
+        "feedback.status.rejected.title": "Not sent",
+        "feedback.status.rejected.body": "Something in your note was not accepted. Check it and try again.",
+        "feedback.status.tooLarge.title": "Not sent",
+        "feedback.status.tooLarge.body": "Your note is too long. Make it shorter and try again.",
+        "feedback.status.disabled.title": "Not sent",
+        "feedback.status.disabled.body": "Feedback is turned off for this version of {app}.",
+        "feedback.status.unexpected.title": "Not sent",
+        "feedback.status.unexpected.body": "Something went wrong. Try again later.",
+        // swiftlint:disable:next trailing_comma
+        "feedback.status.edit": "Edit",
+    ]
+}

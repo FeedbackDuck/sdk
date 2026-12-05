@@ -1,0 +1,297 @@
+# Feedback Duck SDK — API Contract (iOS + Android)
+
+- **Version:** 1.0.0
+- **Status:** Locked before parallel work (`qa.parity-contract-before-parallel-workers`)
+- **Wire and behavior rules:** contract v1 (`contract/feedback.v1.schema.json`). This file adds the public API, the UI, and the triggers.
+- **Shared test vectors:** `contract/vectors.json`. Both platforms load this file in unit tests. A vector that fails on one platform is a parity bug.
+
+Both platforms use the same names. Swift uses `camelCase` cases. Kotlin uses `sealed`/`enum` with the same names.
+
+## 1. Public API
+
+| Concept | iOS (Swift 6, iOS 17+, SwiftUI) | Android (Kotlin, minSdk 26, Compose) |
+| :--- | :--- | :--- |
+| Configure once at launch | `FeedbackDuck.configure(_ config: FeedbackDuckConfig)` | `FeedbackDuck.configure(context: Context, config: FeedbackDuckConfig)` in `Application.onCreate` |
+| Open the form | `FeedbackDuck.present()` | `FeedbackDuck.present(context: Context)` |
+| Install bubble + shake + presenter | `View.feedbackDuck()` on the root view | `FeedbackDuckHost { content }` around the root content |
+| User preferences and draft state | `FeedbackDuck.state` (`@MainActor @Observable FeedbackDuckState`) | `FeedbackDuck.state` (`StateFlow<FeedbackDuckState>`) + setters on `FeedbackDuck` |
+
+`FeedbackDuckState` fields: `bubbleEnabled: Bool`, `shakeEnabled: Bool`, `hasWaitingDraft: Bool`, `isPresented: Bool`.
+Setters: `setBubbleEnabled(Bool)`, `setShakeEnabled(Bool)`. Each setter persists the user choice.
+
+`configure` also runs the launch auto-retry: when the stored draft was last `retry`, send it once in the background. Never block launch.
+
+`present()` before `configure` is a programmer error: `assertionFailure` (iOS) / `check` (Android) in debug, no-op in release.
+
+## 2. Config
+
+| Field | Type | Default | Notes |
+| :--- | :--- | :--- | :--- |
+| `appId` | String | required | Must match `^[a-z0-9-]+$`, max 64 |
+| `appName` | String | required | Shown in copy, for example "Only the Demo team sees this." |
+| `endpoint` | URL / String | required | The Worker URL from the host app. Must be `https`, with a non-empty host, no user info, and no whitespace. |
+| `isPublicRepo` | Bool | `false` | `true` hides the email field, strips email, and shows the public notice |
+| `bubble` | `FeedbackDuckTrigger` | `.beta` | Default for the user toggle |
+| `shake` | `FeedbackDuckTrigger` | `.beta` | Default for the user toggle |
+| `bubbleBottomInset` | points / dp | `100` | The bubble never enters this band at the bottom (host bottom buttons) |
+| `theme` | `FeedbackDuckTheme` | `.default` | Section 4 |
+
+An invalid endpoint never crashes the host app. The SDK logs one clear error
+and disables itself. No bubble, shake, send, or draft retry runs. Reconfigure
+with a valid endpoint to enable it again.
+
+`FeedbackDuckTrigger`: `off` (forced off, toggle has no effect, state reads `false`), `beta` (user toggle, default ON in beta builds, OFF otherwise), `on` (user toggle, default ON).
+Beta build: iOS `AppTransaction.shared` verified with `environment` `.sandbox` (TestFlight) or `.xcode`, or a `DEBUG` build. Android `ApplicationInfo.FLAG_DEBUGGABLE`. Error or unknown: not beta. The user choice, once set, always wins over the default.
+
+## 3. Screens (full pages, no sheets for input)
+
+Presentation:
+- iOS: a `UIHostingController` presented with `.fullScreen` from the top-most view controller of the key window scene (so it works over host sheets and without the modifier). It holds its own `NavigationStack`. Form → Preview (push) → Result (replaces the stack, no back).
+- Android: `FeedbackDuckActivity` (theme `Theme.FeedbackDuck`, edge to edge) with an internal Compose nav state. System back goes Preview → Form → close.
+
+| Page | Content | Primary button | Other |
+| :--- | :--- | :--- | :--- |
+| Form | Back/close icon top start. Title "Send feedback". Lead. Waiting-draft panel (only when a draft exists). Segmented Bug / Idea / Other. Title (optional). What happened? (multiline). Email (optional) unless `isPublicRepo`. Inline validation hint under the failing field | Preview (disabled while message is empty after trim) | |
+| Preview | Title "Preview". Lead. Panel 1: type label (small caps), title, message, email. Panel 2 "Also sent": Phone system, App version (`appVersion (build)`), Language. Note line (private) or public notice (`isPublicRepo`) | Send (shows progress, disabled while sending) | Back |
+| Result | Icon in an inset square, title, body. One per result kind (section 5) | Done (closes) | Secondary per section 5 |
+
+Waiting-draft panel: "One note is waiting", the draft title or the first 40 code points of its message in quotes, then "Not sent yet." Buttons Send now (primary) and Discard (secondary). Send now opens Result with the new result. Discard clears the draft after no confirmation (it is the user's own text and the panel already shows it).
+
+When the user taps Send, store the draft first, then send. Clear it only on `delivered` with the matching `reportId`.
+
+Bubble:
+- 52 pt/dp circle, `accent` fill, `onAccent` Feedback Duck mark (section 9.13), 1 px `line` border, no shadow.
+- Starts at the trailing edge, 55 % of the height. Drag moves it. On release it snaps to the nearest side edge with an 12 pt/dp margin and clamps between the top safe area + 12 and the bottom safe area + `bubbleBottomInset`.
+- Persist the last snapped position (edge + vertical fraction).
+- Hidden while the keyboard is visible, while the feedback UI is presented, and when `bubbleEnabled` is false.
+- Accessibility: label "Send feedback", button trait/role, test ID `feedback.bubble`. Minimum target 48.
+
+Shake: iOS `UIWindow` `motionEnded(.motionShake)` swizzle-free path (a hidden `UIViewControllerRepresentable` or window subclass hook that the modifier installs). Android `SensorManager` accelerometer, threshold 2.7 g, 2 peaks within 1 s, 1.5 s debounce, registered only while the host is resumed. Shake while presented does nothing.
+
+## 4. Theme
+
+`FeedbackDuckTheme` holds light and dark palettes plus type and shape. Dark/light follows the host (iOS `colorScheme`, Android `isSystemInDarkTheme()` unless the host passes `darkTheme: Boolean` to `FeedbackDuckHost`; the Activity reads `AppCompatDelegate`-free `uiMode`).
+
+| Token | Default light | Default dark |
+| :--- | :--- | :--- |
+| `background` | `#FFFFFF` | `#14171C` |
+| `surface` | `#FFFFFF` | `#1E222A` |
+| `inset` | `#F4F5F7` | `#1A1E25` |
+| `ink` | `#22272F` | `#F4F4F2` |
+| `muted` | `#5F6877` | `#A9B0BC` |
+| `line` | `#E1E4E8` | `#2E343E` |
+| `accent` | `#495464` | `#E8E8E8` |
+| `onAccent` | `#FFFFFF` | `#14171C` |
+| `danger` | `#B3261E` | `#F2B8B5` |
+
+Shape: `cardRadius` 14, `controlRadius` 12. Button height 54. Type: `titleFont` (default system bold 30), `bodyFont` (default system 16). iOS takes `Font` values. Android takes `FontFamily` values. No shadows. No pills. Status in plain text.
+
+## 5. Strings and Result Pages
+
+Strings live in the SDK (`Bundle.module` String Catalog `Localizable.xcstrings` on iOS, `res/values/strings.xml` on Android). `{app}` is `appName`. Android names: dots → underscores, `feedback_duck_` prefix is NOT used, follow the contract (`feedback_row_title`). A host overrides any string: iOS through `FeedbackDuckConfig.strings: [String: String]` keyed by the dotted key, Android through a same-name resource in the app.
+
+| Key | English |
+| :--- | :--- |
+| `feedback.row.title` | Send feedback |
+| `feedback.row.detail` | Report a problem or share an idea |
+| `feedback.form.lead` | Tell us what went wrong or what would help. We read every note. |
+| `feedback.type.bug` / `.idea` / `.other` | Bug / Idea / Other |
+| `feedback.form.title` | Title (optional) |
+| `feedback.form.title.placeholder` | A few words |
+| `feedback.form.message` | What happened? |
+| `feedback.form.message.placeholder` | Tell us in your own words |
+| `feedback.form.email` | Email (optional) |
+| `feedback.form.email.placeholder` | For a reply |
+| `feedback.form.preview` | Preview |
+| `feedback.form.error.message_empty` | Write a few words first. |
+| `feedback.form.error.message_too_long` | Make it shorter. The limit is 5000 characters. |
+| `feedback.form.error.title_too_long` | Make the title shorter. The limit is 120 characters. |
+| `feedback.form.error.email_invalid` | Check the email address. |
+| `feedback.form.error.too_large` | Your note is too long. Make it shorter. |
+| `feedback.preview.title` | Preview |
+| `feedback.preview.lead` | This is everything we receive. |
+| `feedback.preview.also_sent` | Also sent |
+| `feedback.preview.os` | Phone system |
+| `feedback.preview.app_version` | App version |
+| `feedback.preview.language` | Language |
+| `feedback.preview.private` | Only the {app} team sees this. No photos, files, or other app data are sent. |
+| `feedback.preview.public` | This will be posted publicly on GitHub. |
+| `feedback.preview.send` | Send |
+| `feedback.draft.waiting` | One note is waiting |
+| `feedback.draft.not_sent` | "{title}". Not sent yet. |
+| `feedback.draft.sendNow` | Send now |
+| `feedback.draft.discard` | Discard |
+| `feedback.settings.shake` | Shake to send feedback |
+| `feedback.settings.shake.detail` | Shake your phone on any screen to open Send feedback. |
+| `feedback.settings.bubble` | Show feedback button |
+| `feedback.settings.bubble.detail` | A small button that floats over every screen. |
+| `feedback.bubble.label` | Send feedback |
+| `feedback.common.done` | Done |
+| `feedback.common.close` | Close |
+| `feedback.common.back` | Back |
+
+Result pages (`feedback.status.<kind>.title` / `.body`):
+
+| Kind | Title | Body | Secondary |
+| :--- | :--- | :--- | :--- |
+| `delivered` | Sent. Thank you. | We read every note. If you added your email, we may write back. | none |
+| `retry` | Not sent yet | Your note is saved on this phone. {app} tries again the next time you open it. | Send now |
+| `rejected` | Not sent | Something in your note was not accepted. Check it and try again. | Edit (back to form) |
+| `tooLarge` | Not sent | Your note is too long. Make it shorter and try again. | Edit |
+| `disabled` | Not sent | Feedback is turned off for this version of {app}. | Discard |
+| `unexpected` | Not sent | Something went wrong. Try again later. | Discard |
+
+Extra keys: `feedback.status.edit` "Edit". Pages use the `feedback.common.done` primary button.
+
+## 6. Test IDs
+
+The contract test IDs plus: `feedback.bubble`, `feedback.result.title`, `feedback.result.done`, `feedback.result.secondary`, `feedback.draft.panel`, `feedback.form.close`.
+iOS: `accessibilityIdentifier`. Android: `Modifier.testTag` with `testTagsAsResourceId = true` on the SDK root.
+
+## 7. Layout
+
+```
+Package.swift                 iOS package, product "FeedbackDuck"
+Sources/FeedbackDuck/         Core (models, client, store, diagnostics, beta gate) + UI + triggers
+Tests/FeedbackDuckTests/      Swift Testing, loads contract/vectors.json
+android/                      Gradle build, module :sdk (namespace com.eslamx.feedbackduck)
+contract/                     feedback.v1.schema.json + vectors.json
+scripts/verify.sh             Runs both platforms
+scripts/vendor-into.sh        Copies a tagged snapshot into an app repo
+```
+
+No third-party runtime dependencies on either platform. Android may use AndroidX core, activity-compose, lifecycle, and the Compose BOM (no Material 3 components on screens: plain Compose foundation so the look matches iOS).
+
+## 8. Review Amendments
+
+These rules close the cross-model review findings. They win over earlier sections.
+
+1. **One send at a time per `reportId`.** A runtime-wide in-flight set (process singleton) guards every send path: Send, Send now, launch retry. A second send of an id that is in flight does nothing and the UI shows the sending state.
+2. **Results apply to the matching draft only.** Recording an attempt, a result, or a clear changes the stored draft only when its `reportId` equals the request `reportId`. Clear uses the request id, never an id from the response body.
+3. **Sends outlive the UI.** The send and its result handling run in an SDK-owned scope (iOS: an unstructured `Task` held by the runtime, Android: a runtime `CoroutineScope(SupervisorJob() + Dispatchers.IO)`), not in a view or composition scope. Rotation, dark-mode change, or closing the UI never cancels a send. `isSending` resets in a `finally` path. A reopened form shows the sending state for an in-flight id.
+4. **No file IO or PackageManager calls on the main thread** (Android). The draft store and diagnostics run on `Dispatchers.IO`.
+5. **The draft store never throws into the host.** Write errors are caught. The caller gets "not saved". `installId` stays stable in memory for the session. When a save fails before Send, the send still runs. A `retry` result then shows the body `feedback.status.retry.body_unsaved`: "Not sent. We could not save your note on this phone. Copy it before you close this page." with the message text selectable on the Result page.
+6. **Never overwrite an unreadable draft file.** When the file exists and the read fails (IO error, or a `schemaVersion` newer than the SDK knows), the store refuses writes for the session. Quarantine (`.corrupt`) only after a JSON parse failure. Both platforms keep the draft and `installId` in ONE file.
+7. **Redirects are not followed** on either platform. Any 3xx maps to `unexpected(status)`.
+8. **Rejected field.** After `rejected(field)` and Edit, the form shows the hint for `field` when it is `title`, `email`, or `message` (`feedback.form.error.<field>_invalid`, English "Check this field."). Other or nil fields show no hint.
+9. **Spinner placement.** The button that started the action shows the progress. Labels: the Preview back button is "Back" (`feedback.common.back`).
+10. **Bubble insets.** The clamp and snap use all four safe insets (start and end too). On iOS compute in the real layout direction: no forced LTR.
+11. **Keyboard.** Moving Form → Preview clears focus and hides the keyboard. Android hides the bubble with `WindowInsets.isImeVisible` and documents that the host must call `enableEdgeToEdge()`. iOS hides it on `keyboardWillShow`/`keyboardWillHide`.
+12. **Shake focus.** iOS never calls `becomeFirstResponder` while the keyboard is visible or another responder is first responder. It tries again on `keyboardDidHide`.
+13. **Presentation state.** `isPresented` turns true only after the UI appears and false when it goes away (iOS presentation completion and dismissal, Android Activity `onStart`/`onDestroy` with `isFinishing`). A failed presentation leaves it false. Debug builds assert when `present()` runs before `configure`.
+14. **Accessibility.** Default fonts scale with Dynamic Type / font scale (iOS `Font.custom(_:size:relativeTo:)` or system styles, Android `sp`). Page titles have the heading trait / `semantics { heading() }`. Every text field has a semantic label equal to its visible label. The segmented control allows 2 lines.
+15. **iOS privacy manifest.** The package ships `Resources/PrivacyInfo.xcprivacy`: `NSPrivacyAccessedAPICategoryUserDefaults` reason `CA92.1`, the three collected data types, tracking `false`.
+16. **Vector tests compare every key present in `expect`** (`message`, `title`, `email` with `null` meaning absent, `error`, `kind`, `field`, `retryAfter`, `issueUrl`, `status`). A missing comparison is a test bug.
+
+## 9. Screenshots
+
+Visual spec approved for the screenshots feature. These rules win over earlier sections.
+
+### 9.1 Config and wire
+- New config field `screenshots: Bool`, default `true`. `isPublicRepo == true` or `screenshots == false` turns the feature off: no capture, no row.
+- Request: optional top-level `screenshot` = standard base64 (RFC 4648, `=` padding, no line breaks) of one JPEG. Send the key only when the user attached a screenshot.
+- Limits: decoded JPEG 1 to 460800 bytes, each side 1 to 2048 px. The 16384-byte body rule applies to the JSON body WITHOUT the `screenshot` key (the old text rules stay exactly the same). A JPEG over 460800 bytes → validation error `screenshotTooLarge` (the encoder in 9.4 prevents it).
+- Request timeout: 30 s when the body has a screenshot, else the old 8 s.
+- `rejected(field: "screenshot")` (server `invalid:screenshot`) → after Edit the form shows `feedback.form.error.screenshot_invalid` under the screenshot row (extends rule 8.8).
+
+### 9.2 Capture
+- Capture at the trigger (bubble tap, shake, `present()`), BEFORE the SDK UI shows. The bubble must never be in the image: hide it, let one frame render, then capture.
+- iOS: the key window of the foreground-active scene, `UIGraphicsImageRenderer` + `drawHierarchy(in:afterScreenUpdates: true)`, on the main actor.
+- Android: `PixelCopy.request(window, ...)` on the resumed host Activity window (API 26+), off the main thread for the scale step. When the host window has `FLAG_SECURE`, do not capture.
+- Scale the capture so the long side is at most 1600 px. Keep it in memory only (runtime singleton), never on disk before the user attaches it.
+- Capture failure or timeout (500 ms) → no screenshot, the row stays hidden. Never block or delay the form for more than 500 ms.
+- Drop the in-memory capture when the UI closes, and after a send result.
+
+### 9.3 Form row (mockup frames 1, 2, 6)
+- Above the Preview button, only when a capture exists: a card (`inset` fill, `cardRadius`) with a 56x100 thumbnail (`controlRadius` 8, 1 px `line` border), label `feedback.form.screenshot`, detail `feedback.form.screenshot.detail`, and a switch. The switch is OFF by default.
+- Switch ON → a secondary button `feedback.form.screenshot.markup` (height 54) under the card opens the editor. Switch OFF → no screenshot is sent. The marks stay in memory while the form is open.
+- The whole card is one accessibility element with the switch trait/role. Test IDs: `feedback.form.screenshot` (the switch), `feedback.form.screenshot.thumb`, `feedback.form.screenshot.markup`.
+
+### 9.4 Editor (mockup frames 3, 4)
+- Full page pushed from the Form. Top bar: back icon (start, discards the changes of this editor visit), title `feedback.editor.title`, text button `feedback.common.done` (end).
+- The image fits the space between the top bar and the toolbar on an `inset` background. Test ID `feedback.editor.canvas`.
+- Toolbar: Pen, Box, Hide, Undo (icon + label, inline vector icons). The selected tool uses `accent` fill and `onAccent` content. Pen is selected when the editor opens. Undo removes the last mark and is disabled when there are no marks. Muted hint under the toolbar: `feedback.editor.hint`.
+- Marks: Pen = freehand path. Box = drag a rectangle outline. Hide = drag a solid `#000000` rectangle. Mark color `#E5484D` in both themes. Stroke width = 0.6 % of the image long side, minimum 3 px. A Box or Hide smaller than 8x8 image px is dropped. Store mark coordinates in image pixels (normalized at the view boundary).
+- Marks draw in the order the user made them.
+- Editing again starts from the ORIGINAL capture plus the current marks, so Undo works across visits. Done replaces the marks list.
+- Done burns the marks into a new bitmap and encodes the JPEG: long side max 1600 px, quality 0.75, then 0.65, 0.55, 0.5; if still over 460800 bytes, long side 1200 px at 0.6. No metadata (no EXIF, no GPS). Encode off the main thread.
+- Only the final JPEG leaves the editor. The original capture and the marks never go to disk.
+
+### 9.5 Preview (mockup frame 5)
+- When attached: a panel with the small-caps label `feedback.preview.screenshot` and the final JPEG at panel width, `cardRadius` corners. Test ID `feedback.preview.screenshot`.
+- The note line uses `feedback.preview.private_screenshot` instead of `feedback.preview.private` when a screenshot is attached.
+
+### 9.6 Draft
+- `schemaVersion` 2 adds optional `screenshot` (base64 of the final JPEG) to the ONE draft file. The store reads version 1 and 2. Rule 8.6 stays: a newer version → refuse writes.
+- Send, Send now, and launch retry send the stored screenshot again. Clearing the draft removes it.
+- If the save with the screenshot fails, rule 8.5 applies.
+
+### 9.7 Privacy
+- iOS `PrivacyInfo.xcprivacy` adds `NSPrivacyCollectedDataTypePhotosorVideos` (linked `false`, tracking `false`, purpose `NSPrivacyCollectedDataTypePurposeAppFunctionality`).
+- README: host apps add Photos (optional, user-initiated) to the App Store privacy form and the Play Data safety form, and name Cloudflare R2 storage with a 180-day expiry on their privacy page.
+
+### 9.8 Strings
+
+| Key | English |
+| :--- | :--- |
+| `feedback.form.screenshot` | Attach screenshot |
+| `feedback.form.screenshot.detail` | Of the screen you were on. You can hide private parts. |
+| `feedback.form.screenshot.markup` | Mark up |
+| `feedback.form.error.screenshot_invalid` | Remove the screenshot and try again. |
+| `feedback.editor.title` | Mark up |
+| `feedback.editor.pen` | Pen |
+| `feedback.editor.box` | Box |
+| `feedback.editor.hide` | Hide |
+| `feedback.editor.undo` | Undo |
+| `feedback.editor.hint` | Hide covers private parts in black before the image leaves this phone. |
+| `feedback.editor.canvas` | Screenshot. Drag to mark it. |
+| `feedback.preview.screenshot` | Screenshot |
+| `feedback.preview.private_screenshot` | Only the {app} team sees this. The screenshot is kept for 180 days. |
+
+Test IDs (add to section 6): `feedback.form.screenshot`, `feedback.form.screenshot.thumb`, `feedback.form.screenshot.markup`, `feedback.editor.canvas`, `feedback.editor.pen`, `feedback.editor.box`, `feedback.editor.hide`, `feedback.editor.undo`, `feedback.editor.done`, `feedback.preview.screenshot`.
+
+### 9.9 Tests
+- Vectors: `validation` entries may carry `screenshotBytes: n` (attach a dummy screenshot of n decoded bytes). Status vector `400 invalid:screenshot`.
+- Unit tests on both platforms: the encoder stays at or under 460800 bytes for a noisy 1600x3200 bitmap, the JPEG starts with `FF D8 FF` and has no APP1 Exif segment, a Hide mark makes its pixels black in the output, draft v1 → v2 read, the request JSON keeps the 16384 rule without the screenshot.
+
+### 9.10 Footer
+- The Form page shows one centered line under the Preview button: the Feedback Duck mark (14 pt/dp, mono, `muted` color) and `feedback.footer.brand` "Sent with Feedback Duck" (13 pt/sp, `muted`). Not shown on Preview, Editor, or Result.
+- Mark: the Feedback Duck mono mark as an inline vector (iOS `Path` or `Shape`, Android `ImageVector`). No image files.
+- Config `branding: Bool`, default `true`. `false` hides the line.
+- Decorative for screen readers except the text (the mark has no label). Test ID `feedback.footer`.
+
+### 9.11 Review Amendments
+These rules close the cross-model review of the screenshot work. They win over 9.1-9.10.
+
+1. **Done never loses marks.** If burn or encode fails, the editor stays open, keeps the marks, and shows `feedback.form.error.screenshot_invalid`. Both platforms.
+2. **Metadata strip fails closed (iOS).** Any anomaly (not a JPEG, no marker, truncated or bad segment length) returns nil, which counts as an encode failure. Keep SOI, APP0, DQT, SOF, DHT, DRI, SOS and scan data. Drop APP1-APP15 and COM everywhere, also between scans. Stop at EOI and drop trailing bytes. Android `Bitmap.compress` output gets the same check in a test.
+3. **Edit after a failed send keeps the screenshot editable (both).** When an attached JPEG exists, the row stays, the switch stays ON, and Mark up opens the editor with the sent JPEG as the source (marks start empty). Switch OFF removes it.
+4. **Hide is pixel-exact.** Hide rectangles snap outward (floor left/top, ceil right/bottom) and grow by 2 px on each side. No anti-aliasing for Hide. At the 1200 px step, re-render from the original capture with scaled marks and the same snapping.
+5. **One capture per presentation.** A "presenting" flag stays set from the trigger until the UI appears or the presentation fails. A second trigger in that window does nothing. Android uses an atomic compare-and-set.
+6. **Capture budget is real.** Measure the elapsed time of the capture. Over 500 ms → drop the image (no row). iOS keeps the capture gate alive for the whole await.
+7. **Bubble hide is confirmed (Android).** Capture only after the bubble reports two drawn frames with `isCapturing == true`, with the 500 ms budget as the limit.
+8. **Memory.** Recycle the full-window bitmap after scaling (Android). Never keep more than the scaled capture plus the final JPEG.
+9. **Encoder ladder (both, exact):** long side 1600 at quality 0.75, 0.65, 0.55, 0.50; then 1200 at 0.60, 0.50, 0.40. Still over 460800 bytes → encode failure (rule 1).
+10. **Editor Done turns the switch ON (both).** Back and swipe-back discard the changes of this visit. Block interactive back while saving.
+11. **Preview data never carries the base64.** Exclude `screenshot` from preview rows and from any "exact JSON" preview text. Show the image only.
+12. **Tests:** crafted JPEGs for the stripper (EXIF with GPS, APP13, COM, truncated segment, trailing bytes); Android capture path with a fake PixelCopy and frame seam (timeout, late callback, FLAG_SECURE with a laid-out decor view); Hide edge pixels are pure black after encode at both ladder sizes.
+
+### 9.12 Fixes. These rules win over 9.2 and 9.11.6.
+1. **Form keyboard (iOS).** The form `ScrollView` uses `.scrollDismissesKeyboard(.interactively)`. A keyboard toolbar shows one trailing button `feedback.common.done` (test ID `feedback.keyboard.done`) that clears focus. The user can always reach the screenshot row and Preview. Android: no change (system Back hides the keyboard). Holdout: open form → type in "What happened?" → Done → screenshot switch is tappable.
+2. **Late capture attaches (Android).** Cause: on a loaded device, PixelCopy plus scale can take more than 500 ms, so the first capture was lost.
+   - At 500 ms the form still opens without the row, as before.
+   - A PixelCopy that started before 500 ms keeps running. It has a hard cap of 3000 ms from the trigger.
+   - A capture that has not reached `PixelCopy.request` at 500 ms never starts.
+   - When the late capture finishes, the SDK attaches it to the open form of the same launch token. The row appears with the switch OFF. Focus and text stay as they are.
+   - Drop the late capture and recycle its bitmaps when it passes the cap, when the form closed, when the launch token changed, or when a capture already exists.
+3. **Capture budget (iOS).** `drawHierarchy` blocks the main thread, so the form already waited. Keep a capture that finished within 3000 ms. Drop it only past 3000 ms.
+4. **Tests (Android).** Use the fake PixelCopy and frame seam. Callback at 700 ms → form opens without a capture, then the row appears with the switch OFF. Callback at 3100 ms → dropped and recycled. Form closed before the callback → recycled, not attached. Frame wait still pending at 500 ms → PixelCopy is never requested.
+
+### 9.13 Bubble Mark
+These rules win over the speech-bubble icon rule in section 3.
+- **Mark source:** Show the Feedback Duck mark (`feedback-duck-mono.svg`) inside the 52 pt/dp bubble using the inline vector (`FeedbackDuckMark` on iOS with even-odd fill, `FeedbackDuckMarkVector` on Android).
+- **Color and contrast:** Fill the mark with `onAccent` on the `accent` circle. Host apps keep their own `accent` and `onAccent` colors.
+- **Size:** Render the mark in a 36.5 pt/dp box (about 30 pt/dp visible width across the 512x512 viewBox).
+- **Optical centering:** Shift the 512x512 mark by physical `(-0.7, +0.55)` pt/dp so the visible bounds (`x` 56..476, `y` 54..443) sit optically centered in both LTR and RTL.
+- **Accessibility:** Mark the duck graphic as decorative for screen readers (`accessibilityHidden(true)` on iOS, `contentDescription = null` on Android). Keep the bubble label "Send feedback", button trait/role, test ID `feedback.bubble`, and minimum target 48 pt/dp.
+- **Config independence:** `branding: false` hides only the form footer line (section 9.10). It does not hide the bubble mark.

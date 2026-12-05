@@ -1,0 +1,52 @@
+import SwiftUI
+import UIKit
+
+private struct FeedbackDuckHostModifier: ViewModifier {
+    @State private var isKeyboardVisible = false
+
+    func body(content: Content) -> some View {
+        let state = FeedbackDuck.state
+        let runtime = FeedbackDuck.runtime
+        let showBubble = state.bubbleEnabled && !state.isPresented && !state.isCapturingScreenshot && !isKeyboardVisible
+
+        content
+            .overlay {
+                if let runtime, showBubble {
+                    FeedbackBubbleOverlay(
+                        theme: runtime.config.theme,
+                        bottomInset: runtime.config.bubbleBottomInset,
+                        preferences: runtime.preferences,
+                        label: runtime.strings.string(for: "feedback.bubble.label"),
+                        onTap: {
+                            FeedbackDuck.present()
+                        }
+                    )
+                }
+            }
+            .background(
+                ShakeDetectorView(
+                    isActive: runtime != nil && state.shakeEnabled && !state.isPresented,
+                    onShake: {
+                        guard FeedbackDuck.state.shakeEnabled, !FeedbackDuck.state.isPresented else { return }
+                        FeedbackDuck.present()
+                    }
+                )
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            )
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                isKeyboardVisible = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                isKeyboardVisible = false
+            }
+    }
+}
+
+public extension View {
+    /// Installs the Feedback Duck floating bubble and shake trigger.
+    func feedbackDuck() -> some View {
+        modifier(FeedbackDuckHostModifier())
+    }
+}

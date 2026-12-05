@@ -1,0 +1,375 @@
+import Foundation
+import Observation
+import SwiftUI
+import UIKit
+
+/// Public entrypoint for Feedback Duck SDK.
+@MainActor
+public enum FeedbackDuck {
+    public static let state = FeedbackDuckState()
+
+    static var runtime: FeedbackDuckRuntime?
+
+    /// Configures the SDK once at launch and runs a single background auto-retry if needed.
+    public static func configure(_ config: FeedbackDuckConfig) {
+        if !FeedbackReport.isAppIdValid(config.appId) {
+            assertionFailure("FeedbackDuckConfig.appId must match ^[a-z0-9-]+$ and be <= 64 characters.")
+        }
+        configure(
+            config,
+            store: FeedbackDuckDraftStore(fileURL: FeedbackDuckFile.defaultURL()),
+            transport: URLSessionFeedbackDuckTransport(),
+            defaults: .standard,
+            diagnostics: FeedbackDuckDiagnosticsBuilder.make(),
+            betaCheck: { await FeedbackDuckBetaGate.isTestFlight() }
+        )
+    }
+
+    /// Presents the feedback UI if not already open.
+    public static func present() {
+        guard let runtime else {
+            assertionFailure("FeedbackDuck.present() called before FeedbackDuck.configure(_:).")
+            return
+        }
+        runtime.present()
+    }
+
+    /// Updates and persists the user's bubble toggle choice (no-op when trigger is `.off`).
+    public static func setBubbleEnabled(_ enabled: Bool) {
+        guard let runtime else {
+            assertionFailure("FeedbackDuck.setBubbleEnabled(_:) called before FeedbackDuck.configure(_:).")
+            return
+        }
+        runtime.setBubbleEnabled(enabled)
+    }
+
+    /// Updates and persists the user's shake toggle choice (no-op when trigger is `.off`).
+    public static func setShakeEnabled(_ enabled: Bool) {
+        guard let runtime else {
+            assertionFailure("FeedbackDuck.setShakeEnabled(_:) called before FeedbackDuck.configure(_:).")
+            return
+        }
+        runtime.setShakeEnabled(enabled)
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    static func configure(
+        _ config: FeedbackDuckConfig,
+        store: FeedbackDuckDraftStore,
+        transport: any FeedbackDuckTransport,
+        defaults: UserDefaults,
+        diagnostics: FeedbackDiagnostics,
+        betaCheck: @escaping @Sendable () async -> Bool,
+        presenter: (any FeedbackDuckPresenting)? = nil,
+        screenshotCapturer: (any FeedbackDuckScreenshotCapturing)? = nil
+    ) {
+        guard FeedbackDuckConfig.isValidEndpoint(config.endpoint) else {
+            let message = "FeedbackDuckConfig.endpoint must be an https URL with a host."
+            NSLog("FeedbackDuck: %@", message)
+            runtime?.cancelStartupTask()
+            runtime = nil
+            return
+        }
+        runtime?.cancelStartupTask()
+        state.isPresented = false
+        state.isCapturingScreenshot = false
+        let preferences = FeedbackDuckPreferences(defaults: defaults)
+        let client = FeedbackDuckClient(transport: transport, endpoint: config.endpoint)
+        let resolvedPresenter = presenter ?? UIKitFeedbackDuckPresenter()
+        let resolvedCapturer = screenshotCapturer ?? UIKitScreenshotCapturer()
+        let newRuntime = FeedbackDuckRuntime(
+            config: config,
+            state: state,
+            store: store,
+            client: client,
+            preferences: preferences,
+            diagnostics: diagnostics,
+            betaCheck: betaCheck,
+            presenter: resolvedPresenter,
+            screenshotCapturer: resolvedCapturer
+        )
+        runtime = newRuntime
+        newRuntime.start()
+    }
+}
+
+/// Internal runtime coordinator holding dependencies for the configured SDK instance.
+@MainActor
+final class FeedbackDuckRuntime {
+    let config: FeedbackDuckConfig
+    let state: FeedbackDuckState
+    let store: FeedbackDuckDraftStore
+    let client: FeedbackDuckClient
+    let preferences: FeedbackDuckPreferences
+    let diagnostics: FeedbackDiagnostics
+    let strings: FeedbackDuckStrings
+    let sendManager = FeedbackDuckSendManager()
+    var capturedScreenshot: UIImage?
+    private let betaCheck: @Sendable () async -> Bool
+    private let presenter: any FeedbackDuckPresenting
+    private let screenshotCapturer: any FeedbackDuckScreenshotCapturing
+    private var startupTask: Task<Void, Never>?
+    private var presentationTask: Task<Void, Never>?
+    private var activeCaptureGate: CaptureContinuationGate?
+    private var isPresenting = false
+    private var presentationGeneration: UInt64 = 0
+
+    init(
+        config: FeedbackDuckConfig,
+        state: FeedbackDuckState,
+        store: FeedbackDuckDraftStore,
+        client: FeedbackDuckClient,
+        preferences: FeedbackDuckPreferences,
+        diagnostics: FeedbackDiagnostics,
+        betaCheck: @escaping @Sendable () async -> Bool,
+        presenter: any FeedbackDuckPresenting = UIKitFeedbackDuckPresenter(),
+        screenshotCapturer: any FeedbackDuckScreenshotCapturing = UIKitScreenshotCapturer()
+    ) {
+        self.config = config
+        self.state = state
+        self.store = store
+        self.client = client
+        self.preferences = preferences
+        self.diagnostics = diagnostics
+        strings = FeedbackDuckStrings(appName: config.appName, overrides: config.strings)
+        self.betaCheck = betaCheck
+        self.presenter = presenter
+        self.screenshotCapturer = screenshotCapturer
+    }
+
+    func start() {
+        applyResolvedTriggers(isBeta: false)
+        startupTask = Task { [weak self] in
+            await self?.runStartup()
+        }
+    }
+
+    func cancelStartupTask() {
+        presentationGeneration &+= 1
+        startupTask?.cancel()
+        startupTask = nil
+        presentationTask?.cancel()
+        presentationTask = nil
+        activeCaptureGate?.cancel()
+        activeCaptureGate = nil
+        isPresenting = false
+        state.isCapturingScreenshot = false
+        capturedScreenshot = nil
+    }
+
+    func present() {
+        guard !state.isPresented, !isPresenting else { return }
+        isPresenting = true
+        presentationGeneration &+= 1
+        let generation = presentationGeneration
+        let shouldCapture = config.screenshots && !config.isPublicRepo
+        if !shouldCapture {
+            capturedScreenshot = nil
+            presentUI(generation: generation)
+            return
+        }
+        if !state.bubbleEnabled {
+            capturedScreenshot = captureSynchronouslyWithinBudget()
+            presentUI(generation: generation)
+            return
+        }
+
+        state.isCapturingScreenshot = true
+        presentationTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let cgImage = await captureAfterHidingBubble()
+            guard generation == presentationGeneration else { return }
+            state.isCapturingScreenshot = false
+            presentationTask = nil
+            guard !Task.isCancelled, !state.isPresented else {
+                isPresenting = false
+                return
+            }
+            capturedScreenshot = cgImage.map { UIImage(cgImage: $0, scale: 1.0, orientation: .up) }
+            presentUI(generation: generation)
+        }
+    }
+
+    func dismiss() {
+        presentationGeneration &+= 1
+        presentationTask?.cancel()
+        presentationTask = nil
+        activeCaptureGate?.cancel()
+        activeCaptureGate = nil
+        isPresenting = false
+        state.isCapturingScreenshot = false
+        capturedScreenshot = nil
+        presenter.dismiss { [weak self] in
+            self?.isPresenting = false
+            self?.state.isPresented = false
+            self?.capturedScreenshot = nil
+        }
+    }
+
+    func clearCapturedScreenshot() {
+        capturedScreenshot = nil
+    }
+
+    private func presentUI(generation: UInt64) {
+        let rootView = FeedbackDuckRootView(runtime: self)
+        let didStart = presenter.present(
+            rootView: rootView,
+            onPresented: { [weak self] in
+                guard let self, presentationGeneration == generation else { return }
+                isPresenting = false
+                state.isPresented = true
+            },
+            onDismissed: { [weak self] in
+                guard let self, presentationGeneration == generation else { return }
+                isPresenting = false
+                state.isPresented = false
+                capturedScreenshot = nil
+            }
+        )
+        if !didStart, presentationGeneration == generation {
+            isPresenting = false
+            capturedScreenshot = nil
+        }
+    }
+
+    private func captureSynchronouslyWithinBudget() -> UIImage? {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let cgImage = screenshotCapturer.captureKeyWindowNow()
+        let elapsed = start.duration(to: clock.now)
+        guard elapsed <= screenshotCapturer.captureBudgetDuration, let cgImage else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage, scale: 1.0, orientation: .up)
+    }
+
+    private func captureAfterHidingBubble() async -> CGImage? {
+        let capturer = screenshotCapturer
+        let gate = CaptureContinuationGate()
+        activeCaptureGate = gate
+        defer {
+            if activeCaptureGate === gate {
+                activeCaptureGate = nil
+            }
+        }
+        let clock = ContinuousClock()
+        let start = clock.now
+        let image = await withCheckedContinuation { continuation in
+            gate.start(capturer: capturer, continuation: continuation, clock: clock, start: start)
+        }
+        let elapsed = start.duration(to: clock.now)
+        return elapsed > capturer.captureBudgetDuration ? nil : image
+    }
+
+    func setBubbleEnabled(_ enabled: Bool) {
+        guard config.bubble != .off else {
+            state.bubbleEnabled = false
+            return
+        }
+        preferences.setBubbleUserChoice(enabled)
+        state.bubbleEnabled = enabled
+    }
+
+    func setShakeEnabled(_ enabled: Bool) {
+        guard config.shake != .off else {
+            state.shakeEnabled = false
+            return
+        }
+        preferences.setShakeUserChoice(enabled)
+        state.shakeEnabled = enabled
+    }
+
+    func refreshWaitingDraftFlag() async {
+        let hasDraft = await store.pendingDraft() != nil
+        state.hasWaitingDraft = hasDraft
+    }
+
+    private func applyResolvedTriggers(isBeta: Bool) {
+        state.bubbleEnabled = FeedbackDuckTriggerResolver.resolve(
+            trigger: config.bubble,
+            userChoice: preferences.bubbleUserChoice(),
+            isBeta: isBeta
+        )
+        state.shakeEnabled = FeedbackDuckTriggerResolver.resolve(
+            trigger: config.shake,
+            userChoice: preferences.shakeUserChoice(),
+            isBeta: isBeta
+        )
+    }
+
+    private func runStartup() async {
+        let needsBetaCheck = (config.bubble == .beta && preferences.bubbleUserChoice() == nil)
+            || (config.shake == .beta && preferences.shakeUserChoice() == nil)
+
+        if needsBetaCheck {
+            let isBeta = await betaCheck()
+            if !Task.isCancelled {
+                applyResolvedTriggers(isBeta: isBeta)
+            }
+        }
+
+        guard !Task.isCancelled else { return }
+        await refreshWaitingDraftFlag()
+
+        guard !Task.isCancelled else { return }
+        if await store.shouldAutoRetryOnLaunch(), let draft = await store.pendingDraft() {
+            let task = sendManager.startSend(
+                report: draft,
+                saveDraftFirst: false,
+                isPublicRepo: config.isPublicRepo,
+                store: store,
+                client: client,
+                onDraftPresenceChanged: { [weak self] hasDraft in
+                    self?.state.hasWaitingDraft = hasDraft
+                }
+            )
+            _ = await task?.value
+        }
+    }
+}
+
+@MainActor
+private final class CaptureContinuationGate {
+    private var continuation: CheckedContinuation<CGImage?, Never>?
+    private var captureTask: Task<Void, Never>?
+    private var timeoutTask: Task<Void, Never>?
+
+    func start(
+        capturer: any FeedbackDuckScreenshotCapturing,
+        continuation: CheckedContinuation<CGImage?, Never>,
+        clock: ContinuousClock,
+        start: ContinuousClock.Instant
+    ) {
+        self.continuation = continuation
+        let frameWait = capturer.frameWaitDuration
+        let budget = capturer.captureBudgetDuration
+        captureTask = Task { @MainActor in
+            try? await Task.sleep(for: frameWait)
+            guard !Task.isCancelled else {
+                self.finish(with: nil)
+                return
+            }
+            let image = await capturer.captureKeyWindowAsync()
+            let elapsed = start.duration(to: clock.now)
+            self.finish(with: elapsed > budget ? nil : image)
+        }
+        timeoutTask = Task { @MainActor in
+            try? await Task.sleep(for: budget)
+            self.finish(with: nil)
+        }
+    }
+
+    func cancel() {
+        finish(with: nil)
+    }
+
+    private func finish(with image: CGImage?) {
+        guard let continuation else { return }
+        self.continuation = nil
+        captureTask?.cancel()
+        timeoutTask?.cancel()
+        captureTask = nil
+        timeoutTask = nil
+        continuation.resume(returning: image)
+    }
+}

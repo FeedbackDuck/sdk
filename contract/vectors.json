@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "notes": "Shared test vectors for the iOS and Android SDK. A string field may be a plain string or {\"repeat\": s, \"count\": n} which means s repeated n times. Lengths are Unicode code points. installId and reportId are fixed so encoded sizes match. A validation entry may carry screenshotBytes: n, which attaches a dummy screenshot of n decoded bytes. The 16384-byte body rule never counts the screenshot.",
+  "fixed": {
+    "appId": "feedback-duck-smoke",
+    "installId": "AAAAAAAAAAAAAAAAAAAAAA",
+    "reportId": "3f6c2a9e-8d1b-4c7a-9e2f-1a2b3c4d5e6f",
+    "diagnostics": { "platform": "ios", "osVersion": "26.2", "appVersion": "1.5.1", "build": "15", "locale": "en-US" }
+  },
+  "validation": [
+    { "name": "plain message", "input": { "type": "bug", "message": "It stops." }, "isPublicRepo": false, "expect": { "ok": true, "message": "It stops.", "title": null, "email": null } },
+    { "name": "trim message and title", "input": { "type": "idea", "title": "  Dark mode \n", "message": "\n\t Add it  " }, "isPublicRepo": false, "expect": { "ok": true, "message": "Add it", "title": "Dark mode", "email": null } },
+    { "name": "trim BOM", "input": { "type": "other", "message": "﻿Hello﻿" }, "isPublicRepo": false, "expect": { "ok": true, "message": "Hello", "title": null, "email": null } },
+    { "name": "blank title is omitted", "input": { "type": "bug", "title": "   ", "message": "x" }, "isPublicRepo": false, "expect": { "ok": true, "message": "x", "title": null, "email": null } },
+    { "name": "blank email is omitted", "input": { "type": "bug", "message": "x", "email": "  " }, "isPublicRepo": false, "expect": { "ok": true, "message": "x", "title": null, "email": null } },
+    { "name": "email kept on private repo", "input": { "type": "bug", "message": "x", "email": " a.b+c@example.co " }, "isPublicRepo": false, "expect": { "ok": true, "message": "x", "title": null, "email": "a.b+c@example.co" } },
+    { "name": "email stripped on public repo", "input": { "type": "bug", "message": "x", "email": "a@example.com" }, "isPublicRepo": true, "expect": { "ok": true, "message": "x", "title": null, "email": null } },
+    { "name": "empty message", "input": { "type": "bug", "message": " \n\t " }, "isPublicRepo": false, "expect": { "ok": false, "error": "messageEmpty" } },
+    { "name": "message at limit", "input": { "type": "bug", "message": { "repeat": "a", "count": 5000 } }, "isPublicRepo": false, "expect": { "ok": true } },
+    { "name": "message over limit", "input": { "type": "bug", "message": { "repeat": "a", "count": 5001 } }, "isPublicRepo": false, "expect": { "ok": false, "error": "messageTooLong" } },
+    { "name": "emoji count as code points", "input": { "type": "bug", "message": { "repeat": "😀", "count": 5000 } }, "isPublicRepo": false, "expect": { "ok": false, "error": "bodyTooLarge" } },
+    { "name": "emoji at title limit", "input": { "type": "bug", "title": { "repeat": "🦆", "count": 120 }, "message": "x" }, "isPublicRepo": false, "expect": { "ok": true } },
+    { "name": "title over limit", "input": { "type": "bug", "title": { "repeat": "t", "count": 121 }, "message": "x" }, "isPublicRepo": false, "expect": { "ok": false, "error": "titleTooLong" } },
+    { "name": "email markdown rejected", "input": { "type": "bug", "message": "x", "email": "![x](https://evil.example/p.png)@b.co" }, "isPublicRepo": false, "expect": { "ok": false, "error": "emailInvalid" } },
+    { "name": "email without tld rejected", "input": { "type": "bug", "message": "x", "email": "a@b" }, "isPublicRepo": false, "expect": { "ok": false, "error": "emailInvalid" } },
+    { "name": "invalid email ignored on public repo", "input": { "type": "bug", "message": "x", "email": "not-an-email" }, "isPublicRepo": true, "expect": { "ok": true, "email": null } },
+    { "name": "body too large with escapes", "input": { "type": "bug", "message": { "repeat": "a\u0001", "count": 2500 } }, "isPublicRepo": false, "expect": { "ok": false, "error": "bodyTooLarge" } },
+    { "name": "screenshot at limit", "input": { "type": "bug", "message": "x" }, "screenshotBytes": 460800, "isPublicRepo": false, "expect": { "ok": true } },
+    { "name": "screenshot over limit", "input": { "type": "bug", "message": "x" }, "screenshotBytes": 460801, "isPublicRepo": false, "expect": { "ok": false, "error": "screenshotTooLarge" } },
+    { "name": "screenshot does not count toward the text body cap", "input": { "type": "bug", "message": { "repeat": "a", "count": 5000 } }, "screenshotBytes": 400000, "isPublicRepo": false, "expect": { "ok": true } }
+  ],
+  "status": [
+    { "name": "201 private", "status": 201, "body": "{\"reportId\":\"3f6c2a9e-8d1b-4c7a-9e2f-1a2b3c4d5e6f\"}", "expect": { "kind": "delivered", "issueUrl": null } },
+    { "name": "201 public", "status": 201, "body": "{\"reportId\":\"3f6c2a9e-8d1b-4c7a-9e2f-1a2b3c4d5e6f\",\"issueUrl\":\"https://github.com/o/r/issues/7\"}", "expect": { "kind": "delivered", "issueUrl": "https://github.com/o/r/issues/7" } },
+    { "name": "200 empty body", "status": 200, "body": "", "expect": { "kind": "delivered", "issueUrl": null } },
+    { "name": "400 with field", "status": 400, "body": "{\"error\":\"invalid:email\"}", "expect": { "kind": "rejected", "field": "email" } },
+    { "name": "400 without field", "status": 400, "body": "{\"error\":\"bad_json\"}", "expect": { "kind": "rejected", "field": null } },
+    { "name": "400 empty field", "status": 400, "body": "{\"error\":\"invalid:\"}", "expect": { "kind": "rejected", "field": null } },
+    { "name": "403", "status": 403, "body": "{\"error\":\"app_disabled\"}", "expect": { "kind": "disabled" } },
+    { "name": "413", "status": 413, "body": "", "expect": { "kind": "tooLarge" } },
+    { "name": "429 with header", "status": 429, "retryAfter": "30", "body": "", "expect": { "kind": "retry", "retryAfter": 30 } },
+    { "name": "429 without header", "status": 429, "body": "", "expect": { "kind": "retry", "retryAfter": 60 } },
+    { "name": "429 bad header", "status": 429, "retryAfter": "soon", "body": "", "expect": { "kind": "retry", "retryAfter": 60 } },
+    { "name": "429 negative header", "status": 429, "retryAfter": "-5", "body": "", "expect": { "kind": "retry", "retryAfter": 60 } },
+    { "name": "429 zero header", "status": 429, "retryAfter": "0", "body": "", "expect": { "kind": "retry", "retryAfter": 0 } },
+    { "name": "429 fractional header", "status": 429, "retryAfter": "1.5", "body": "", "expect": { "kind": "retry", "retryAfter": 60 } },
+    { "name": "500", "status": 500, "body": "", "expect": { "kind": "retry", "retryAfter": null } },
+    { "name": "502", "status": 502, "body": "{\"error\":\"upstream\"}", "expect": { "kind": "retry", "retryAfter": null } },
+    { "name": "404", "status": 404, "body": "", "expect": { "kind": "unexpected", "status": 404 } },
+    { "name": "418", "status": 418, "body": "", "expect": { "kind": "unexpected", "status": 418 } },
+    { "name": "302", "status": 302, "body": "", "expect": { "kind": "unexpected", "status": 302 } },
+    { "name": "201 body reportId ignored", "status": 201, "body": "{\"reportId\":\"00000000-0000-4000-8000-000000000000\"}", "expect": { "kind": "delivered", "issueUrl": null, "reportId": "3f6c2a9e-8d1b-4c7a-9e2f-1a2b3c4d5e6f" } },
+    { "name": "301", "status": 301, "body": "", "expect": { "kind": "unexpected", "status": 301 } },
+    { "name": "400 invalid screenshot", "status": 400, "body": "{\"error\":\"invalid:screenshot\"}", "expect": { "kind": "rejected", "field": "screenshot" } }
+  ],
+  "draftLabel": [
+    { "name": "title wins", "title": "Office PC backup stops", "message": "Long text", "expect": "Office PC backup stops" },
+    { "name": "message cut at 40 code points", "title": null, "message": { "repeat": "🦆", "count": 50 }, "expect": { "repeat": "🦆", "count": 40 } },
+    { "name": "short message", "title": null, "message": "Hi", "expect": "Hi" }
+  ]
+}
