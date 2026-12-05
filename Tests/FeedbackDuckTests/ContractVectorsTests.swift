@@ -27,7 +27,56 @@ private struct VectorsFile: Decodable {
     let fixed: FixedBlock
     let validation: [ValidationVector]
     let status: [StatusVector]
+    let prefilledIssue: [PrefilledIssueVector]
     let draftLabel: [DraftLabelVector]
+}
+
+private struct PrefilledIssueLabels: Decodable {
+    let field: String
+    let value: String
+    let osName: String
+    let appVersion: String
+    let language: String
+
+    private enum CodingKeys: String, CodingKey {
+        case field
+        case value
+        case osName = "os"
+        case appVersion
+        case language
+    }
+}
+
+private struct PrefilledIssueValues: Decodable {
+    let osName: String
+    let appVersion: String
+    let language: String
+
+    private enum CodingKeys: String, CodingKey {
+        case osName = "os"
+        case appVersion
+        case language
+    }
+}
+
+private struct PrefilledIssueExpect: Decodable {
+    let title: String?
+    let titleStartsWith: String?
+    let titleCodePoints: Int?
+    let urlStartsWith: String?
+    let urlBytesUnder: Int?
+    let bodyStartsWith: String?
+}
+
+private struct PrefilledIssueVector: Decodable {
+    let name: String
+    let slug: String
+    let title: VectorString?
+    let typeLabel: String
+    let message: VectorString
+    let labels: PrefilledIssueLabels
+    let values: PrefilledIssueValues
+    let expect: PrefilledIssueExpect
 }
 
 private struct FixedBlock: Decodable {
@@ -240,6 +289,62 @@ struct ContractVectorsTests {
                 Issue.record("Status mismatch for \(vector.name): expected \(vector.expect.kind), got \(result)")
             }
         }
+    }
+
+    @Test("Prefilled issue vectors match contract")
+    func prefilledIssueVectors() throws {
+        let vectors = try Self.loadVectors()
+        #expect(!vectors.prefilledIssue.isEmpty)
+
+        for vector in vectors.prefilledIssue {
+            let context = FeedbackDuckIssueContext(
+                slug: vector.slug,
+                typeLabel: vector.typeLabel,
+                title: vector.title?.value,
+                message: vector.message.value,
+                fieldLabel: vector.labels.field,
+                valueLabel: vector.labels.value,
+                osLabel: vector.labels.osName,
+                osValue: vector.values.osName,
+                appVersionLabel: vector.labels.appVersion,
+                appVersionValue: vector.values.appVersion,
+                languageLabel: vector.labels.language,
+                languageValue: vector.values.language
+            )
+            let title = FeedbackDuckIssueLink.title(for: context)
+            if let expected = vector.expect.title {
+                #expect(title == expected, "Title mismatch for \(vector.name)")
+            }
+            if let prefix = vector.expect.titleStartsWith {
+                #expect(title.hasPrefix(prefix), "Title prefix mismatch for \(vector.name)")
+            }
+            if let codePoints = vector.expect.titleCodePoints {
+                #expect(FeedbackDuckText.length(of: title) == codePoints, "Title length mismatch for \(vector.name)")
+            }
+
+            let body = FeedbackDuckIssueLink.body(
+                for: context,
+                messagePrefix: vector.message.value
+            )
+            if let prefix = vector.expect.bodyStartsWith {
+                #expect(body.hasPrefix(prefix), "Body prefix mismatch for \(vector.name)")
+            }
+
+            let url = try #require(FeedbackDuckIssueLink.url(for: context), "Missing URL for \(vector.name)")
+            if let prefix = vector.expect.urlStartsWith {
+                #expect(url.hasPrefix(prefix), "URL prefix mismatch for \(vector.name)")
+            }
+            if let limit = vector.expect.urlBytesUnder {
+                #expect(url.utf8.count < limit, "URL too long for \(vector.name): \(url.utf8.count)")
+            }
+            #expect(url.contains("&body="), "URL has no body for \(vector.name)")
+        }
+    }
+
+    @Test("Percent encoding uses RFC 3986 and UTF-8")
+    func percentEncoding() {
+        #expect(FeedbackDuckIssueLink.percentEncode("a b/c?d=e&f") == "a%20b%2Fc%3Fd%3De%26f")
+        #expect(FeedbackDuckIssueLink.percentEncode("café/🦆") == "caf%C3%A9%2F%F0%9F%A6%86")
     }
 
     @Test("Draft label vectors match contract")

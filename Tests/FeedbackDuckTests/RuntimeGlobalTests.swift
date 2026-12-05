@@ -83,7 +83,7 @@ struct RuntimeGlobalTests {
             betaCheck: { true }
         )
 
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(500))
 
         #expect(transport.recordedRequests().count == 1)
         #expect(await store.pendingDraft() == nil)

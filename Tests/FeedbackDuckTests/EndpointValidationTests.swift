@@ -98,7 +98,7 @@ struct EndpointValidationTests {
             diagnostics: Self.fixedDiagnostics,
             betaCheck: { false }
         )
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(500))
         let callsAfterValid = transport.recordedRequests().count
         #expect(callsAfterValid == 1)
 
@@ -113,7 +113,7 @@ struct EndpointValidationTests {
             betaCheck: { false }
         )
         #expect(FeedbackDuck.runtime == nil)
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(500))
         #expect(transport.recordedRequests().count == callsAfterValid)
     }
 

@@ -53,6 +53,51 @@
     { "name": "301", "status": 301, "body": "", "expect": { "kind": "unexpected", "status": 301 } },
     { "name": "400 invalid screenshot", "status": 400, "body": "{\"error\":\"invalid:screenshot\"}", "expect": { "kind": "rejected", "field": "screenshot" } }
   ],
+  "prefilledIssue": [
+    {
+      "name": "title from first message line",
+      "slug": "FeedbackDuck/demo",
+      "title": null,
+      "typeLabel": "Bug",
+      "message": "App crashes\nsecond line",
+      "labels": { "field": "Field", "value": "Value", "os": "Phone system", "appVersion": "App version", "language": "Language" },
+      "values": { "os": "iOS 26.2", "appVersion": "1.5.1 (15)", "language": "en-US" },
+      "expect": {
+        "title": "Bug: App crashes",
+        "urlStartsWith": "https://github.com/FeedbackDuck/demo/issues/new?title=Bug%3A%20App%20crashes&body=",
+        "bodyStartsWith": "App crashes\nsecond line\n\n| Field | Value |"
+      }
+    },
+    {
+      "name": "explicit title wins",
+      "slug": "FeedbackDuck/demo",
+      "title": "Checkout is slow",
+      "typeLabel": "Idea",
+      "message": "Tap pay\nmore",
+      "labels": { "field": "Field", "value": "Value", "os": "Phone system", "appVersion": "App version", "language": "Language" },
+      "values": { "os": "iOS 26.2", "appVersion": "1.5.1 (15)", "language": "en-US" },
+      "expect": {
+        "title": "Checkout is slow",
+        "urlStartsWith": "https://github.com/FeedbackDuck/demo/issues/new?title=Checkout%20is%20slow&body=",
+        "bodyStartsWith": "Tap pay\nmore\n\n| Field | Value |"
+      }
+    },
+    {
+      "name": "long message is trimmed under 8000 bytes",
+      "slug": "FeedbackDuck/demo",
+      "title": null,
+      "typeLabel": "Bug",
+      "message": { "repeat": "a", "count": 20000 },
+      "labels": { "field": "Field", "value": "Value", "os": "Phone system", "appVersion": "App version", "language": "Language" },
+      "values": { "os": "iOS 26.2", "appVersion": "1.5.1 (15)", "language": "en-US" },
+      "expect": {
+        "titleStartsWith": "Bug: ",
+        "titleCodePoints": 85,
+        "urlBytesUnder": 8000,
+        "bodyStartsWith": "aaaa"
+      }
+    }
+  ],
   "draftLabel": [
     { "name": "title wins", "title": "Office PC backup stops", "message": "Long text", "expect": "Office PC backup stops" },
     { "name": "message cut at 40 code points", "title": null, "message": { "repeat": "🦆", "count": 50 }, "expect": { "repeat": "🦆", "count": 40 } },

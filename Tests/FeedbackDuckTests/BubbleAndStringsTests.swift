@@ -172,10 +172,12 @@ struct BubbleAndStringsTests {
         "feedback.type.idea",
         "feedback.type.other",
         "feedback.form.title",
+        "feedback.form.title_required",
         "feedback.form.title.placeholder",
         "feedback.form.message",
         "feedback.form.message.placeholder",
         "feedback.form.email",
+        "feedback.form.email_required",
         "feedback.form.email.placeholder",
         "feedback.form.screenshot",
         "feedback.form.screenshot.detail",
@@ -187,6 +189,7 @@ struct BubbleAndStringsTests {
         "feedback.form.error.title_invalid",
         "feedback.form.error.title_too_long",
         "feedback.form.error.email_invalid",
+        "feedback.form.error.required",
         "feedback.form.error.screenshot_invalid",
         "feedback.form.error.too_large",
         "feedback.editor.title",
@@ -197,6 +200,10 @@ struct BubbleAndStringsTests {
         "feedback.editor.hint",
         "feedback.editor.canvas",
         "feedback.footer.brand",
+        "feedback.issue.field",
+        "feedback.issue.value",
+        "feedback.preview.github_link",
+        "feedback.preview.github_note",
         "feedback.preview.title",
         "feedback.preview.lead",
         "feedback.preview.also_sent",
@@ -233,8 +240,9 @@ struct BubbleAndStringsTests {
         "feedback.status.disabled.body",
         "feedback.status.unexpected.title",
         "feedback.status.unexpected.body",
-        // swiftlint:disable:next trailing_comma
         "feedback.status.edit",
+        // swiftlint:disable:next trailing_comma
+        "feedback.result.view_on_github",
     ]
 
     @Test("All API.md string keys exist in Localizable.xcstrings and overrides apply")
