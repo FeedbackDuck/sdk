@@ -7,7 +7,7 @@ src="${SKILL_SOURCE:-https://feedbackduck.eslamx.com/SKILL.md}"
 dest="skills/feedback-duck/SKILL.md"
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
-curl --fail --silent --show-error --max-time 20 "$src" -o "$tmp"
+curl --fail --location --silent --show-error --max-time 20 "$src" -o "$tmp"
 head -n 3 "$tmp" | grep -q '^name: feedback-duck$' || { echo "sync-skill: unexpected content from $src" >&2; exit 1; }
 mv "$tmp" "$dest"
 echo "sync-skill: updated $dest from $src"
