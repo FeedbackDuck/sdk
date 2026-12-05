@@ -1,6 +1,9 @@
 package com.eslamx.feedbackduck
 
+import android.net.Uri
+import android.util.Log
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -11,6 +14,93 @@ enum class FeedbackDuckTrigger {
     Off,
     Beta,
     On,
+}
+
+/** Controls whether one optional form field is hidden, optional, or required. */
+enum class FeedbackDuckFieldMode {
+    Off,
+    Optional,
+    Required,
+}
+
+/** Visibility rules for the optional form fields. The message is always required. */
+data class FeedbackDuckFields(
+    val title: FeedbackDuckFieldMode = FeedbackDuckFieldMode.Optional,
+    val email: FeedbackDuckFieldMode = FeedbackDuckFieldMode.Optional,
+    val screenshot: FeedbackDuckFieldMode = FeedbackDuckFieldMode.Optional,
+    val markup: Boolean = true,
+)
+
+/** The wire feedback kinds. The server still receives `bug`, `idea`, or `other`. */
+enum class FeedbackDuckTypeKind {
+    Bug,
+    Idea,
+    Other,
+}
+
+/** One entry in the ordered type picker. The app can rename, reorder, hide, or set an icon. */
+data class FeedbackDuckTypeOption(
+    val kind: FeedbackDuckTypeKind,
+    val label: String? = null,
+    val icon: ImageVector? = null,
+) {
+    companion object {
+        val Defaults: List<FeedbackDuckTypeOption> = listOf(
+            FeedbackDuckTypeOption(FeedbackDuckTypeKind.Bug),
+            FeedbackDuckTypeOption(FeedbackDuckTypeKind.Idea),
+            FeedbackDuckTypeOption(FeedbackDuckTypeKind.Other),
+        )
+
+        /** Drops duplicate kinds. An empty result falls back to the default list. */
+        fun normalized(options: List<FeedbackDuckTypeOption>): List<FeedbackDuckTypeOption> {
+            val unique = options.distinctBy { it.kind }
+            return unique.ifEmpty { Defaults }
+        }
+
+        @Volatile
+        private var didLogEmptyFallback = false
+
+        /** Logs the empty-list fallback one time per process. */
+        internal fun logEmptyFallbackOnce() {
+            if (didLogEmptyFallback) return
+            didLogEmptyFallback = true
+            Log.w("FeedbackDuck", "types is empty. Using the default Bug, Idea, Other list.")
+        }
+    }
+}
+
+/** One sound source. A null sound turns that sound off. */
+sealed interface FeedbackDuckSoundSource {
+    /** The quack file inside the SDK resources. */
+    data object Bundled : FeedbackDuckSoundSource
+
+    /** An app resource id, for example `R.raw.my_quack`. */
+    data class Resource(val resId: Int) : FeedbackDuckSoundSource
+
+    /** An app content or file URI. */
+    data class UriSource(val uri: Uri) : FeedbackDuckSoundSource
+}
+
+/** Quack sound options. */
+data class FeedbackDuckSounds(
+    val enabled: Boolean = true,
+    val open: FeedbackDuckSoundSource? = FeedbackDuckSoundSource.Bundled,
+    val sent: FeedbackDuckSoundSource? = FeedbackDuckSoundSource.Bundled,
+)
+
+/** A public GitHub repository target. The slug is `owner/name`. */
+data class FeedbackDuckPublicRepo(val slug: String)
+
+internal fun FeedbackDuckTypeKind.toFeedbackType(): FeedbackType = when (this) {
+    FeedbackDuckTypeKind.Bug -> FeedbackType.BUG
+    FeedbackDuckTypeKind.Idea -> FeedbackType.IDEA
+    FeedbackDuckTypeKind.Other -> FeedbackType.OTHER
+}
+
+internal fun FeedbackType.toPublicKind(): FeedbackDuckTypeKind = when (this) {
+    FeedbackType.BUG -> FeedbackDuckTypeKind.Bug
+    FeedbackType.IDEA -> FeedbackDuckTypeKind.Idea
+    FeedbackType.OTHER -> FeedbackDuckTypeKind.Other
 }
 
 /** Color tokens for one theme mode (light or dark). */
@@ -69,14 +159,52 @@ data class FeedbackDuckConfig(
     val appId: String,
     val appName: String,
     val endpoint: String,
-    val isPublicRepo: Boolean = false,
+    val publicRepo: FeedbackDuckPublicRepo? = null,
     val bubble: FeedbackDuckTrigger = FeedbackDuckTrigger.Beta,
     val shake: FeedbackDuckTrigger = FeedbackDuckTrigger.Beta,
     val bubbleBottomInset: Dp = 100.dp,
-    val theme: FeedbackDuckTheme = FeedbackDuckTheme.Default,
-    val screenshots: Boolean = true,
+    val fields: FeedbackDuckFields = FeedbackDuckFields(),
+    val types: List<FeedbackDuckTypeOption> = FeedbackDuckTypeOption.Defaults,
+    val sounds: FeedbackDuckSounds = FeedbackDuckSounds(),
     val branding: Boolean = true,
-)
+    val theme: FeedbackDuckTheme = FeedbackDuckTheme.Default,
+    val strings: Map<String, String> = emptyMap(),
+    @Deprecated("Use publicRepo. Set isPublicRepo only for a public repo with no slug.")
+    val isPublicRepo: Boolean = false,
+    @Deprecated("Use fields.screenshot.")
+    val screenshots: Boolean = true,
+) {
+    /** True when the target repository is public, with or without a slug. */
+    @Suppress("DEPRECATION")
+    internal val isPublic: Boolean
+        get() = isPublicRepo || publicRepo != null
+
+    /** The field modes after the public-repo policy. Public repos hide email and screenshots. */
+    @Suppress("DEPRECATION")
+    internal val effectiveFields: FeedbackDuckFields
+        get() {
+            var result = fields
+            if (!screenshots) {
+                result = result.copy(screenshot = FeedbackDuckFieldMode.Off)
+            }
+            if (isPublic) {
+                result = result.copy(
+                    email = FeedbackDuckFieldMode.Off,
+                    screenshot = FeedbackDuckFieldMode.Off,
+                    markup = false,
+                )
+            }
+            return result
+        }
+
+    /** The normalized type list. An empty list falls back to all three kinds. */
+    internal val resolvedTypes: List<FeedbackDuckTypeOption>
+        get() = FeedbackDuckTypeOption.normalized(types)
+
+    /** True when a public repo slug is present for the own-account link. */
+    internal val hasPublicRepoSlug: Boolean
+        get() = publicRepo?.slug?.trim()?.isNotEmpty() == true
+}
 
 /** Returns true when the endpoint is a clean https URI with a non-empty host and no user info. */
 internal fun isValidEndpoint(endpoint: String): Boolean {

@@ -10,6 +10,123 @@ public enum FeedbackDuckTrigger: String, Sendable, Equatable, CaseIterable {
     case on // swiftlint:disable:this identifier_name
 }
 
+/// Controls whether one optional form field is hidden, optional, or required.
+public enum FeedbackDuckFieldMode: String, Sendable, Equatable, CaseIterable {
+    /// The field is hidden. The value is not sent.
+    case off
+    /// The field is shown and can stay empty.
+    case optional
+    /// The field is shown and must be filled before Preview.
+    case required
+}
+
+/// Visibility rules for the optional form fields. The message is always required.
+public struct FeedbackDuckFields: Sendable, Equatable {
+    public var title: FeedbackDuckFieldMode
+    public var email: FeedbackDuckFieldMode
+    public var screenshot: FeedbackDuckFieldMode
+    /// When false, the screenshot row has no Mark up button.
+    public var markup: Bool
+
+    public init(
+        title: FeedbackDuckFieldMode = .optional,
+        email: FeedbackDuckFieldMode = .optional,
+        screenshot: FeedbackDuckFieldMode = .optional,
+        markup: Bool = true
+    ) {
+        self.title = title
+        self.email = email
+        self.screenshot = screenshot
+        self.markup = markup
+    }
+
+    public static let `default` = FeedbackDuckFields()
+}
+
+/// The wire feedback kinds. The server still receives `bug`, `idea`, or `other`.
+public enum FeedbackDuckTypeKind: String, Sendable, Equatable, CaseIterable {
+    case bug
+    case idea
+    case other
+}
+
+/// One entry in the ordered type picker. The app can rename, reorder, hide, or set an icon.
+public struct FeedbackDuckTypeOption: Sendable, Equatable {
+    public var kind: FeedbackDuckTypeKind
+    /// Replaces the SDK label when set.
+    public var label: String?
+    /// An SF Symbol name on iOS, or an `ImageVector` on Android.
+    public var icon: String?
+
+    public init(kind: FeedbackDuckTypeKind, label: String? = nil, icon: String? = nil) {
+        self.kind = kind
+        self.label = label
+        self.icon = icon
+    }
+
+    public static let defaultTypes: [FeedbackDuckTypeOption] = [
+        FeedbackDuckTypeOption(kind: .bug),
+        FeedbackDuckTypeOption(kind: .idea),
+        // swiftlint:disable:next trailing_comma
+        FeedbackDuckTypeOption(kind: .other),
+    ]
+
+    /// Drops duplicate kinds. An empty result falls back to the default list.
+    static func normalized(_ options: [FeedbackDuckTypeOption]) -> [FeedbackDuckTypeOption] {
+        var seen = Set<FeedbackDuckTypeKind>()
+        let unique = options.filter { seen.insert($0.kind).inserted }
+        return unique.isEmpty ? defaultTypes : unique
+    }
+
+    private static let fallbackLock = NSLock()
+    private nonisolated(unsafe) static var didLogEmptyFallback = false
+
+    /// Logs the empty-list fallback one time per process.
+    static func logEmptyFallbackOnce() {
+        fallbackLock.lock()
+        defer { fallbackLock.unlock() }
+        guard !didLogEmptyFallback else { return }
+        didLogEmptyFallback = true
+        NSLog("FeedbackDuck: types is empty. Using the default Bug, Idea, Other list.")
+    }
+}
+
+/// One sound source. `nil` on a sound turns that sound off.
+public enum FeedbackDuckSoundSource: Sendable, Equatable {
+    /// The quack file inside the SDK bundle.
+    case bundled
+    /// An audio file supplied by the host app.
+    case file(URL)
+}
+
+/// Quack sound options.
+public struct FeedbackDuckSounds: Sendable, Equatable {
+    public var enabled: Bool
+    public var open: FeedbackDuckSoundSource?
+    public var sent: FeedbackDuckSoundSource?
+
+    public init(
+        enabled: Bool = true,
+        open: FeedbackDuckSoundSource? = .bundled,
+        sent: FeedbackDuckSoundSource? = .bundled
+    ) {
+        self.enabled = enabled
+        self.open = open
+        self.sent = sent
+    }
+
+    public static let `default` = FeedbackDuckSounds()
+}
+
+/// A public GitHub repository target. The slug is `owner/name`.
+public struct FeedbackDuckPublicRepo: Sendable, Equatable {
+    public var slug: String
+
+    public init(slug: String) {
+        self.slug = slug
+    }
+}
+
 /// Color tokens for light or dark appearance.
 public struct FeedbackDuckPalette: Sendable, Equatable {
     public var background: Color
@@ -115,15 +232,56 @@ public struct FeedbackDuckConfig: Sendable, Equatable {
     public var appId: String
     public var appName: String
     public var endpoint: URL
-    public var isPublicRepo: Bool
+    public var publicRepo: FeedbackDuckPublicRepo?
     public var bubble: FeedbackDuckTrigger
     public var shake: FeedbackDuckTrigger
     public var bubbleBottomInset: CGFloat
-    public var screenshots: Bool
+    public var fields: FeedbackDuckFields
+    public var types: [FeedbackDuckTypeOption]
+    public var sounds: FeedbackDuckSounds
     public var branding: Bool
     public var theme: FeedbackDuckTheme
     public var strings: [String: String]
+    private var legacyIsPublicRepo: Bool
 
+    /// Preferred initializer. Public repos use `publicRepo`. The email field is forced off.
+    public init(
+        appId: String,
+        appName: String,
+        endpoint: URL,
+        publicRepo: FeedbackDuckPublicRepo? = nil,
+        bubble: FeedbackDuckTrigger = .beta,
+        shake: FeedbackDuckTrigger = .beta,
+        bubbleBottomInset: CGFloat = 100,
+        fields: FeedbackDuckFields = .default,
+        types: [FeedbackDuckTypeOption] = FeedbackDuckTypeOption.defaultTypes,
+        sounds: FeedbackDuckSounds = .default,
+        branding: Bool = true,
+        theme: FeedbackDuckTheme = .default,
+        strings: [String: String] = [:]
+    ) {
+        self.appId = appId
+        self.appName = appName
+        self.endpoint = endpoint
+        self.publicRepo = publicRepo
+        self.bubble = bubble
+        self.shake = shake
+        self.bubbleBottomInset = bubbleBottomInset
+        self.fields = fields
+        self.types = types
+        self.sounds = sounds
+        self.branding = branding
+        self.theme = theme
+        self.strings = strings
+        legacyIsPublicRepo = false
+    }
+
+    /// Deprecated initializer with flat flags. It maps to the grouped fields.
+    @available(
+        *,
+        deprecated,
+        message: "Use the initializer with publicRepo, fields, types, sounds, strings, and theme."
+    )
     public init(
         appId: String,
         appName: String,
@@ -140,14 +298,60 @@ public struct FeedbackDuckConfig: Sendable, Equatable {
         self.appId = appId
         self.appName = appName
         self.endpoint = endpoint
-        self.isPublicRepo = isPublicRepo
+        publicRepo = nil
         self.bubble = bubble
         self.shake = shake
         self.bubbleBottomInset = bubbleBottomInset
-        self.screenshots = screenshots
+        fields = FeedbackDuckFields(screenshot: screenshots ? .optional : .off)
+        types = FeedbackDuckTypeOption.defaultTypes
+        sounds = .default
         self.branding = branding
         self.theme = theme
         self.strings = strings
+        legacyIsPublicRepo = isPublicRepo
+    }
+
+    /// Deprecated alias. Prefer `publicRepo`. A true value still means a public repo with no slug.
+    @available(*, deprecated, message: "Use publicRepo. Set isPublicRepo only for a public repo with no slug.")
+    public var isPublicRepo: Bool {
+        get { legacyIsPublicRepo || publicRepo != nil }
+        set { legacyIsPublicRepo = newValue }
+    }
+
+    /// Deprecated alias for `fields.screenshot`. False maps to `.off`, true maps to `.optional`.
+    @available(*, deprecated, message: "Use fields.screenshot.")
+    public var screenshots: Bool {
+        get { fields.screenshot != .off }
+        set { fields.screenshot = newValue ? .optional : .off }
+    }
+}
+
+extension FeedbackDuckConfig {
+    /// True when the target repository is public, with or without a slug.
+    var isPublic: Bool {
+        legacyIsPublicRepo || publicRepo != nil
+    }
+
+    /// The field modes after the public-repo policy. Public repos hide email and screenshots.
+    var effectiveFields: FeedbackDuckFields {
+        var result = fields
+        if isPublic {
+            result.email = .off
+            result.screenshot = .off
+            result.markup = false
+        }
+        return result
+    }
+
+    /// The normalized type list. An empty list falls back to all three kinds.
+    var resolvedTypes: [FeedbackDuckTypeOption] {
+        FeedbackDuckTypeOption.normalized(types)
+    }
+
+    /// True when a public repo slug is present for the own-account link.
+    var hasPublicRepoSlug: Bool {
+        guard let slug = publicRepo?.slug else { return false }
+        return !slug.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 
