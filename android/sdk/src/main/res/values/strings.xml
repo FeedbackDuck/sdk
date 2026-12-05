@@ -7,10 +7,12 @@
     <string name="feedback_type_idea">Idea</string>
     <string name="feedback_type_other">Other</string>
     <string name="feedback_form_title">Title (optional)</string>
+    <string name="feedback_form_title_required">Title</string>
     <string name="feedback_form_title_placeholder">A few words</string>
     <string name="feedback_form_message">What happened?</string>
     <string name="feedback_form_message_placeholder">Tell us in your own words</string>
     <string name="feedback_form_email">Email (optional)</string>
+    <string name="feedback_form_email_required">Email</string>
     <string name="feedback_form_email_placeholder">For a reply</string>
     <string name="feedback_form_preview">Preview</string>
     <string name="feedback_form_error_message_empty">Write a few words first.</string>
@@ -19,6 +21,7 @@
     <string name="feedback_form_error_title_too_long">Make the title shorter. The limit is 120 characters.</string>
     <string name="feedback_form_error_title_invalid">Check this field.</string>
     <string name="feedback_form_error_email_invalid">Check the email address.</string>
+    <string name="feedback_form_error_required">This field is required.</string>
     <string name="feedback_form_error_too_large">Your note is too long. Make it shorter.</string>
     <string name="feedback_preview_title">Preview</string>
     <string name="feedback_preview_lead">This is everything we receive.</string>
@@ -27,7 +30,9 @@
     <string name="feedback_preview_app_version">App version</string>
     <string name="feedback_preview_language">Language</string>
     <string name="feedback_preview_private">Only the %1$s team sees this. No photos, files, or other app data are sent.</string>
-    <string name="feedback_preview_public">This will be posted publicly on GitHub.</string>
+    <string name="feedback_preview_public">This will be posted publicly on GitHub. Do not include private data.</string>
+    <string name="feedback_preview_github_link">Post with my GitHub account</string>
+    <string name="feedback_preview_github_note">The screenshot is not included.</string>
     <string name="feedback_preview_send">Send</string>
     <string name="feedback_draft_waiting">One note is waiting</string>
     <string name="feedback_draft_not_sent">\"%1$s\". Not sent yet.</string>
@@ -55,6 +60,9 @@
     <string name="feedback_status_unexpected_title">Not sent</string>
     <string name="feedback_status_unexpected_body">Something went wrong. Try again later.</string>
     <string name="feedback_status_edit">Edit</string>
+    <string name="feedback_result_view_on_github">View on GitHub</string>
+    <string name="feedback_issue_field">Field</string>
+    <string name="feedback_issue_value">Value</string>
     <string name="feedback_form_screenshot">Attach screenshot</string>
     <string name="feedback_form_screenshot_detail">Of the screen you were on. You can hide private parts.</string>
     <string name="feedback_form_screenshot_markup">Mark up</string>

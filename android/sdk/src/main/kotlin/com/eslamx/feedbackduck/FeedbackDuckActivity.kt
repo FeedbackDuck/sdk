@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 
 /** Full-screen host Activity for the Form -> Preview -> Result feedback flow. */
 class FeedbackDuckActivity : ComponentActivity() {
@@ -20,7 +21,8 @@ class FeedbackDuckActivity : ComponentActivity() {
         }
         val config = FeedbackDuck.currentConfig()
         val formModel = FeedbackDuck.obtainFormModel()
-        if (config == null || formModel == null) {
+        val strings = FeedbackDuck.currentStrings()
+        if (config == null || formModel == null || strings == null) {
             super.onCreate(savedInstanceState)
             FeedbackDuck.markPresentationFailed(launchToken)
             finish()
@@ -41,12 +43,14 @@ class FeedbackDuckActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         setContent {
-            FeedbackDuckFlow(
-                model = formModel,
-                theme = config.theme,
-                darkTheme = darkTheme,
-                onClose = { finish() },
-            )
+            CompositionLocalProvider(LocalFeedbackDuckStrings provides strings) {
+                FeedbackDuckFlow(
+                    model = formModel,
+                    theme = config.theme,
+                    darkTheme = darkTheme,
+                    onClose = { finish() },
+                )
+            }
         }
     }
 

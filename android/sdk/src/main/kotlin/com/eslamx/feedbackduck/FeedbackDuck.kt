@@ -142,6 +142,9 @@ object FeedbackDuck {
         val draftStore: FeedbackDuckDraftStore,
         val client: FeedbackDuckClient,
         val diagnostics: FeedbackDuckDiagnostics,
+        val strings: FeedbackDuckStrings,
+        val types: List<FeedbackDuckTypeOption>,
+        val soundPlayer: FeedbackDuckSoundPlayer,
         val scope: CoroutineScope,
         val defaultDispatcher: CoroutineDispatcher,
         val sendExecutor: FeedbackSendExecutor,
@@ -185,10 +188,16 @@ object FeedbackDuck {
         val draftStore = FeedbackDuckDraftStore(File(appContext.noBackupFilesDir, DRAFT_DIR_NAME))
         val client = FeedbackDuckClient(
             transport = transport,
-            isPublicRepo = config.isPublicRepo,
+            isPublicRepo = config.isPublic,
             endpoint = config.endpoint,
         )
         val diagnostics = FeedbackDuckDiagnostics(appContext)
+        val strings = FeedbackDuckStrings(appContext, config.appName, config.strings)
+        val types = config.resolvedTypes
+        if (config.types.isEmpty()) {
+            FeedbackDuckTypeOption.logEmptyFallbackOnce()
+        }
+        val soundPlayer = FeedbackDuckSoundPlayer(appContext)
         // Never crash the host app from SDK work (API.md 8.5). Expected IO errors are handled
         // where they happen. This handler only ends an unexpected failure quietly.
         val swallow = CoroutineExceptionHandler { _, _ -> }
@@ -215,6 +224,9 @@ object FeedbackDuck {
             draftStore = draftStore,
             client = client,
             diagnostics = diagnostics,
+            strings = strings,
+            types = types,
+            soundPlayer = soundPlayer,
             scope = scope,
             defaultDispatcher = defaultDispatcher,
             sendExecutor = sendExecutor,
@@ -283,6 +295,7 @@ object FeedbackDuck {
             return
         }
         if (_state.value.isPresented || !isPresenting.compareAndSet(false, true)) return
+        currentRuntime.soundPlayer.playOpen(currentRuntime.config.sounds)
         val launchToken: Long
         synchronized(lock) {
             if (_state.value.isPresented || runtime !== currentRuntime) {
@@ -415,7 +428,7 @@ object FeedbackDuck {
 
     @Suppress("ReturnCount")
     private fun resolveCaptureActivity(context: Context, targetRuntime: Runtime): Activity? {
-        if (!targetRuntime.config.screenshots || targetRuntime.config.isPublicRepo) return null
+        if (targetRuntime.config.effectiveFields.screenshot == FeedbackDuckFieldMode.Off) return null
         val candidate = resumedHostActivity?.get()
             ?: unwrapActivity(context)?.takeIf { it !is FeedbackDuckActivity }
             ?: return null
@@ -806,6 +819,8 @@ object FeedbackDuck {
 
     internal fun currentPrefs(): FeedbackDuckPrefs? = runtime?.prefs
 
+    internal fun currentStrings(): FeedbackDuckStrings? = runtime?.strings
+
     internal fun setHostBubbleVisible(visible: Boolean) {
         hostBubbleVisible.set(visible)
     }
@@ -875,13 +890,15 @@ object FeedbackDuck {
 
     internal fun createFormModel(): FeedbackDuckFormModel? {
         val currentRuntime = runtime ?: return null
-        val initialCapture = if (currentRuntime.config.screenshots && !currentRuntime.config.isPublicRepo) {
+        val initialCapture = if (currentRuntime.config.effectiveFields.screenshot != FeedbackDuckFieldMode.Off) {
             currentRuntime.capturedScreenshot
         } else {
             null
         }
         return FeedbackDuckFormModel(
             config = currentRuntime.config,
+            strings = currentRuntime.strings,
+            types = currentRuntime.types,
             draftStore = currentRuntime.draftStore,
             client = currentRuntime.client,
             diagnosticsProvider = currentRuntime.diagnostics::collect,
@@ -895,6 +912,9 @@ object FeedbackDuck {
             },
             onClearCapture = {
                 currentRuntime.capturedScreenshot = null
+            },
+            onDelivered = {
+                currentRuntime.soundPlayer.playSent(currentRuntime.config.sounds)
             },
             initialCapture = initialCapture,
             sendExecutor = currentRuntime.sendExecutor,

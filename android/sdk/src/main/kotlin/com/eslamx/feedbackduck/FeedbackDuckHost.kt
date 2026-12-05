@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -37,7 +38,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -127,19 +127,25 @@ fun FeedbackDuckHost(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .semantics { testTagsAsResourceId = true },
-    ) {
-        content()
+    val strings = remember(config) {
+        FeedbackDuck.currentStrings()
+            ?: FeedbackDuckStrings(context.applicationContext, "", emptyMap())
+    }
+    CompositionLocalProvider(LocalFeedbackDuckStrings provides strings) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .semantics { testTagsAsResourceId = true },
+        ) {
+            content()
 
-        if (config != null && shouldShowBubble && !isCapturing) {
-            FeedbackBubbleOverlay(
-                config = config,
-                darkTheme = darkTheme,
-                onClick = { FeedbackDuck.present(context) },
-            )
+            if (config != null && shouldShowBubble && !isCapturing) {
+                FeedbackBubbleOverlay(
+                    config = config,
+                    darkTheme = darkTheme,
+                    onClick = { FeedbackDuck.present(context) },
+                )
+            }
         }
     }
 }

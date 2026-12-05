@@ -174,6 +174,10 @@ internal data class FeedbackReport(
     }
 
     companion object {
+        /** True when the email matches the contract pattern and length limit. */
+        fun isEmailValid(email: String): Boolean =
+            FeedbackLimits.codePointCount(email) <= FeedbackLimits.MAX_EMAIL && EMAIL_PATTERN.matches(email)
+
         fun draftLabelFor(title: String?, message: String): String {
             val cleanTitle = title?.trimFeedbackEdges()?.takeIf { it.isNotEmpty() }
             if (cleanTitle != null) return cleanTitle

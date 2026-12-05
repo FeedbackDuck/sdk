@@ -36,16 +36,19 @@ internal enum class FeedbackFormFieldError {
     MESSAGE_INVALID,
     SCREENSHOT_INVALID,
     SCREENSHOT_TOO_LARGE,
+    REQUIRED,
     REJECTED,
 }
 
 internal data class FeedbackDuckPreviewUi(
     val type: FeedbackType,
+    val typeLabel: String,
     val title: String?,
     val message: String,
     val email: String?,
     val diagnostics: FeedbackDiagnostics,
     val isPublicRepo: Boolean,
+    val prefilledIssueUrl: String? = null,
     val screenshotBitmap: Bitmap? = null,
 ) {
     val hasScreenshot: Boolean get() = screenshotBitmap != null
@@ -54,6 +57,9 @@ internal data class FeedbackDuckPreviewUi(
 internal data class FeedbackDuckUiState(
     val screen: FeedbackDuckScreen = FeedbackDuckScreen.Form,
     val type: FeedbackType = FeedbackType.BUG,
+    val typeOptions: List<FeedbackDuckTypeOption> = FeedbackDuckTypeOption.Defaults,
+    val fields: FeedbackDuckFields = FeedbackDuckFields(),
+    val canMarkupScreenshot: Boolean = true,
     val title: String = "",
     val message: String = "",
     val email: String = "",
@@ -72,7 +78,6 @@ internal data class FeedbackDuckUiState(
     val unsavedMessage: String? = null,
     val hasScreenshotCapture: Boolean = false,
     val isScreenshotAttached: Boolean = false,
-    val canMarkupScreenshot: Boolean = false,
     val screenshotThumbnail: Bitmap? = null,
     val editorSourceBitmap: Bitmap? = null,
     val editorMarks: List<ScreenshotMark> = emptyList(),
@@ -83,7 +88,23 @@ internal data class FeedbackDuckUiState(
     val result: FeedbackDuckResult? = null,
 ) {
     val canPreview: Boolean
-        get() = message.trimFeedbackEdges().isNotEmpty()
+        get() {
+            if (message.trimFeedbackEdges().isEmpty()) return false
+            if (fields.title == FeedbackDuckFieldMode.Required && title.trimFeedbackEdges().isEmpty()) {
+                return false
+            }
+            if (fields.email == FeedbackDuckFieldMode.Required && email.trimFeedbackEdges().isEmpty()) {
+                return false
+            }
+            if (
+                fields.screenshot == FeedbackDuckFieldMode.Required &&
+                hasScreenshotCapture &&
+                !isScreenshotAttached
+            ) {
+                return false
+            }
+            return true
+        }
 }
 
 internal data class FeedbackSendOutcome(
@@ -155,6 +176,8 @@ internal class FeedbackSendExecutor(
 @Suppress("LongParameterList", "TooManyFunctions")
 internal class FeedbackDuckFormModel(
     private val config: FeedbackDuckConfig,
+    private val strings: FeedbackDuckStrings? = null,
+    private val types: List<FeedbackDuckTypeOption> = FeedbackDuckTypeOption.Defaults,
     private val draftStore: FeedbackDuckDraftStore,
     private val client: FeedbackDuckClient,
     private val diagnosticsProvider: () -> FeedbackDiagnostics,
@@ -166,6 +189,7 @@ internal class FeedbackDuckFormModel(
     private val inFlightIds: MutableSet<String> = mutableSetOf(),
     private val onDraftStateChanged: (Boolean) -> Unit = {},
     private val onClearCapture: () -> Unit = {},
+    private val onDelivered: () -> Unit = {},
     initialCapture: Bitmap? = null,
     private val screenshotEncoder: (Bitmap, List<ScreenshotMark>) -> EncodedScreenshot? = { bitmap, marks ->
         ScreenshotBitmapCodec.burnAndEncode(bitmap, marks)
@@ -179,7 +203,9 @@ internal class FeedbackDuckFormModel(
         onDraftStateChanged = onDraftStateChanged,
     ),
 ) {
-    private val screenshotsEnabled = config.screenshots && !config.isPublicRepo
+    private val fields = config.effectiveFields
+    private val isPublic = config.isPublic
+    private val screenshotsEnabled = fields.screenshot != FeedbackDuckFieldMode.Off
     private val captureLock = Any()
 
     @Volatile
@@ -208,12 +234,16 @@ internal class FeedbackDuckFormModel(
 
     private val _uiState = MutableStateFlow(
         FeedbackDuckUiState(
-            isPublicRepo = config.isPublicRepo,
+            type = types.firstOrNull()?.kind?.toFeedbackType() ?: FeedbackType.BUG,
+            typeOptions = types,
+            fields = fields,
+            isPublicRepo = isPublic,
             branding = config.branding,
             appName = config.appName,
             hasScreenshotCapture = originalCapture != null,
-            isScreenshotAttached = false,
-            canMarkupScreenshot = originalCapture != null,
+            isScreenshotAttached = fields.screenshot == FeedbackDuckFieldMode.Required &&
+                originalCapture != null,
+            canMarkupScreenshot = fields.markup,
             screenshotThumbnail = originalCapture,
             editorSourceBitmap = originalCapture,
         ),
@@ -264,7 +294,7 @@ internal class FeedbackDuckFormModel(
                 state.copy(
                     hasScreenshotCapture = true,
                     isScreenshotAttached = false,
-                    canMarkupScreenshot = true,
+                    canMarkupScreenshot = fields.markup,
                     screenshotThumbnail = bitmap,
                     editorSourceBitmap = if (state.screen == FeedbackDuckScreen.Editor) {
                         state.editorSourceBitmap
@@ -287,10 +317,12 @@ internal class FeedbackDuckFormModel(
     }
 
     fun onTypeChanged(type: FeedbackType) {
+        if (types.none { it.kind.toFeedbackType() == type }) return
         _uiState.update { it.copy(type = type) }
     }
 
     fun onTitleChanged(title: String) {
+        if (fields.title == FeedbackDuckFieldMode.Off) return
         _uiState.update { it.copy(title = title, titleError = null) }
     }
 
@@ -299,6 +331,7 @@ internal class FeedbackDuckFormModel(
     }
 
     fun onEmailChanged(email: String) {
+        if (fields.email == FeedbackDuckFieldMode.Off) return
         _uiState.update { it.copy(email = email, emailError = null) }
     }
 
@@ -330,7 +363,7 @@ internal class FeedbackDuckFormModel(
     }
 
     fun onOpenEditor() {
-        if (!screenshotsEnabled || _uiState.value.isSending) return
+        if (!screenshotsEnabled || !fields.markup || _uiState.value.isSending) return
         val currentBase64 = attachedScreenshotBase64
         if (originalCapture != null || (editBaseBitmap != null && editBaseBitmapSource != currentBase64)) {
             if (_uiState.value.editorSourceBitmap === editBaseBitmap) {
@@ -482,24 +515,28 @@ internal class FeedbackDuckFormModel(
             previewBitmap = attachedThumbnailBitmap ?: originalCapture
         }
 
+        if (!validateRequiredFields(current)) {
+            return@launch
+        }
+
         val candidate = FeedbackReport(
             appId = config.appId,
             reportId = "00000000-0000-4000-8000-000000000000",
             installId = "placeholder",
             type = current.type,
             message = current.message,
-            title = current.title,
-            email = current.email,
+            title = if (fields.title == FeedbackDuckFieldMode.Off) null else current.title,
+            email = if (fields.email == FeedbackDuckFieldMode.Off) null else current.email,
             diagnostics = diagnostics,
             screenshot = screenshotBase64,
         )
-        val problem = candidate.validationProblem(config.isPublicRepo)
+        val problem = candidate.validationProblem(isPublic)
         if (problem != null) {
             applyValidationProblem(problem)
             return@launch
         }
 
-        val clean = candidate.forRepo(config.isPublicRepo).normalized()
+        val clean = candidate.forRepo(isPublic).normalized()
         activeReport = null
         _uiState.update {
             it.copy(
@@ -511,16 +548,76 @@ internal class FeedbackDuckFormModel(
                 screenshotThumbnail = attachedThumbnailBitmap ?: originalCapture,
                 preview = FeedbackDuckPreviewUi(
                     type = clean.type,
+                    typeLabel = typeLabelFor(clean.type),
                     title = clean.title,
                     message = clean.message,
                     email = clean.email,
                     diagnostics = clean.diagnostics,
-                    isPublicRepo = config.isPublicRepo,
+                    isPublicRepo = isPublic,
+                    prefilledIssueUrl = prefilledIssueUrl(clean),
                     screenshotBitmap = if (clean.screenshot != null) previewBitmap else null,
                 ),
             )
         }
     }
+
+    private fun validateRequiredFields(state: FeedbackDuckUiState): Boolean {
+        val required = FeedbackFormFieldError.REQUIRED
+        if (fields.title == FeedbackDuckFieldMode.Required && state.title.trimFeedbackEdges().isEmpty()) {
+            _uiState.update { it.copy(titleError = required) }
+            return false
+        }
+        if (fields.email == FeedbackDuckFieldMode.Required) {
+            val cleanEmail = state.email.trimFeedbackEdges()
+            if (cleanEmail.isEmpty()) {
+                _uiState.update { it.copy(emailError = required) }
+                return false
+            }
+            if (!FeedbackReport.isEmailValid(cleanEmail)) {
+                _uiState.update { it.copy(emailError = FeedbackFormFieldError.EMAIL_INVALID) }
+                return false
+            }
+        }
+        if (
+            fields.screenshot == FeedbackDuckFieldMode.Required &&
+            state.hasScreenshotCapture &&
+            !state.isScreenshotAttached
+        ) {
+            _uiState.update { it.copy(screenshotError = required) }
+            return false
+        }
+        return true
+    }
+
+    private fun typeLabelFor(type: FeedbackType): String {
+        val option = types.firstOrNull { it.kind.toFeedbackType() == type }
+        val override = option?.label?.trimFeedbackEdges()
+        if (!override.isNullOrEmpty()) return override
+        return strings?.typeLabel(type.toPublicKind()) ?: type.wire
+    }
+
+    private fun prefilledIssueUrl(report: FeedbackReport): String? {
+        if (!isPublic || !config.hasPublicRepoSlug) return null
+        val slug = config.publicRepo?.slug ?: return null
+        val context = FeedbackDuckIssueContext(
+            slug = slug,
+            typeLabel = typeLabelFor(report.type),
+            title = report.title,
+            message = report.message,
+            fieldLabel = string("feedback.issue.field"),
+            valueLabel = string("feedback.issue.value"),
+            osLabel = string("feedback.preview.os"),
+            osValue = "Android ${report.diagnostics.osVersion}",
+            appVersionLabel = string("feedback.preview.app_version"),
+            appVersionValue = "${report.diagnostics.appVersion} (${report.diagnostics.build})",
+            languageLabel = string("feedback.preview.language"),
+            languageValue = report.diagnostics.locale,
+        )
+        return FeedbackDuckIssueLink.url(context)
+    }
+
+    private fun string(key: String, vararg args: Any): String =
+        strings?.get(key, *args) ?: key
 
     fun onBackFromPreview() {
         if (_uiState.value.isSending) return
@@ -577,10 +674,10 @@ internal class FeedbackDuckFormModel(
                         appId = config.appId,
                         type = current.type,
                         message = current.message,
-                        title = current.title,
-                        email = current.email,
+                        title = if (fields.title == FeedbackDuckFieldMode.Off) null else current.title,
+                        email = if (fields.email == FeedbackDuckFieldMode.Off) null else current.email,
                         diagnostics = diagnostics,
-                        isPublicRepo = config.isPublicRepo,
+                        isPublicRepo = isPublic,
                         screenshot = screenshotForReport,
                     )
                     val draft = FeedbackDuckDraft(
@@ -745,9 +842,13 @@ internal class FeedbackDuckFormModel(
             state.copy(
                 screen = FeedbackDuckScreen.Form,
                 type = report?.type ?: state.type,
-                title = report?.title.orEmpty(),
+                title = if (fields.title == FeedbackDuckFieldMode.Off) "" else report?.title.orEmpty(),
                 message = report?.message ?: state.message,
-                email = if (config.isPublicRepo) "" else report?.email.orEmpty(),
+                email = if (isPublic || fields.email == FeedbackDuckFieldMode.Off) {
+                    ""
+                } else {
+                    report?.email.orEmpty()
+                },
                 titleError = nextTitleError,
                 messageError = nextMessageError,
                 emailError = nextEmailError,
@@ -756,7 +857,7 @@ internal class FeedbackDuckFormModel(
                 editorError = null,
                 hasScreenshotCapture = hasAttachedOnEdit || originalCapture != null,
                 isScreenshotAttached = hasAttachedOnEdit,
-                canMarkupScreenshot = hasAttachedOnEdit || originalCapture != null,
+                canMarkupScreenshot = fields.markup && (hasAttachedOnEdit || originalCapture != null),
                 screenshotThumbnail = if (hasAttachedOnEdit) {
                     attachedThumbnailBitmap ?: originalCapture
                 } else {
@@ -800,6 +901,7 @@ internal class FeedbackDuckFormModel(
         if (outcome.result is FeedbackDuckResult.Delivered) {
             attachedScreenshotBase64 = null
             attachedThumbnailBitmap = null
+            onDelivered()
         }
 
         val unsavedRetryText = if (!outcome.isDraftSaved && outcome.result is FeedbackDuckResult.Retry) {

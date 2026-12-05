@@ -63,6 +63,38 @@ internal fun BackChevronIcon(
 }
 
 @Composable
+internal fun OpenInNewIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 16.dp,
+) {
+    Canvas(modifier = modifier.size(iconSize)) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(
+            width = 1.6.dp.toPx(),
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+        )
+        val arrow = Path().apply {
+            moveTo(w * 0.40f, h * 0.60f)
+            lineTo(w * 0.76f, h * 0.24f)
+            moveTo(w * 0.46f, h * 0.24f)
+            lineTo(w * 0.76f, h * 0.24f)
+            lineTo(w * 0.76f, h * 0.54f)
+        }
+        drawPath(path = arrow, color = tint, style = stroke)
+        val box = Path().apply {
+            moveTo(w * 0.60f, h * 0.80f)
+            lineTo(w * 0.20f, h * 0.80f)
+            lineTo(w * 0.20f, h * 0.40f)
+            lineTo(w * 0.42f, h * 0.40f)
+        }
+        drawPath(path = box, color = tint, style = stroke)
+    }
+}
+
+@Composable
 internal fun LockNoteIcon(
     tint: Color,
     modifier: Modifier = Modifier,

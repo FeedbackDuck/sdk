@@ -1,5 +1,7 @@
 package com.eslamx.feedbackduck
 
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -61,11 +63,11 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -83,6 +85,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.max
 import kotlin.math.min
@@ -271,26 +274,37 @@ private fun FeedbackFormScreen(
                 )
             }
 
-            TypeSegmentedControl(
-                selectedType = uiState.type,
-                theme = theme,
-                palette = palette,
-                onSelect = onTypeSelected,
-            )
+            if (uiState.typeOptions.size > 1) {
+                TypeSegmentedControl(
+                    selectedType = uiState.type,
+                    options = uiState.typeOptions,
+                    theme = theme,
+                    palette = palette,
+                    onSelect = onTypeSelected,
+                )
+            }
 
-            FeedbackInputField(
-                label = stringResource(R.string.feedback_form_title),
-                placeholder = stringResource(R.string.feedback_form_title_placeholder),
-                value = uiState.title,
-                onValueChange = onTitleChanged,
-                errorText = fieldErrorMessage(uiState.titleError),
-                testTagId = "feedback.form.title",
-                minHeight = 54.dp,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                theme = theme,
-                palette = palette,
-            )
+            if (uiState.fields.title != FeedbackDuckFieldMode.Off) {
+                FeedbackInputField(
+                    label = stringResource(
+                        if (uiState.fields.title == FeedbackDuckFieldMode.Required) {
+                            R.string.feedback_form_title_required
+                        } else {
+                            R.string.feedback_form_title
+                        },
+                    ),
+                    placeholder = stringResource(R.string.feedback_form_title_placeholder),
+                    value = uiState.title,
+                    onValueChange = onTitleChanged,
+                    errorText = fieldErrorMessage(uiState.titleError),
+                    testTagId = "feedback.form.title",
+                    minHeight = 54.dp,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    theme = theme,
+                    palette = palette,
+                )
+            }
 
             FeedbackInputField(
                 label = stringResource(R.string.feedback_form_message),
@@ -306,9 +320,15 @@ private fun FeedbackFormScreen(
                 palette = palette,
             )
 
-            if (!uiState.isPublicRepo) {
+            if (uiState.fields.email != FeedbackDuckFieldMode.Off) {
                 FeedbackInputField(
-                    label = stringResource(R.string.feedback_form_email),
+                    label = stringResource(
+                        if (uiState.fields.email == FeedbackDuckFieldMode.Required) {
+                            R.string.feedback_form_email_required
+                        } else {
+                            R.string.feedback_form_email
+                        },
+                    ),
                     placeholder = stringResource(R.string.feedback_form_email_placeholder),
                     value = uiState.email,
                     onValueChange = onEmailChanged,
@@ -456,6 +476,7 @@ private fun WaitingDraftPanel(
 @Composable
 private fun TypeSegmentedControl(
     selectedType: FeedbackType,
+    options: List<FeedbackDuckTypeOption>,
     theme: FeedbackDuckTheme,
     palette: FeedbackDuckPalette,
     onSelect: (FeedbackType) -> Unit,
@@ -469,9 +490,10 @@ private fun TypeSegmentedControl(
             .padding(4.dp)
             .testTag("feedback.form.type"),
     ) {
-        FeedbackType.entries.forEach { item ->
+        options.forEach { option ->
+            val item = option.kind.toFeedbackType()
             val isSelected = item == selectedType
-            val label = typeLabel(item)
+            val label = typeLabel(item, options)
             val segmentShape = RoundedCornerShape(9.dp)
             Box(
                 contentAlignment = Alignment.Center,
@@ -492,18 +514,28 @@ private fun TypeSegmentedControl(
                     .clickable(role = Role.Tab) { onSelect(item) }
                     .padding(horizontal = 6.dp, vertical = 6.dp),
             ) {
-                BasicText(
-                    text = label,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(
-                        fontFamily = theme.bodyFont,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
-                        textAlign = TextAlign.Center,
-                        color = if (isSelected) palette.ink else palette.muted,
-                    ),
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    option.icon?.let { icon ->
+                        Image(
+                            imageVector = icon,
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(if (isSelected) palette.ink else palette.muted),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    BasicText(
+                        text = label,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            fontFamily = theme.bodyFont,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            textAlign = TextAlign.Center,
+                            color = if (isSelected) palette.ink else palette.muted,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -659,7 +691,7 @@ private fun FeedbackPreviewScreen(
                     .padding(16.dp),
             ) {
                 BasicText(
-                    text = typeLabel(preview.type).uppercase(),
+                    text = preview.typeLabel.uppercase(),
                     style = TextStyle(
                         fontFamily = theme.bodyFont,
                         fontWeight = FontWeight.SemiBold,
@@ -810,6 +842,46 @@ private fun FeedbackPreviewScreen(
                     ),
                 )
             }
+
+            preview.prefilledIssueUrl?.let { issueUrl ->
+                val context = LocalContext.current
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("feedback.preview.github")
+                            .clickable(role = Role.Button) { openUrl(context, issueUrl) },
+                    ) {
+                        BasicText(
+                            text = stringResource(R.string.feedback_preview_github_link),
+                            style = TextStyle(
+                                fontFamily = theme.bodyFont,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp,
+                                color = palette.ink,
+                            ),
+                        )
+                        OpenInNewIcon(tint = palette.ink)
+                    }
+                    BasicText(
+                        text = stringResource(R.string.feedback_preview_github_note),
+                        style = TextStyle(
+                            fontFamily = theme.bodyFont,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            color = palette.muted,
+                        ),
+                    )
+                }
+            }
         }
 
         FooterContainer {
@@ -875,6 +947,7 @@ private fun FeedbackResultScreen(
     val result = uiState.result ?: return
     val isUnsavedRetry = result is FeedbackDuckResult.Retry && !uiState.isDraftSaved
     val copy = resultCopy(result, uiState.appName, isUnsavedRetry)
+    val context = LocalContext.current
 
     Column(
         modifier = Modifier
@@ -967,7 +1040,31 @@ private fun FeedbackResultScreen(
                 onClick = onDone,
             )
             when (result) {
-                is FeedbackDuckResult.Delivered -> Unit
+                is FeedbackDuckResult.Delivered -> {
+                    result.issueUrl?.let { issueUrl ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("feedback.result.github")
+                                .clickable(role = Role.Button) { openUrl(context, issueUrl) }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            BasicText(
+                                text = stringResource(R.string.feedback_result_view_on_github),
+                                style = TextStyle(
+                                    fontFamily = theme.bodyFont,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 16.sp,
+                                    color = palette.ink,
+                                ),
+                            )
+                            OpenInNewIcon(tint = palette.ink)
+                        }
+                    }
+                }
                 is FeedbackDuckResult.Retry -> SecondaryButton(
                     label = stringResource(R.string.feedback_draft_send_now),
                     isDanger = false,
@@ -1126,10 +1223,17 @@ private fun SecondaryButton(
 }
 
 @Composable
-private fun typeLabel(type: FeedbackType): String = when (type) {
-    FeedbackType.BUG -> stringResource(R.string.feedback_type_bug)
-    FeedbackType.IDEA -> stringResource(R.string.feedback_type_idea)
-    FeedbackType.OTHER -> stringResource(R.string.feedback_type_other)
+private fun typeLabel(type: FeedbackType, options: List<FeedbackDuckTypeOption>): String {
+    val override = options.firstOrNull { it.kind.toFeedbackType() == type }
+        ?.label
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+    if (override != null) return override
+    return when (type) {
+        FeedbackType.BUG -> stringResource(R.string.feedback_type_bug)
+        FeedbackType.IDEA -> stringResource(R.string.feedback_type_idea)
+        FeedbackType.OTHER -> stringResource(R.string.feedback_type_other)
+    }
 }
 
 @Composable
@@ -1145,6 +1249,7 @@ private fun fieldErrorMessage(error: FeedbackFormFieldError?): String? = when (e
     FeedbackFormFieldError.SCREENSHOT_INVALID,
     FeedbackFormFieldError.SCREENSHOT_TOO_LARGE,
     -> stringResource(R.string.feedback_form_error_screenshot_invalid)
+    FeedbackFormFieldError.REQUIRED -> stringResource(R.string.feedback_form_error_required)
     FeedbackFormFieldError.REJECTED -> stringResource(R.string.feedback_status_rejected_body)
 }
 
@@ -1708,6 +1813,17 @@ private fun EditorToolButton(
                 color = fgColor,
             ),
         )
+    }
+}
+
+private fun openUrl(context: Context, url: String) {
+    try {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, url.toUri())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    } catch (_: Exception) {
+        // No browser installed. Stay on the current screen.
     }
 }
 
