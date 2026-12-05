@@ -1,0 +1,11 @@
+{
+  "name": "feedback-duck",
+  "owner": { "name": "FeedbackDuck" },
+  "plugins": [
+    {
+      "name": "feedback-duck",
+      "source": "./",
+      "description": "Add Feedback Duck in-app feedback to iOS and Android apps."
+    }
+  ]
+}

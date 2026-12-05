@@ -1,0 +1,7 @@
+{
+  "name": "feedback-duck",
+  "description": "Add Feedback Duck in-app feedback to iOS and Android apps, and self-host the Worker that turns reports into GitHub issues.",
+  "homepage": "https://feedbackduck.eslamx.com/",
+  "repository": "https://github.com/FeedbackDuck/sdk",
+  "license": "MIT"
+}

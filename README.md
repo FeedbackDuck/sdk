@@ -14,6 +14,30 @@ No analytics. Text only, with an optional screenshot.
 - iOS 17 or later, Swift 6.
 - Android minSdk 26, Jetpack Compose.
 
+## Install with your AI agent
+
+Paste this line into Claude Code, Codex, Cursor, or another coding agent:
+
+```
+Add Feedback Duck in-app feedback to this app. Fetch https://feedbackduck.eslamx.com/SKILL.md and follow it.
+```
+
+Or install the agent skill:
+
+```bash
+npx skills add FeedbackDuck/sdk
+```
+
+In Claude Code, you can also install it as a plugin:
+
+```
+/plugin marketplace add FeedbackDuck/sdk
+/plugin install feedback-duck@feedback-duck
+```
+
+The skill lives in `skills/feedback-duck/SKILL.md`. The website copy is the master.
+Run `./scripts/sync-skill.sh` before each release to update it.
+
 ## Install
 
 ### iOS (Swift Package Manager)
