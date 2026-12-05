@@ -105,7 +105,7 @@ fun FeedbackDuckHost(
                 sensorManager = sensorManager,
                 onShake = {
                     if (!FeedbackDuck.state.value.isPresented) {
-                        FeedbackDuck.present(context)
+                        FeedbackDuck.present(context, FeedbackDuckOpenTrigger.Shake)
                     }
                 },
             )
@@ -143,7 +143,7 @@ fun FeedbackDuckHost(
                 FeedbackBubbleOverlay(
                     config = config,
                     darkTheme = darkTheme,
-                    onClick = { FeedbackDuck.present(context) },
+                    onClick = { FeedbackDuck.present(context, FeedbackDuckOpenTrigger.Bubble) },
                 )
             }
         }

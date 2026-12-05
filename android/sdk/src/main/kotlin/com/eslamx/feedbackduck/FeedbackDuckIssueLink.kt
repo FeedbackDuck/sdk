@@ -1,5 +1,7 @@
 package com.eslamx.feedbackduck
 
+import androidx.core.net.toUri
+
 /** Input for the "Post with my GitHub account" link. It matches the Worker title rule. */
 internal data class FeedbackDuckIssueContext(
     val slug: String,
@@ -20,6 +22,7 @@ internal data class FeedbackDuckIssueContext(
 internal object FeedbackDuckIssueLink {
     const val DEFAULT_MAX_URL_BYTES = 8000
     const val MAX_TITLE_LINE_LENGTH = 80
+    private val SLUG_PATTERN = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
     /** The Worker title rule: the user title, else "<type label>: <first line, max 80 chars>". */
     fun title(context: FeedbackDuckIssueContext): String {
@@ -47,6 +50,7 @@ internal object FeedbackDuckIssueLink {
         context: FeedbackDuckIssueContext,
         maxUrlBytes: Int = DEFAULT_MAX_URL_BYTES,
     ): String? {
+        if (!isValidSlug(context.slug)) return null
         val title = title(context)
         val message = context.message.trimFeedbackEdges()
         val basePrefix = "https://github.com/${context.slug}/issues/new?title="
@@ -86,6 +90,21 @@ internal object FeedbackDuckIssueLink {
             }
         }
         return null
+    }
+
+    /** True when the slug is exactly `owner/name` with safe ASCII characters and no dot segments. */
+    fun isValidSlug(slug: String): Boolean {
+        if (!SLUG_PATTERN.matches(slug)) return false
+        val parts = slug.split('/')
+        return parts.size == 2 && parts.none { it == "." || it == ".." }
+    }
+
+    /** True only for a plain https URL on the exact host `github.com`. */
+    fun isTrustedGitHubUrl(url: String?): Boolean {
+        if (url == null) return false
+        val uri = runCatching { url.toUri() }.getOrNull() ?: return false
+        return uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host.equals("github.com", ignoreCase = true)
     }
 
     /** RFC 3986 percent encoding with UTF-8 bytes. A space becomes `%20`. */

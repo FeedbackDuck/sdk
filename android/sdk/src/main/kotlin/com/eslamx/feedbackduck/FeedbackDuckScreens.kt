@@ -843,7 +843,9 @@ private fun FeedbackPreviewScreen(
                 )
             }
 
-            preview.prefilledIssueUrl?.let { issueUrl ->
+            preview.prefilledIssueUrl
+                ?.takeIf(FeedbackDuckIssueLink::isTrustedGitHubUrl)
+                ?.let { issueUrl ->
                 val context = LocalContext.current
                 Column(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1041,7 +1043,9 @@ private fun FeedbackResultScreen(
             )
             when (result) {
                 is FeedbackDuckResult.Delivered -> {
-                    result.issueUrl?.let { issueUrl ->
+                    result.issueUrl
+                        ?.takeIf(FeedbackDuckIssueLink::isTrustedGitHubUrl)
+                        ?.let { issueUrl ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),

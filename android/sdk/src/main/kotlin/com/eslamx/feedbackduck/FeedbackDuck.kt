@@ -42,6 +42,17 @@ internal fun interface WindowPixelCopyRequester {
     fun request(window: Window, destBitmap: Bitmap, handler: Handler, onResult: (Int) -> Unit)
 }
 
+/** How the form was asked to open. Only a user action plays the open quack. */
+internal enum class FeedbackDuckOpenTrigger {
+    Bubble,
+    Shake,
+    Programmatic,
+    ;
+
+    val playsOpenSound: Boolean
+        get() = this == Bubble || this == Shake
+}
+
 internal fun interface CaptureFrameWaiter {
     fun waitForBubbleHidden(signal: CompletableDeferred<Unit>, onReady: () -> Unit)
 }
@@ -67,6 +78,7 @@ object FeedbackDuck {
     private val isPresenting = AtomicBoolean(false)
     private val presentationGeneration = AtomicLong(0L)
     private val hostBubbleVisible = AtomicBoolean(false)
+    private val openSoundPending = AtomicBoolean(false)
 
     private val defaultPixelCopyRequester = WindowPixelCopyRequester { window, destBitmap, handler, onResult ->
         PixelCopy.request(window, destBitmap, { copyResult -> onResult(copyResult) }, handler)
@@ -144,7 +156,7 @@ object FeedbackDuck {
         val diagnostics: FeedbackDuckDiagnostics,
         val strings: FeedbackDuckStrings,
         val types: List<FeedbackDuckTypeOption>,
-        val soundPlayer: FeedbackDuckSoundPlayer,
+        val soundPlayer: FeedbackDuckSoundPlaying,
         val scope: CoroutineScope,
         val defaultDispatcher: CoroutineDispatcher,
         val sendExecutor: FeedbackSendExecutor,
@@ -171,6 +183,7 @@ object FeedbackDuck {
         transport: FeedbackTransport,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
+        soundPlayer: FeedbackDuckSoundPlaying? = null,
     ): Job {
         if (!isValidEndpoint(config.endpoint)) {
             Log.e(TAG, "FeedbackDuckConfig.endpoint must be an https URL with a host.")
@@ -197,7 +210,7 @@ object FeedbackDuck {
         if (config.types.isEmpty()) {
             FeedbackDuckTypeOption.logEmptyFallbackOnce()
         }
-        val soundPlayer = FeedbackDuckSoundPlayer(appContext)
+        val soundPlayer = soundPlayer ?: FeedbackDuckSoundPlayer(appContext)
         // Never crash the host app from SDK work (API.md 8.5). Expected IO errors are handled
         // where they happen. This handler only ends an unexpected failure quietly.
         val swallow = CoroutineExceptionHandler { _, _ -> }
@@ -239,12 +252,14 @@ object FeedbackDuck {
             startedLaunchToken = NO_LAUNCH_TOKEN
             runtime?.launchJob?.cancel()
             runtime?.scope?.cancel()
+            runtime?.soundPlayer?.release()
             activeFormModel?.markClosed()
             activeFormModel = null
             recycleAndClearCapturedScreenshotLocked(runtime)
             runtime = nextRuntime
             // A form model bound to the cancelled scope can no longer send.
             isPresenting.set(false)
+            openSoundPending.set(false)
             _captureSignal.value?.cancel()
             _captureSignal.value = null
             _isCapturing.value = false
@@ -271,21 +286,27 @@ object FeedbackDuck {
             startedLaunchToken = NO_LAUNCH_TOKEN
             runtime?.launchJob?.cancel()
             runtime?.scope?.cancel()
+            runtime?.soundPlayer?.release()
             runtime?.capturedScreenshot = null
             runtime = null
         }
         activeFormModel?.markClosed()
         activeFormModel = null
         isPresenting.set(false)
+        openSoundPending.set(false)
         _captureSignal.value?.cancel()
         _captureSignal.value = null
         _isCapturing.value = false
         _state.update { it.copy(isPresented = false, hasWaitingDraft = false) }
     }
 
-    /** Open the full-screen feedback flow. */
-    @Suppress("ReturnCount")
+    /** Open the full-screen feedback flow. A programmatic open does not play the quack. */
     fun present(context: Context) {
+        present(context, FeedbackDuckOpenTrigger.Programmatic)
+    }
+
+    @Suppress("ReturnCount")
+    internal fun present(context: Context, trigger: FeedbackDuckOpenTrigger) {
         val currentRuntime = runtime
         if (currentRuntime == null) {
             val isDebuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -295,11 +316,12 @@ object FeedbackDuck {
             return
         }
         if (_state.value.isPresented || !isPresenting.compareAndSet(false, true)) return
-        currentRuntime.soundPlayer.playOpen(currentRuntime.config.sounds)
+        openSoundPending.set(trigger.playsOpenSound)
         val launchToken: Long
         synchronized(lock) {
             if (_state.value.isPresented || runtime !== currentRuntime) {
                 isPresenting.set(false)
+                openSoundPending.set(false)
                 return
             }
             launchToken = presentationGeneration.incrementAndGet()
@@ -421,6 +443,7 @@ object FeedbackDuck {
             cancelLaunchWatchdogLocked()
             activeLaunchToken = NO_LAUNCH_TOKEN
             startedLaunchToken = NO_LAUNCH_TOKEN
+            openSoundPending.set(false)
             isPresenting.set(false)
             recycleAndClearCapturedScreenshotLocked(targetRuntime ?: runtime)
         }
@@ -851,6 +874,10 @@ object FeedbackDuck {
                 }
                 isPresenting.set(false)
                 _state.update { it.copy(isPresented = true) }
+                // A user trigger plays the quack once, after the activity actually starts.
+                if (openSoundPending.compareAndSet(true, false)) {
+                    runtime?.let { active -> active.soundPlayer.playOpen(active.config.sounds) }
+                }
             } else {
                 if (
                     launchToken != NO_LAUNCH_TOKEN &&
@@ -863,6 +890,7 @@ object FeedbackDuck {
                 cancelLaunchWatchdogLocked()
                 activeLaunchToken = NO_LAUNCH_TOKEN
                 startedLaunchToken = NO_LAUNCH_TOKEN
+                openSoundPending.set(false)
                 isPresenting.set(false)
                 _state.update { it.copy(isPresented = false) }
                 activeFormModel?.markClosed()
@@ -929,6 +957,7 @@ object FeedbackDuck {
             startedLaunchToken = NO_LAUNCH_TOKEN
             runtime?.launchJob?.cancel()
             runtime?.scope?.cancel()
+            runtime?.soundPlayer?.release()
             runtime?.capturedScreenshot = null
             runtime = null
         }
@@ -937,6 +966,7 @@ object FeedbackDuck {
         hostDarkTheme = null
         resumedHostActivity = null
         isPresenting.set(false)
+        openSoundPending.set(false)
         hostBubbleVisible.set(false)
         _captureSignal.value?.cancel()
         _captureSignal.value = null
