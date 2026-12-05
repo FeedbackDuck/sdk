@@ -103,6 +103,8 @@ final class FeedbackDuckRuntime {
     let preferences: FeedbackDuckPreferences
     let diagnostics: FeedbackDiagnostics
     let strings: FeedbackDuckStrings
+    let types: [FeedbackDuckTypeOption]
+    let soundPlayer = FeedbackDuckSoundPlayer()
     let sendManager = FeedbackDuckSendManager()
     var capturedScreenshot: UIImage?
     private let betaCheck: @Sendable () async -> Bool
@@ -132,6 +134,10 @@ final class FeedbackDuckRuntime {
         self.preferences = preferences
         self.diagnostics = diagnostics
         strings = FeedbackDuckStrings(appName: config.appName, overrides: config.strings)
+        types = config.resolvedTypes
+        if config.types.isEmpty {
+            FeedbackDuckTypeOption.logEmptyFallbackOnce()
+        }
         self.betaCheck = betaCheck
         self.presenter = presenter
         self.screenshotCapturer = screenshotCapturer
@@ -162,7 +168,8 @@ final class FeedbackDuckRuntime {
         isPresenting = true
         presentationGeneration &+= 1
         let generation = presentationGeneration
-        let shouldCapture = config.screenshots && !config.isPublicRepo
+        soundPlayer.playOpen(config.sounds)
+        let shouldCapture = config.effectiveFields.screenshot != .off
         if !shouldCapture {
             capturedScreenshot = nil
             presentUI(generation: generation)
@@ -208,6 +215,10 @@ final class FeedbackDuckRuntime {
 
     func clearCapturedScreenshot() {
         capturedScreenshot = nil
+    }
+
+    func playSentSound() {
+        soundPlayer.playSent(config.sounds)
     }
 
     private func presentUI(generation: UInt64) {
@@ -316,7 +327,7 @@ final class FeedbackDuckRuntime {
             let task = sendManager.startSend(
                 report: draft,
                 saveDraftFirst: false,
-                isPublicRepo: config.isPublicRepo,
+                isPublicRepo: config.isPublic,
                 store: store,
                 client: client,
                 onDraftPresenceChanged: { [weak self] hasDraft in

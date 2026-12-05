@@ -199,6 +199,17 @@
         }
       }
     },
+    "feedback.form.email_required" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Email"
+          }
+        }
+      }
+    },
     "feedback.form.error.email_invalid" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -239,6 +250,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Make it shorter. The limit is 5000 characters."
+          }
+        }
+      }
+    },
+    "feedback.form.error.required" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This field is required."
           }
         }
       }
@@ -386,6 +408,39 @@
         }
       }
     },
+    "feedback.form.title_required" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Title"
+          }
+        }
+      }
+    },
+    "feedback.issue.field" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Field"
+          }
+        }
+      }
+    },
+    "feedback.issue.value" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Value"
+          }
+        }
+      }
+    },
     "feedback.preview.also_sent" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -404,6 +459,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "App version"
+          }
+        }
+      }
+    },
+    "feedback.preview.github_link" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Post with my GitHub account"
+          }
+        }
+      }
+    },
+    "feedback.preview.github_note" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The screenshot is not included."
           }
         }
       }
@@ -469,7 +546,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This will be posted publicly on GitHub."
+            "value" : "This will be posted publicly on GitHub. Do not include private data."
           }
         }
       }
@@ -514,6 +591,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Report a problem or share an idea"
+          }
+        }
+      }
+    },
+    "feedback.result.view_on_github" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View on GitHub"
           }
         }
       }

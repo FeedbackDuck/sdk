@@ -20,6 +20,9 @@ struct FeedbackPreviewView: View {
                             screenshotPanel(screenshotImage)
                         }
                         privacyNote(hasScreenshot: report.screenshot != nil)
+                        if let issueURL = model.prefilledIssueURL {
+                            githubLink(issueURL)
+                        }
                     }
                 }
                 .padding(.horizontal, 20)
@@ -74,7 +77,7 @@ struct FeedbackPreviewView: View {
 
     private func reportPanel(_ report: FeedbackReport) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(model.strings.label(for: report.type).uppercased())
+            Text(model.typeLabel(for: report.type).uppercased())
                 .font(.caption.weight(.semibold))
                 .tracking(0.8)
                 .foregroundStyle(palette.muted)
@@ -163,6 +166,28 @@ struct FeedbackPreviewView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .background(palette.inset, in: RoundedRectangle(cornerRadius: theme.cardRadius))
+    }
+
+    private func githubLink(_ url: URL) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Link(destination: url) {
+                HStack(spacing: 6) {
+                    Text(model.strings.string(for: "feedback.preview.github_link"))
+                        .font(.subheadline.weight(.semibold))
+                    Image(systemName: "arrow.up.right")
+                        .font(.footnote.weight(.semibold))
+                }
+                .foregroundStyle(palette.ink)
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("feedback.preview.github")
+            Text(model.strings.string(for: "feedback.preview.github_note"))
+                .font(.footnote)
+                .foregroundStyle(palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 4)
     }
 
     private func privacyNote(hasScreenshot: Bool) -> some View {

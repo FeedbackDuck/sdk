@@ -8,7 +8,7 @@ struct FeedbackScreenshotSectionView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             screenshotCard
-            if model.isScreenshotAttached {
+            if model.isScreenshotAttached, model.canMarkupScreenshot {
                 Button {
                     model.openEditor()
                 } label: {

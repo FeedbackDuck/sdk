@@ -6,26 +6,36 @@ struct FeedbackDuckStrings: Sendable {
 
     let appName: String
     let overrides: [String: String]
+    let appBundle: Bundle
 
-    init(appName: String, overrides: [String: String] = [:]) {
+    init(appName: String, overrides: [String: String] = [:], appBundle: Bundle = .main) {
         self.appName = appName
         self.overrides = overrides
+        self.appBundle = appBundle
     }
 
     func string(for key: String, replacements: [String: String] = [:]) -> String {
+        // Lookup order: app override map, app Localizable, SDK bundle, English fallback.
         let template: String
         if let override = overrides[key] {
             template = override
         } else {
-            let localized = Bundle.module.localizedString(
+            let appLocalized = appBundle.localizedString(
                 forKey: key,
                 value: Self.missingSentinel,
                 table: nil
             )
-            if localized != Self.missingSentinel {
-                template = localized
+            if appLocalized != Self.missingSentinel {
+                template = appLocalized
             } else {
-                template = Self.englishFallbacks[key] ?? key
+                let bundled = Bundle.module.localizedString(
+                    forKey: key,
+                    value: Self.missingSentinel,
+                    table: nil
+                )
+                template = bundled != Self.missingSentinel
+                    ? bundled
+                    : (Self.englishFallbacks[key] ?? key)
             }
         }
 
@@ -38,6 +48,17 @@ struct FeedbackDuckStrings: Sendable {
 
     func label(for type: FeedbackType) -> String {
         switch type {
+        case .bug:
+            string(for: "feedback.type.bug")
+        case .idea:
+            string(for: "feedback.type.idea")
+        case .other:
+            string(for: "feedback.type.other")
+        }
+    }
+
+    func label(for kind: FeedbackDuckTypeKind) -> String {
+        switch kind {
         case .bug:
             string(for: "feedback.type.bug")
         case .idea:
@@ -90,7 +111,10 @@ struct FeedbackDuckStrings: Sendable {
         "feedback.form.error.title_too_long": "Make the title shorter. The limit is 120 characters.",
         "feedback.form.error.email_invalid": "Check the email address.",
         "feedback.form.error.screenshot_invalid": "Remove the screenshot and try again.",
+        "feedback.form.error.required": "This field is required.",
         "feedback.form.error.too_large": "Your note is too long. Make it shorter.",
+        "feedback.form.title_required": "Title",
+        "feedback.form.email_required": "Email",
         "feedback.editor.title": "Mark up",
         "feedback.editor.pen": "Pen",
         "feedback.editor.box": "Box",
@@ -109,7 +133,9 @@ struct FeedbackDuckStrings: Sendable {
         "feedback.preview.private": "Only the {app} team sees this. No photos, files, or other app data are sent.",
         "feedback.preview.private_screenshot":
             "Only the {app} team sees this. The screenshot is kept for 180 days.",
-        "feedback.preview.public": "This will be posted publicly on GitHub.",
+        "feedback.preview.public": "This will be posted publicly on GitHub. Do not include private data.",
+        "feedback.preview.github_link": "Post with my GitHub account",
+        "feedback.preview.github_note": "The screenshot is not included.",
         "feedback.preview.send": "Send",
         "feedback.draft.waiting": "One note is waiting",
         "feedback.draft.not_sent": "\"{title}\". Not sent yet.",
@@ -138,7 +164,10 @@ struct FeedbackDuckStrings: Sendable {
         "feedback.status.disabled.body": "Feedback is turned off for this version of {app}.",
         "feedback.status.unexpected.title": "Not sent",
         "feedback.status.unexpected.body": "Something went wrong. Try again later.",
-        // swiftlint:disable:next trailing_comma
         "feedback.status.edit": "Edit",
+        "feedback.result.view_on_github": "View on GitHub",
+        "feedback.issue.field": "Field",
+        // swiftlint:disable:next trailing_comma
+        "feedback.issue.value": "Value",
     ]
 }

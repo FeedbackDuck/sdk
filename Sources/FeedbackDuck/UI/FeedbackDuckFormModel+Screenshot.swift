@@ -3,7 +3,7 @@ import UIKit
 
 extension FeedbackDuckFormModel {
     func openEditor() {
-        guard hasScreenshotRow, editableImage != nil else { return }
+        guard hasScreenshotRow, canMarkupScreenshot, editableImage != nil else { return }
         editorError = nil
         path.append(.editor)
     }
@@ -88,9 +88,9 @@ extension FeedbackDuckFormModel {
     func editAfterFailure() {
         if let report = lastSentReport ?? waitingDraft {
             type = report.type
-            title = report.title ?? ""
+            title = fields.title == .off ? "" : (report.title ?? "")
             message = report.message
-            email = isPublicRepo ? "" : (report.email ?? "")
+            email = (isPublicRepo || fields.email == .off) ? "" : (report.email ?? "")
             restoreScreenshotForEdit(from: report)
         }
         clearAllErrors()

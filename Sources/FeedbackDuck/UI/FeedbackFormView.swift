@@ -57,6 +57,7 @@ struct FeedbackDuckRootView: View {
     }
 }
 
+// swiftlint:disable:next type_body_length
 struct FeedbackFormView: View {
     private enum Field: Hashable {
         case title
@@ -80,10 +81,14 @@ struct FeedbackFormView: View {
                     if model.waitingDraft != nil {
                         WaitingDraftPanelView(model: model, theme: theme, palette: palette)
                     }
-                    typePicker
-                    titleField
+                    if model.showsTypePicker {
+                        typePicker
+                    }
+                    if model.fields.title != .off {
+                        titleField
+                    }
                     messageField
-                    if !model.isPublicRepo {
+                    if model.fields.email != .off {
                         emailField
                     }
                     if model.hasScreenshotRow {
@@ -137,28 +142,35 @@ struct FeedbackFormView: View {
 
     private var typePicker: some View {
         HStack(spacing: 4) {
-            ForEach(FeedbackType.allCases, id: \.self) { feedbackType in
+            ForEach(model.visibleTypes, id: \.kind) { option in
+                let feedbackType = option.kind.feedbackType
                 let isSelected = model.type == feedbackType
                 Button {
                     model.type = feedbackType
                 } label: {
-                    Text(model.strings.label(for: feedbackType))
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(isSelected ? palette.ink : palette.muted)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 6)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(
-                            RoundedRectangle(cornerRadius: max(0, theme.controlRadius - 3))
-                                .fill(isSelected ? palette.surface : .clear)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: max(0, theme.controlRadius - 3))
-                                .strokeBorder(isSelected ? palette.line : .clear, lineWidth: 1)
-                        )
-                        .contentShape(Rectangle())
+                    VStack(spacing: 3) {
+                        if let icon = option.icon, !icon.isEmpty {
+                            Image(systemName: icon)
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        Text(model.typeLabel(for: feedbackType))
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                    }
+                    .foregroundStyle(isSelected ? palette.ink : palette.muted)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(
+                        RoundedRectangle(cornerRadius: max(0, theme.controlRadius - 3))
+                            .fill(isSelected ? palette.surface : .clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: max(0, theme.controlRadius - 3))
+                            .strokeBorder(isSelected ? palette.line : .clear, lineWidth: 1)
+                    )
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -172,7 +184,10 @@ struct FeedbackFormView: View {
 
     private var titleField: some View {
         VStack(alignment: .leading, spacing: 8) {
-            let label = model.strings.string(for: "feedback.form.title")
+            let key = model.fields.title == .required
+                ? "feedback.form.title_required"
+                : "feedback.form.title"
+            let label = model.strings.string(for: key)
             Text(label)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(palette.ink)
@@ -245,7 +260,10 @@ struct FeedbackFormView: View {
 
     private var emailField: some View {
         VStack(alignment: .leading, spacing: 8) {
-            let label = model.strings.string(for: "feedback.form.email")
+            let key = model.fields.email == .required
+                ? "feedback.form.email_required"
+                : "feedback.form.email"
+            let label = model.strings.string(for: key)
             Text(label)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(palette.ink)

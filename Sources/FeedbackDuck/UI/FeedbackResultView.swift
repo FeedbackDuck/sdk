@@ -117,6 +117,21 @@ struct FeedbackResultView: View {
                 .disabled(model.isSendingResult)
                 .accessibilityIdentifier("feedback.result.secondary")
             }
+
+            if kind == .delivered, let issueURL = model.deliveredIssueURL {
+                Link(destination: issueURL) {
+                    HStack(spacing: 6) {
+                        Text(model.strings.string(for: "feedback.result.view_on_github"))
+                        Image(systemName: "arrow.up.right")
+                            .font(.footnote.weight(.semibold))
+                    }
+                    .font(theme.bodyFont.weight(.semibold))
+                    .foregroundStyle(palette.ink)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("feedback.result.github")
+            }
         }
         .padding(.horizontal, 20)
         .padding(.top, 12)

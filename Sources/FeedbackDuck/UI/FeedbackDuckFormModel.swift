@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import Foundation
 import Observation
 import UIKit
@@ -50,9 +51,28 @@ enum FeedbackResultSecondaryAction: Equatable {
     case discard
 }
 
+extension FeedbackDuckTypeKind {
+    var feedbackType: FeedbackType {
+        switch self {
+        case .bug: .bug
+        case .idea: .idea
+        case .other: .other
+        }
+    }
+
+    init(feedbackType: FeedbackType) {
+        switch feedbackType {
+        case .bug: self = .bug
+        case .idea: self = .idea
+        case .other: self = .other
+        }
+    }
+}
+
 /// Testable state and logic for Form -> Preview -> Result and the waiting-draft panel.
 @MainActor
 @Observable
+// swiftlint:disable:next type_body_length
 final class FeedbackDuckFormModel {
     var type: FeedbackType = .bug {
         didSet { clearErrorsForInputChange() }
@@ -108,6 +128,9 @@ final class FeedbackDuckFormModel {
 
     let appId: String
     let isPublicRepo: Bool
+    let publicRepo: FeedbackDuckPublicRepo?
+    let fields: FeedbackDuckFields
+    let types: [FeedbackDuckTypeOption]
     let screenshotsEnabled: Bool
     let branding: Bool
     let strings: FeedbackDuckStrings
@@ -115,6 +138,7 @@ final class FeedbackDuckFormModel {
     let sendManager: FeedbackDuckSendManager
     private let store: FeedbackDuckDraftStore
     private let client: FeedbackDuckClient
+    private let onDelivered: @MainActor () -> Void
     private let onHasWaitingDraftChanged: @MainActor (Bool) -> Void
     private let onClearCapturedScreenshot: @MainActor () -> Void
     private let onDismiss: @MainActor () -> Void
@@ -122,29 +146,50 @@ final class FeedbackDuckFormModel {
     init(
         appId: String,
         isPublicRepo: Bool,
+        publicRepo: FeedbackDuckPublicRepo? = nil,
         screenshotsEnabled: Bool = true,
         branding: Bool = true,
+        fields: FeedbackDuckFields = .default,
+        types: [FeedbackDuckTypeOption] = FeedbackDuckTypeOption.defaultTypes,
         capturedScreenshot: UIImage? = nil,
         strings: FeedbackDuckStrings,
         diagnostics: FeedbackDiagnostics,
         store: FeedbackDuckDraftStore,
         client: FeedbackDuckClient,
         sendManager: FeedbackDuckSendManager = FeedbackDuckSendManager(),
+        onDelivered: @escaping @MainActor () -> Void = {},
         onHasWaitingDraftChanged: @escaping @MainActor (Bool) -> Void = { _ in },
         onClearCapturedScreenshot: @escaping @MainActor () -> Void = {},
         onDismiss: @escaping @MainActor () -> Void = {}
     ) {
         self.appId = appId
-        self.isPublicRepo = isPublicRepo
-        let resolvedScreenshots = screenshotsEnabled && !isPublicRepo
+        let resolvedIsPublic = isPublicRepo || publicRepo != nil
+        self.isPublicRepo = resolvedIsPublic
+        self.publicRepo = publicRepo
+        var resolvedFields = fields
+        if !screenshotsEnabled {
+            resolvedFields.screenshot = .off
+        }
+        if resolvedIsPublic {
+            resolvedFields.email = .off
+            resolvedFields.screenshot = .off
+            resolvedFields.markup = false
+        }
+        self.fields = resolvedFields
+        let resolvedTypes = FeedbackDuckTypeOption.normalized(types)
+        self.types = resolvedTypes
+        type = resolvedTypes.first?.kind.feedbackType ?? .bug
+        let resolvedScreenshots = resolvedFields.screenshot != .off
         self.screenshotsEnabled = resolvedScreenshots
         self.branding = branding
         self.capturedScreenshot = resolvedScreenshots ? capturedScreenshot : nil
+        isScreenshotAttached = resolvedFields.screenshot == .required && capturedScreenshot != nil
         self.strings = strings
         self.diagnostics = diagnostics
         self.store = store
         self.client = client
         self.sendManager = sendManager
+        self.onDelivered = onDelivered
         self.onHasWaitingDraftChanged = onHasWaitingDraftChanged
         self.onClearCapturedScreenshot = onClearCapturedScreenshot
         self.onDismiss = onDismiss
@@ -153,15 +198,21 @@ final class FeedbackDuckFormModel {
     convenience init(runtime: FeedbackDuckRuntime) {
         self.init(
             appId: runtime.config.appId,
-            isPublicRepo: runtime.config.isPublicRepo,
-            screenshotsEnabled: runtime.config.screenshots && !runtime.config.isPublicRepo,
+            isPublicRepo: runtime.config.isPublic,
+            publicRepo: runtime.config.publicRepo,
+            screenshotsEnabled: runtime.config.effectiveFields.screenshot != .off,
             branding: runtime.config.branding,
+            fields: runtime.config.effectiveFields,
+            types: runtime.types,
             capturedScreenshot: runtime.capturedScreenshot,
             strings: runtime.strings,
             diagnostics: runtime.diagnostics,
             store: runtime.store,
             client: runtime.client,
             sendManager: runtime.sendManager,
+            onDelivered: {
+                runtime.playSentSound()
+            },
             onHasWaitingDraftChanged: { hasDraft in
                 runtime.state.hasWaitingDraft = hasDraft
             },
@@ -194,12 +245,78 @@ final class FeedbackDuckFormModel {
         isSendingPrepared || isSendingWaitingDraft || isSendingResult
     }
 
+    var visibleTypes: [FeedbackDuckTypeOption] {
+        types
+    }
+
+    var showsTypePicker: Bool {
+        types.count > 1
+    }
+
+    var canMarkupScreenshot: Bool {
+        fields.markup
+    }
+
     var canPreview: Bool {
-        !FeedbackDuckText.trim(message).isEmpty && !isEncodingScreenshot
+        guard !FeedbackDuckText.trim(message).isEmpty, !isEncodingScreenshot else { return false }
+        if fields.title == .required, FeedbackDuckText.trim(title).isEmpty {
+            return false
+        }
+        if fields.email == .required, FeedbackDuckText.trim(email).isEmpty {
+            return false
+        }
+        if fields.screenshot == .required, hasScreenshotRow, !isScreenshotAttached {
+            return false
+        }
+        return true
     }
 
     var hasScreenshotRow: Bool {
         screenshotsEnabled && (capturedScreenshot != nil || attachedScreenshotData != nil)
+    }
+
+    func typeLabel(for type: FeedbackType) -> String {
+        let matching = types.first { $0.kind.feedbackType == type }
+        if let label = matching?.label, !FeedbackDuckText.trim(label).isEmpty {
+            return label
+        }
+        return strings.label(for: type)
+    }
+
+    func typeIcon(for type: FeedbackType) -> String? {
+        types.first(where: { $0.kind.feedbackType == type })?.icon
+    }
+
+    var deliveredIssueURL: URL? {
+        guard case let .delivered(_, issueURL) = activeResult, let issueURL else { return nil }
+        return URL(string: issueURL)
+    }
+
+    var prefilledIssueURL: URL? {
+        guard
+            isPublicRepo,
+            let slug = publicRepo?.slug,
+            !FeedbackDuckText.trim(slug).isEmpty,
+            let report = preparedReport
+        else {
+            return nil
+        }
+        let context = FeedbackDuckIssueContext(
+            slug: slug,
+            typeLabel: typeLabel(for: report.type),
+            title: report.title,
+            message: report.message,
+            fieldLabel: strings.string(for: "feedback.issue.field"),
+            valueLabel: strings.string(for: "feedback.issue.value"),
+            osLabel: strings.string(for: "feedback.preview.os"),
+            osValue: displayOSValue(),
+            appVersionLabel: strings.string(for: "feedback.preview.app_version"),
+            appVersionValue: displayAppVersionValue(),
+            languageLabel: strings.string(for: "feedback.preview.language"),
+            languageValue: diagnostics.locale
+        )
+        guard let raw = FeedbackDuckIssueLink.url(for: context) else { return nil }
+        return URL(string: raw)
     }
 
     var thumbnailImage: UIImage? {
@@ -249,6 +366,7 @@ final class FeedbackDuckFormModel {
     @discardableResult
     func validateAndPreparePreview() async -> Bool {
         clearAllErrors()
+        guard validateRequiredFields() else { return false }
         let screenshotData = await prepareScreenshotDataForPreview()
         if screenshotsEnabled, isScreenshotAttached, screenshotData == nil, screenshotError != nil {
             return false
@@ -259,9 +377,9 @@ final class FeedbackDuckFormModel {
             let report = try FeedbackReport.make(
                 appId: appId,
                 type: type,
-                title: title,
+                title: fields.title == .off ? nil : title,
                 message: message,
-                email: email,
+                email: fields.email == .off ? nil : email,
                 isPublicRepo: isPublicRepo,
                 screenshotData: screenshotData,
                 diagnostics: diagnostics,
@@ -366,10 +484,37 @@ extension FeedbackDuckFormModel {
         isLastDraftSaved = outcome.draftSaved
         activeResult = outcome.result
         path = []
+        if outcome.result.isDelivered {
+            onDelivered()
+        }
     }
 
     func clearErrorsForInputChange() {
         bodySizeError = nil
+    }
+
+    private func validateRequiredFields() -> Bool {
+        let requiredHint = strings.string(for: "feedback.form.error.required")
+        if fields.title == .required, FeedbackDuckText.trim(title).isEmpty {
+            titleError = requiredHint
+            return false
+        }
+        if fields.email == .required {
+            let cleanEmail = FeedbackDuckText.trim(email)
+            if cleanEmail.isEmpty {
+                emailError = requiredHint
+                return false
+            }
+            if !FeedbackReport.isEmailValid(cleanEmail) {
+                emailError = strings.string(for: "feedback.form.error.email_invalid")
+                return false
+            }
+        }
+        if fields.screenshot == .required, hasScreenshotRow, !isScreenshotAttached {
+            screenshotError = requiredHint
+            return false
+        }
+        return true
     }
 
     func clearAllErrors() {
@@ -396,3 +541,5 @@ extension FeedbackDuckFormModel {
         }
     }
 }
+
+// swiftlint:enable file_length
