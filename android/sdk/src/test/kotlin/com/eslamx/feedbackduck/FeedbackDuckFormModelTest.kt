@@ -47,7 +47,7 @@ class FeedbackDuckFormModelTest {
                 endpoint = TEST_ENDPOINT,
                 appId = "demo-android",
                 appName = "Demo",
-                isPublicRepo = isPublicRepo,
+                publicRepo = if (isPublicRepo) FeedbackDuckPublicRepo("a/b") else null,
             ),
             draftStore = store,
             client = client,

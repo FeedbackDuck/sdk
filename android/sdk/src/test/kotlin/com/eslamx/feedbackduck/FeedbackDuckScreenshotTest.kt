@@ -172,7 +172,7 @@ class FeedbackDuckScreenshotTest {
         val store = FeedbackDuckDraftStore(Files.createTempDirectory("fb-shot-fail").toFile())
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val model = FeedbackDuckFormModel(
-            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", screenshots = true),
+            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
             draftStore = store,
             client = FeedbackDuckClient(FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") }, endpoint = TEST_ENDPOINT),
             diagnosticsProvider = { fixedDiagnostics },
@@ -204,7 +204,7 @@ class FeedbackDuckScreenshotTest {
         val encodeGate = CompletableDeferred<Unit>()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val model = FeedbackDuckFormModel(
-            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", screenshots = true),
+            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
             draftStore = store,
             client = FeedbackDuckClient(FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") }, endpoint = TEST_ENDPOINT),
             diagnosticsProvider = { fixedDiagnostics },
@@ -410,7 +410,7 @@ class FeedbackDuckScreenshotTest {
         val store = FeedbackDuckDraftStore(Files.createTempDirectory("fb-shot-thread").toFile())
         val runtimeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val model = FeedbackDuckFormModel(
-            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", screenshots = true),
+            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
             draftStore = store,
             client = FeedbackDuckClient(FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") }, endpoint = TEST_ENDPOINT),
             diagnosticsProvider = { fixedDiagnostics },
@@ -460,7 +460,7 @@ class FeedbackDuckScreenshotTest {
         var resentBody = ""
         FeedbackDuck.configureInternal(
             context = context,
-            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "test-app", appName = "Test App", screenshots = true),
+            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "test-app", appName = "Test App"),
             transport = FeedbackTransport { _, body ->
                 resentBody = body
                 FeedbackHttpResponse(201, "{\"reportId\":\"${report.reportId}\"}")
@@ -512,7 +512,12 @@ class FeedbackDuckScreenshotTest {
         val client = FeedbackDuckClient(FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") }, endpoint = TEST_ENDPOINT)
 
         val disabledModel = FeedbackDuckFormModel(
-            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", screenshots = false),
+            config = FeedbackDuckConfig(
+                endpoint = TEST_ENDPOINT,
+                appId = "a",
+                appName = "A",
+                fields = FeedbackDuckFields(screenshot = FeedbackDuckFieldMode.Off),
+            ),
             draftStore = store,
             client = client,
             diagnosticsProvider = { fixedDiagnostics },
@@ -521,7 +526,12 @@ class FeedbackDuckScreenshotTest {
         assertFalse(disabledModel.uiState.value.hasScreenshotCapture)
 
         val publicModel = FeedbackDuckFormModel(
-            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", isPublicRepo = true, screenshots = true),
+            config = FeedbackDuckConfig(
+                endpoint = TEST_ENDPOINT,
+                appId = "a",
+                appName = "A",
+                publicRepo = FeedbackDuckPublicRepo("a/b"),
+            ),
             draftStore = store,
             client = client,
             diagnosticsProvider = { fixedDiagnostics },
@@ -531,7 +541,7 @@ class FeedbackDuckScreenshotTest {
 
         FeedbackDuck.configureInternal(
             context = context,
-            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", screenshots = true),
+            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
             transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
@@ -569,7 +579,7 @@ class FeedbackDuckScreenshotTest {
     fun captureTimeoutAndLateCallbackPast3000msCapAndOverBudgetDropsAndRawBitmapRecycles() = runBlocking {
         FeedbackDuck.configureInternal(
             context = context,
-            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", screenshots = true),
+            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
             transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
@@ -644,7 +654,7 @@ class FeedbackDuckScreenshotTest {
     fun bubbleHideConfirmationWaitsWhenBubbleShownAndPresentGuardPreventsReentryUntilOnStart() = runBlocking {
         FeedbackDuck.configureInternal(
             context = context,
-            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", screenshots = true),
+            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
             transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
@@ -734,7 +744,7 @@ class FeedbackDuckScreenshotTest {
             eraseColor(Color.WHITE)
         }
         val model = FeedbackDuckFormModel(
-            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", screenshots = true),
+            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
             draftStore = store,
             client = client,
             diagnosticsProvider = { fixedDiagnostics },
@@ -841,7 +851,7 @@ class FeedbackDuckScreenshotTest {
     fun droppedStartActivityWatchdogAndCatchAndLateOnStartAndReconfigureWorkCleanly() = runBlocking {
         FeedbackDuck.configureInternal(
             context = context,
-            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", screenshots = true),
+            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
             transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
@@ -928,7 +938,7 @@ class FeedbackDuckScreenshotTest {
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
         FeedbackDuck.configureInternal(
             context = context,
-            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", screenshots = true),
+            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
             transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
@@ -968,7 +978,7 @@ class FeedbackDuckScreenshotTest {
             val capture = Bitmap.createBitmap(120, 240, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
             val model = FeedbackDuckFormModel(
-                config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", screenshots = true),
+                config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
                 draftStore = store,
                 client = client,
                 diagnosticsProvider = { fixedDiagnostics },
@@ -1016,7 +1026,7 @@ class FeedbackDuckScreenshotTest {
             // Cancelling runtime scope mid-copy recycles rawBitmap.
             FeedbackDuck.configureInternal(
                 context = context,
-                config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", screenshots = true),
+                config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
                 transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
                 ioDispatcher = Dispatchers.Unconfined,
                 defaultDispatcher = Dispatchers.Default,
@@ -1029,7 +1039,12 @@ class FeedbackDuckScreenshotTest {
                 // Cancel the runtime scope before defaultDispatcher scale coroutine completes.
                 FeedbackDuck.configureInternal(
                     context = context,
-                    config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", screenshots = false),
+                    config = FeedbackDuckConfig(
+                endpoint = TEST_ENDPOINT,
+                appId = "a",
+                appName = "A",
+                fields = FeedbackDuckFields(screenshot = FeedbackDuckFieldMode.Off),
+            ),
                     transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
                     ioDispatcher = Dispatchers.Unconfined,
                     defaultDispatcher = Dispatchers.Unconfined,
@@ -1048,7 +1063,7 @@ class FeedbackDuckScreenshotTest {
     fun lateCallbackAt700msAttachesToOpenFormWithRowVisibleAndSwitchOff() = runBlocking {
         FeedbackDuck.configureInternal(
             context = context,
-            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", screenshots = true),
+            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
             transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
@@ -1121,7 +1136,7 @@ class FeedbackDuckScreenshotTest {
     fun lateCallbackAt3100msIsDroppedAndRecycledNeverAttached() = runBlocking {
         FeedbackDuck.configureInternal(
             context = context,
-            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", screenshots = true),
+            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
             transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
@@ -1169,7 +1184,7 @@ class FeedbackDuckScreenshotTest {
     fun formClosedBeforeLateCallbackRecyclesAndNeverAttaches() = runBlocking {
         FeedbackDuck.configureInternal(
             context = context,
-            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", screenshots = true),
+            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
             transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
@@ -1258,7 +1273,7 @@ class FeedbackDuckScreenshotTest {
     fun frameWaitStillPendingAt500msNeverRequestsPixelCopy() = runBlocking {
         FeedbackDuck.configureInternal(
             context = context,
-            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A", screenshots = true),
+            config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
             transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,

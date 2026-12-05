@@ -166,35 +166,24 @@ data class FeedbackDuckConfig(
     val fields: FeedbackDuckFields = FeedbackDuckFields(),
     val types: List<FeedbackDuckTypeOption> = FeedbackDuckTypeOption.Defaults,
     val sounds: FeedbackDuckSounds = FeedbackDuckSounds(),
-    val branding: Boolean = true,
-    val theme: FeedbackDuckTheme = FeedbackDuckTheme.Default,
     val strings: Map<String, String> = emptyMap(),
-    @Deprecated("Use publicRepo. Set isPublicRepo only for a public repo with no slug.")
-    val isPublicRepo: Boolean = false,
-    @Deprecated("Use fields.screenshot.")
-    val screenshots: Boolean = true,
+    val theme: FeedbackDuckTheme = FeedbackDuckTheme.Default,
+    val branding: Boolean = true,
 ) {
-    /** True when the target repository is public, with or without a slug. */
-    @Suppress("DEPRECATION")
+    /** True when the target repository is public. Only [publicRepo] selects it. */
     internal val isPublic: Boolean
-        get() = isPublicRepo || publicRepo != null
+        get() = publicRepo != null
 
     /** The field modes after the public-repo policy. Public repos hide email and screenshots. */
-    @Suppress("DEPRECATION")
     internal val effectiveFields: FeedbackDuckFields
-        get() {
-            var result = fields
-            if (!screenshots) {
-                result = result.copy(screenshot = FeedbackDuckFieldMode.Off)
-            }
-            if (isPublic) {
-                result = result.copy(
-                    email = FeedbackDuckFieldMode.Off,
-                    screenshot = FeedbackDuckFieldMode.Off,
-                    markup = false,
-                )
-            }
-            return result
+        get() = if (isPublic) {
+            fields.copy(
+                email = FeedbackDuckFieldMode.Off,
+                screenshot = FeedbackDuckFieldMode.Off,
+                markup = false,
+            )
+        } else {
+            fields
         }
 
     /** The normalized type list. An empty list falls back to all three kinds. */

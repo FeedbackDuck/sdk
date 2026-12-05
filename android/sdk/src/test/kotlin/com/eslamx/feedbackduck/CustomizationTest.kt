@@ -23,27 +23,22 @@ class CustomizationTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 
     @Test
-    fun deprecatedFlagsMapIntoTheNewGroups() {
-        @Suppress("DEPRECATION")
-        val legacy = FeedbackDuckConfig(
+    fun publicRepoEnablesPublicModeAndHidesFields() {
+        val publicRepo = FeedbackDuckConfig(
             appId = "demo",
             appName = "Demo",
             endpoint = TEST_ENDPOINT,
-            isPublicRepo = true,
-            screenshots = false,
+            publicRepo = FeedbackDuckPublicRepo("FeedbackDuck/demo"),
         )
-        assertTrue(legacy.isPublic)
-        assertEquals(FeedbackDuckFieldMode.Off, legacy.effectiveFields.screenshot)
-        assertEquals(FeedbackDuckFieldMode.Off, legacy.effectiveFields.email)
-        assertFalse(legacy.effectiveFields.markup)
+        assertTrue(publicRepo.isPublic)
+        assertTrue(publicRepo.hasPublicRepoSlug)
+        assertEquals(FeedbackDuckFieldMode.Off, publicRepo.effectiveFields.screenshot)
+        assertEquals(FeedbackDuckFieldMode.Off, publicRepo.effectiveFields.email)
+        assertFalse(publicRepo.effectiveFields.markup)
 
         val defaults = FeedbackDuckConfig(appId = "demo", appName = "Demo", endpoint = TEST_ENDPOINT)
         assertEquals(FeedbackDuckFieldMode.Optional, defaults.effectiveFields.screenshot)
         assertFalse(defaults.isPublic)
-
-        val publicRepo = defaults.copy(publicRepo = FeedbackDuckPublicRepo("FeedbackDuck/demo"))
-        assertTrue(publicRepo.isPublic)
-        assertTrue(publicRepo.hasPublicRepoSlug)
     }
 
     @Test

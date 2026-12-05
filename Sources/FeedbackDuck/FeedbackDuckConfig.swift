@@ -239,12 +239,11 @@ public struct FeedbackDuckConfig: Sendable, Equatable {
     public var fields: FeedbackDuckFields
     public var types: [FeedbackDuckTypeOption]
     public var sounds: FeedbackDuckSounds
-    public var branding: Bool
-    public var theme: FeedbackDuckTheme
     public var strings: [String: String]
-    private var legacyIsPublicRepo: Bool
+    public var theme: FeedbackDuckTheme
+    public var branding: Bool
 
-    /// Preferred initializer. Public repos use `publicRepo`. The email field is forced off.
+    /// The one initializer. A public repo uses `publicRepo`. Its email and screenshot are forced off.
     public init(
         appId: String,
         appName: String,
@@ -256,9 +255,9 @@ public struct FeedbackDuckConfig: Sendable, Equatable {
         fields: FeedbackDuckFields = .default,
         types: [FeedbackDuckTypeOption] = FeedbackDuckTypeOption.defaultTypes,
         sounds: FeedbackDuckSounds = .default,
-        branding: Bool = true,
+        strings: [String: String] = [:],
         theme: FeedbackDuckTheme = .default,
-        strings: [String: String] = [:]
+        branding: Bool = true
     ) {
         self.appId = appId
         self.appName = appName
@@ -270,66 +269,16 @@ public struct FeedbackDuckConfig: Sendable, Equatable {
         self.fields = fields
         self.types = types
         self.sounds = sounds
-        self.branding = branding
-        self.theme = theme
         self.strings = strings
-        legacyIsPublicRepo = false
-    }
-
-    /// Deprecated initializer with flat flags. It maps to the grouped fields.
-    @available(
-        *,
-        deprecated,
-        message: "Use the initializer with publicRepo, fields, types, sounds, strings, and theme."
-    )
-    public init(
-        appId: String,
-        appName: String,
-        endpoint: URL,
-        isPublicRepo: Bool = false,
-        bubble: FeedbackDuckTrigger = .beta,
-        shake: FeedbackDuckTrigger = .beta,
-        bubbleBottomInset: CGFloat = 100,
-        screenshots: Bool = true,
-        branding: Bool = true,
-        theme: FeedbackDuckTheme = .default,
-        strings: [String: String] = [:]
-    ) {
-        self.appId = appId
-        self.appName = appName
-        self.endpoint = endpoint
-        publicRepo = nil
-        self.bubble = bubble
-        self.shake = shake
-        self.bubbleBottomInset = bubbleBottomInset
-        fields = FeedbackDuckFields(screenshot: screenshots ? .optional : .off)
-        types = FeedbackDuckTypeOption.defaultTypes
-        sounds = .default
-        self.branding = branding
         self.theme = theme
-        self.strings = strings
-        legacyIsPublicRepo = isPublicRepo
-    }
-
-    /// Deprecated alias. Prefer `publicRepo`. A true value still means a public repo with no slug.
-    @available(*, deprecated, message: "Use publicRepo. Set isPublicRepo only for a public repo with no slug.")
-    public var isPublicRepo: Bool {
-        get { legacyIsPublicRepo || publicRepo != nil }
-        set { legacyIsPublicRepo = newValue }
-    }
-
-    /// Deprecated alias for `fields.screenshot`. False maps to `.off`, true maps to `.optional`.
-    @available(*, deprecated, message: "Use fields.screenshot.")
-    public var screenshots: Bool {
-        get { fields.screenshot != .off }
-        set { fields.screenshot = newValue ? .optional : .off }
+        self.branding = branding
     }
 }
 
 extension FeedbackDuckConfig {
-    /// True when the target repository is public, with or without a slug.
+    /// True when the target repository is public.
     var isPublic: Bool {
-        legacyIsPublicRepo || publicRepo != nil
+        publicRepo != nil
     }
 
     /// The field modes after the public-repo policy. Public repos hide email and screenshots.
