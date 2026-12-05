@@ -12,7 +12,7 @@ wire contract does not change. The type values stay `bug`, `idea`, and `other`.
 The old flat flags and their mapping code are removed. The SDK has no 1.x
 users, so no alias remains.
 
-| v1.1.0 | v2.0.0 |
+| v1.x | v2.0.0 |
 | :--- | :--- |
 | `FeedbackDuckConfig(..., isPublicRepo: true)` | `FeedbackDuckConfig(..., publicRepo: FeedbackDuckPublicRepo(slug: "owner/name"))` |
 | `FeedbackDuckConfig(..., isPublicRepo = true)` | `FeedbackDuckConfig(..., publicRepo = FeedbackDuckPublicRepo("owner/name"))` |
