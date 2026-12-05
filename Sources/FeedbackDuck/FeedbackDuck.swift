@@ -25,13 +25,18 @@ public enum FeedbackDuck {
         )
     }
 
-    /// Presents the feedback UI if not already open.
+    /// Presents the feedback UI if not already open. The programmatic trigger is silent.
     public static func present() {
+        present(trigger: .programmatic)
+    }
+
+    /// Presents the UI for a user trigger. Bubble and shake play the open quack.
+    static func present(trigger: FeedbackDuckOpenTrigger) {
         guard let runtime else {
             assertionFailure("FeedbackDuck.present() called before FeedbackDuck.configure(_:).")
             return
         }
-        runtime.present()
+        runtime.present(trigger: trigger)
     }
 
     /// Updates and persists the user's bubble toggle choice (no-op when trigger is `.off`).
@@ -61,7 +66,8 @@ public enum FeedbackDuck {
         diagnostics: FeedbackDiagnostics,
         betaCheck: @escaping @Sendable () async -> Bool,
         presenter: (any FeedbackDuckPresenting)? = nil,
-        screenshotCapturer: (any FeedbackDuckScreenshotCapturing)? = nil
+        screenshotCapturer: (any FeedbackDuckScreenshotCapturing)? = nil,
+        soundPlayer: (any FeedbackDuckSoundPlaying)? = nil
     ) {
         guard FeedbackDuckConfig.isValidEndpoint(config.endpoint) else {
             let message = "FeedbackDuckConfig.endpoint must be an https URL with a host."
@@ -86,7 +92,8 @@ public enum FeedbackDuck {
             diagnostics: diagnostics,
             betaCheck: betaCheck,
             presenter: resolvedPresenter,
-            screenshotCapturer: resolvedCapturer
+            screenshotCapturer: resolvedCapturer,
+            soundPlayer: soundPlayer ?? FeedbackDuckSoundPlayer()
         )
         runtime = newRuntime
         newRuntime.start()
@@ -104,7 +111,7 @@ final class FeedbackDuckRuntime {
     let diagnostics: FeedbackDiagnostics
     let strings: FeedbackDuckStrings
     let types: [FeedbackDuckTypeOption]
-    let soundPlayer = FeedbackDuckSoundPlayer()
+    let soundPlayer: any FeedbackDuckSoundPlaying
     let sendManager = FeedbackDuckSendManager()
     var capturedScreenshot: UIImage?
     private let betaCheck: @Sendable () async -> Bool
@@ -125,7 +132,8 @@ final class FeedbackDuckRuntime {
         diagnostics: FeedbackDiagnostics,
         betaCheck: @escaping @Sendable () async -> Bool,
         presenter: any FeedbackDuckPresenting = UIKitFeedbackDuckPresenter(),
-        screenshotCapturer: any FeedbackDuckScreenshotCapturing = UIKitScreenshotCapturer()
+        screenshotCapturer: any FeedbackDuckScreenshotCapturing = UIKitScreenshotCapturer(),
+        soundPlayer: any FeedbackDuckSoundPlaying = FeedbackDuckSoundPlayer()
     ) {
         self.config = config
         self.state = state
@@ -141,6 +149,7 @@ final class FeedbackDuckRuntime {
         self.betaCheck = betaCheck
         self.presenter = presenter
         self.screenshotCapturer = screenshotCapturer
+        self.soundPlayer = soundPlayer
     }
 
     func start() {
@@ -163,21 +172,20 @@ final class FeedbackDuckRuntime {
         capturedScreenshot = nil
     }
 
-    func present() {
+    func present(trigger: FeedbackDuckOpenTrigger) {
         guard !state.isPresented, !isPresenting else { return }
         isPresenting = true
         presentationGeneration &+= 1
         let generation = presentationGeneration
-        soundPlayer.playOpen(config.sounds)
         let shouldCapture = config.effectiveFields.screenshot != .off
         if !shouldCapture {
             capturedScreenshot = nil
-            presentUI(generation: generation)
+            presentUI(generation: generation, trigger: trigger)
             return
         }
         if !state.bubbleEnabled {
             capturedScreenshot = captureSynchronouslyWithinBudget()
-            presentUI(generation: generation)
+            presentUI(generation: generation, trigger: trigger)
             return
         }
 
@@ -193,7 +201,7 @@ final class FeedbackDuckRuntime {
                 return
             }
             capturedScreenshot = cgImage.map { UIImage(cgImage: $0, scale: 1.0, orientation: .up) }
-            presentUI(generation: generation)
+            presentUI(generation: generation, trigger: trigger)
         }
     }
 
@@ -221,7 +229,7 @@ final class FeedbackDuckRuntime {
         soundPlayer.playSent(config.sounds)
     }
 
-    private func presentUI(generation: UInt64) {
+    private func presentUI(generation: UInt64, trigger: FeedbackDuckOpenTrigger) {
         let rootView = FeedbackDuckRootView(runtime: self)
         let didStart = presenter.present(
             rootView: rootView,
@@ -240,6 +248,10 @@ final class FeedbackDuckRuntime {
         if !didStart, presentationGeneration == generation {
             isPresenting = false
             capturedScreenshot = nil
+        }
+        // A user trigger plays the quack only after the UI actually opens.
+        if didStart, presentationGeneration == generation, trigger.playsOpenSound {
+            soundPlayer.playOpen(config.sounds)
         }
     }
 

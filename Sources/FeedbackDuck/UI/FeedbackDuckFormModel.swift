@@ -288,15 +288,16 @@ final class FeedbackDuckFormModel {
     }
 
     var deliveredIssueURL: URL? {
-        guard case let .delivered(_, issueURL) = activeResult, let issueURL else { return nil }
-        return URL(string: issueURL)
+        guard case let .delivered(_, issueURL) = activeResult, let issueURL, let url = URL(string: issueURL),
+              FeedbackDuckIssueLink.isTrustedGitHubURL(url) else { return nil }
+        return url
     }
 
     var prefilledIssueURL: URL? {
         guard
             isPublicRepo,
             let slug = publicRepo?.slug,
-            !FeedbackDuckText.trim(slug).isEmpty,
+            FeedbackDuckIssueLink.isValidSlug(slug),
             let report = preparedReport
         else {
             return nil

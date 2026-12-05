@@ -56,6 +56,7 @@ enum FeedbackDuckIssueLink {
         for context: FeedbackDuckIssueContext,
         maxURLBytes: Int = defaultMaxURLBytes
     ) -> String? {
+        guard isValidSlug(context.slug) else { return nil }
         let title = title(for: context)
         let message = FeedbackDuckText.trim(context.message)
         let basePrefix = "https://github.com/\(context.slug)/issues/new?title="
@@ -98,6 +99,29 @@ enum FeedbackDuckIssueLink {
             }
         }
         return nil
+    }
+
+    /// True when the slug is exactly `owner/name` with safe ASCII characters and no dot segments.
+    static func isValidSlug(_ slug: String) -> Bool {
+        let parts = slug.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return false }
+        return parts.allSatisfy { part in
+            !part.isEmpty && part != "." && part != ".." && part.utf8.allSatisfy(isSlugByte)
+        }
+    }
+
+    /// True only for a plain https URL on the exact host `github.com`.
+    static func isTrustedGitHubURL(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" && url.host?.lowercased() == "github.com"
+    }
+
+    private static func isSlugByte(_ byte: UInt8) -> Bool {
+        switch byte {
+        case 0x41 ... 0x5A, 0x61 ... 0x7A, 0x30 ... 0x39, 0x2D, 0x2E, 0x5F:
+            true
+        default:
+            false
+        }
     }
 
     /// RFC 3986 percent encoding with UTF-8 bytes. A space becomes `%20`.

@@ -18,7 +18,7 @@ private struct FeedbackDuckHostModifier: ViewModifier {
                         preferences: runtime.preferences,
                         label: runtime.strings.string(for: "feedback.bubble.label"),
                         onTap: {
-                            FeedbackDuck.present()
+                            FeedbackDuck.present(trigger: .bubble)
                         }
                     )
                 }
@@ -28,7 +28,7 @@ private struct FeedbackDuckHostModifier: ViewModifier {
                     isActive: runtime != nil && state.shakeEnabled && !state.isPresented,
                     onShake: {
                         guard FeedbackDuck.state.shakeEnabled, !FeedbackDuck.state.isPresented else { return }
-                        FeedbackDuck.present()
+                        FeedbackDuck.present(trigger: .shake)
                     }
                 )
                 .frame(width: 0, height: 0)

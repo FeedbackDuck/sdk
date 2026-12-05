@@ -14,34 +14,6 @@ struct CustomizationTests {
         locale: "en-US"
     )
 
-    @Test("Deprecated flat flags map into the new groups")
-    func deprecatedAliases() {
-        let old = FeedbackDuckConfig(
-            appId: "demo",
-            appName: "Demo",
-            endpoint: TestSupport.endpoint,
-            isPublicRepo: true,
-            screenshots: false,
-            branding: false
-        )
-        #expect(old.screenshots == false)
-        #expect(old.isPublicRepo == true)
-        #expect(old.isPublic == true)
-        #expect(old.fields.screenshot == .off)
-        #expect(old.branding == false)
-        #expect(old.effectiveFields.email == .off)
-        #expect(old.effectiveFields.screenshot == .off)
-        #expect(old.effectiveFields.markup == false)
-
-        let legacyDefault = FeedbackDuckConfig(
-            appId: "demo",
-            appName: "Demo",
-            endpoint: TestSupport.endpoint
-        )
-        #expect(legacyDefault.fields.screenshot == .optional)
-        #expect(legacyDefault.isPublic == false)
-    }
-
     @Test("A public repo slug marks the repo public and is available for the link")
     func publicRepoSlug() {
         let config = FeedbackDuckConfig(
@@ -134,16 +106,14 @@ struct CustomizationTests {
         #expect(strings.string(for: "feedback.preview.lead") == "This is everything we receive.")
     }
 
-    @Test("Sound gate covers disabled, nil, and silent mode")
+    @Test("Sound gate covers disabled and nil sources")
     func soundGate() {
-        #expect(FeedbackDuckSoundGate.shouldPlay(enabled: true, source: .bundled, isSilentMode: false))
-        #expect(!FeedbackDuckSoundGate.shouldPlay(enabled: false, source: .bundled, isSilentMode: false))
-        #expect(!FeedbackDuckSoundGate.shouldPlay(enabled: true, source: nil, isSilentMode: false))
-        #expect(!FeedbackDuckSoundGate.shouldPlay(enabled: true, source: .bundled, isSilentMode: true))
+        #expect(FeedbackDuckSoundGate.shouldPlay(enabled: true, source: .bundled))
+        #expect(!FeedbackDuckSoundGate.shouldPlay(enabled: false, source: .bundled))
+        #expect(!FeedbackDuckSoundGate.shouldPlay(enabled: true, source: nil))
         #expect(FeedbackDuckSoundGate.shouldPlay(
             enabled: true,
-            source: .file(URL(fileURLWithPath: "/tmp/quack.caf")),
-            isSilentMode: false
+            source: .file(URL(fileURLWithPath: "/tmp/quack.caf"))
         ))
     }
 
