@@ -1,6 +1,6 @@
 # Feedback Duck SDK — API Contract (iOS + Android)
 
-- **Version:** 1.0.0
+- **Version:** 1.1.0
 - **Status:** Locked before parallel work (`qa.parity-contract-before-parallel-workers`)
 - **Wire and behavior rules:** contract v1 (`contract/feedback.v1.schema.json`). This file adds the public API, the UI, and the triggers.
 - **Shared test vectors:** `contract/vectors.json`. Both platforms load this file in unit tests. A vector that fails on one platform is a parity bug.
@@ -30,11 +30,18 @@ Setters: `setBubbleEnabled(Bool)`, `setShakeEnabled(Bool)`. Each setter persists
 | `appId` | String | required | Must match `^[a-z0-9-]+$`, max 64 |
 | `appName` | String | required | Shown in copy, for example "Only the Demo team sees this." |
 | `endpoint` | URL / String | required | The Worker URL from the host app. Must be `https`, with a non-empty host, no user info, and no whitespace. |
-| `isPublicRepo` | Bool | `false` | `true` hides the email field, strips email, and shows the public notice |
+| `publicRepo` | `FeedbackDuckPublicRepo?` | `nil` | `{ slug: "owner/name" }`. A non-nil value means a public repo and enables the own-account link. |
+| `fields` | `FeedbackDuckFields` | `.default` | Section 2.1 |
+| `types` | `[FeedbackDuckTypeOption]` | Bug, Idea, Other | Section 2.2 |
+| `sounds` | `FeedbackDuckSounds` | on, bundled | Section 2.3 |
+| `strings` | `[String: String]` / `Map<String, String>` | empty | Override map. Section 2.4 |
 | `bubble` | `FeedbackDuckTrigger` | `.beta` | Default for the user toggle |
 | `shake` | `FeedbackDuckTrigger` | `.beta` | Default for the user toggle |
 | `bubbleBottomInset` | points / dp | `100` | The bubble never enters this band at the bottom (host bottom buttons) |
+| `branding` | Bool | `true` | Hides only the form footer line |
 | `theme` | `FeedbackDuckTheme` | `.default` | Section 4 |
+| `isPublicRepo` | Bool | `false` | **Deprecated.** Use `publicRepo`. `true` still means public with no slug. |
+| `screenshots` | Bool | `true` | **Deprecated.** Use `fields.screenshot`. `false` maps to `.off`. |
 
 An invalid endpoint never crashes the host app. The SDK logs one clear error
 and disables itself. No bubble, shake, send, or draft retry runs. Reconfigure
@@ -42,6 +49,93 @@ with a valid endpoint to enable it again.
 
 `FeedbackDuckTrigger`: `off` (forced off, toggle has no effect, state reads `false`), `beta` (user toggle, default ON in beta builds, OFF otherwise), `on` (user toggle, default ON).
 Beta build: iOS `AppTransaction.shared` verified with `environment` `.sandbox` (TestFlight) or `.xcode`, or a `DEBUG` build. Android `ApplicationInfo.FLAG_DEBUGGABLE`. Error or unknown: not beta. The user choice, once set, always wins over the default.
+
+### 2.1 Fields
+
+`FeedbackDuckFields` has `title`, `email`, `screenshot`, and `markup`.
+`title`, `email`, and `screenshot` use `FeedbackDuckFieldMode`: `off`,
+`optional`, or `required`. The defaults are `optional` and `markup: true`.
+`message` is always required.
+
+- `off` hides the field and omits its value from the report.
+- `optional` shows the field and allows an empty value.
+- `required` shows the field and blocks Preview until the user fills it. The
+  SDK shows `feedback.form.error.required` when the user tries to continue.
+- A required screenshot blocks Preview until the user turns the attach switch
+  on. If no capture exists, the check does nothing.
+- A public repo forces `email` and `screenshot` to `off` and `markup` to false.
+
+Deprecated aliases: `screenshots: Bool` maps to `fields.screenshot` and
+`branding: Bool` keeps its footer behavior.
+
+### 2.2 Types
+
+`FeedbackDuckTypeOption` has `kind`, optional `label`, and optional `icon`.
+`kind` is `bug`, `idea`, or `other`. The list order is the picker order. An
+omitted kind is hidden. With one type the SDK hides the picker. An empty list
+is invalid. The SDK uses the default Bug, Idea, Other list and logs once.
+
+The wire contract does not change. The request still sends `type: bug`, `type:
+idea`, or `type: other`.
+
+Icons: an SF Symbol name on iOS, an `ImageVector` on Android.
+
+### 2.3 Sounds
+
+`FeedbackDuckSounds` has `enabled`, `open`, and `sent`. The defaults are on and
+bundled. Quack A (`open`) plays when the form opens. Quack B (`sent`) plays
+after a successful send. A nil source disables that one sound. A file or
+resource that fails to load never crashes the app.
+
+- iOS uses `AVAudioSession` category `.ambient`. The silent switch mutes the
+  quack. The quack mixes with other audio.
+- Android plays only when the ringer mode is `RINGER_MODE_NORMAL`. It uses
+  `AudioAttributes.USAGE_ASSISTANCE_SONIFICATION`.
+- Sources: iOS `.bundled` or `.file(URL)`. Android `Bundled`,
+  `Resource(resId)`, or `UriSource(uri)`.
+- Sources and licenses: `sounds/LICENSES.md`.
+
+### 2.4 Strings
+
+One dotted key set is used on both platforms. Lookup order:
+
+1. The app `strings` override map.
+2. The app localized resource with the same key. iOS reads `Bundle.main`
+   `Localizable`. Android reads the merged app resource with the same name.
+3. The SDK default.
+
+Android maps dots to underscores (`feedback_row_title`). The SDK prefixes no
+key. `{app}` becomes `appName`.
+
+### 2.5 Public repositories
+
+A public repo is `publicRepo != nil` or deprecated `isPublicRepo == true`.
+
+- The Form hides the email field.
+- The Preview shows `feedback.preview.public`: "This will be posted publicly
+  on GitHub. Do not include private data."
+- The report strips email and screenshot, as in contract v1.
+
+When a slug is present, the Preview also shows a secondary link
+`feedback.preview.github_link`. It opens
+`https://github.com/<slug>/issues/new` in the browser with the title, message,
+and diagnostics table prefilled. The link notes that the screenshot is not
+included (`feedback.preview.github_note`).
+
+Title rule, same as the Worker: use `title` when it is not blank. Else use
+`<Type label>: <first line of message, max 80 code points>`.
+
+The SDK trims the body so the full URL stays under 8000 bytes. It keeps the
+diagnostics table and cuts the message from the end.
+
+The Result page shows `feedback.result.view_on_github` when a delivered
+response contains `issueUrl`.
+
+### 2.6 Shared prefilled URL vectors
+
+`contract/vectors.json` has a `prefilledIssue` list. Both platforms load it.
+The list checks the title rule, the body prefix, percent encoding, and the
+8000-byte trim.
 
 ## 3. Screens (full pages, no sheets for input)
 
@@ -52,7 +146,7 @@ Presentation:
 | Page | Content | Primary button | Other |
 | :--- | :--- | :--- | :--- |
 | Form | Back/close icon top start. Title "Send feedback". Lead. Waiting-draft panel (only when a draft exists). Segmented Bug / Idea / Other. Title (optional). What happened? (multiline). Email (optional) unless `isPublicRepo`. Inline validation hint under the failing field | Preview (disabled while message is empty after trim) | |
-| Preview | Title "Preview". Lead. Panel 1: type label (small caps), title, message, email. Panel 2 "Also sent": Phone system, App version (`appVersion (build)`), Language. Note line (private) or public notice (`isPublicRepo`) | Send (shows progress, disabled while sending) | Back |
+| Preview | Title "Preview". Lead. Panel 1: type label (small caps), title, message, email. Panel 2 "Also sent": Phone system, App version (`appVersion (build)`), Language. Note line (private) or public warning (`isPublicRepo`). Public repos with a slug also show the own-account GitHub link. | Send (shows progress, disabled while sending) | Back |
 | Result | Icon in an inset square, title, body. One per result kind (section 5) | Done (closes) | Secondary per section 5 |
 
 Waiting-draft panel: "One note is waiting", the draft title or the first 40 code points of its message in quotes, then "Not sent yet." Buttons Send now (primary) and Discard (secondary). Send now opens Result with the new result. Discard clears the draft after no confirmation (it is the user's own text and the panel already shows it).
@@ -88,7 +182,10 @@ Shape: `cardRadius` 14, `controlRadius` 12. Button height 54. Type: `titleFont` 
 
 ## 5. Strings and Result Pages
 
-Strings live in the SDK (`Bundle.module` String Catalog `Localizable.xcstrings` on iOS, `res/values/strings.xml` on Android). `{app}` is `appName`. Android names: dots → underscores, `feedback_duck_` prefix is NOT used, follow the contract (`feedback_row_title`). A host overrides any string: iOS through `FeedbackDuckConfig.strings: [String: String]` keyed by the dotted key, Android through a same-name resource in the app.
+Strings live in the SDK (`Bundle.module` String Catalog `Localizable.xcstrings` on iOS, `res/values/strings.xml` on Android). `{app}` is `appName`. Android names: dots → underscores, `feedback_duck_` prefix is NOT used, follow the contract (`feedback_row_title`). A host overrides any string on both platforms through
+`FeedbackDuckConfig.strings` keyed by the dotted key. The app can also add a
+same-name localized resource that wins over the SDK default. Android maps dots
+to underscores.
 
 | Key | English |
 | :--- | :--- |
@@ -97,16 +194,19 @@ Strings live in the SDK (`Bundle.module` String Catalog `Localizable.xcstrings` 
 | `feedback.form.lead` | Tell us what went wrong or what would help. We read every note. |
 | `feedback.type.bug` / `.idea` / `.other` | Bug / Idea / Other |
 | `feedback.form.title` | Title (optional) |
+| `feedback.form.title_required` | Title |
 | `feedback.form.title.placeholder` | A few words |
 | `feedback.form.message` | What happened? |
 | `feedback.form.message.placeholder` | Tell us in your own words |
 | `feedback.form.email` | Email (optional) |
+| `feedback.form.email_required` | Email |
 | `feedback.form.email.placeholder` | For a reply |
 | `feedback.form.preview` | Preview |
 | `feedback.form.error.message_empty` | Write a few words first. |
 | `feedback.form.error.message_too_long` | Make it shorter. The limit is 5000 characters. |
 | `feedback.form.error.title_too_long` | Make the title shorter. The limit is 120 characters. |
 | `feedback.form.error.email_invalid` | Check the email address. |
+| `feedback.form.error.required` | This field is required. |
 | `feedback.form.error.too_large` | Your note is too long. Make it shorter. |
 | `feedback.preview.title` | Preview |
 | `feedback.preview.lead` | This is everything we receive. |
@@ -115,7 +215,9 @@ Strings live in the SDK (`Bundle.module` String Catalog `Localizable.xcstrings` 
 | `feedback.preview.app_version` | App version |
 | `feedback.preview.language` | Language |
 | `feedback.preview.private` | Only the {app} team sees this. No photos, files, or other app data are sent. |
-| `feedback.preview.public` | This will be posted publicly on GitHub. |
+| `feedback.preview.public` | This will be posted publicly on GitHub. Do not include private data. |
+| `feedback.preview.github_link` | Post with my GitHub account |
+| `feedback.preview.github_note` | The screenshot is not included. |
 | `feedback.preview.send` | Send |
 | `feedback.draft.waiting` | One note is waiting |
 | `feedback.draft.not_sent` | "{title}". Not sent yet. |
@@ -129,6 +231,9 @@ Strings live in the SDK (`Bundle.module` String Catalog `Localizable.xcstrings` 
 | `feedback.common.done` | Done |
 | `feedback.common.close` | Close |
 | `feedback.common.back` | Back |
+| `feedback.result.view_on_github` | View on GitHub |
+| `feedback.issue.field` | Field |
+| `feedback.issue.value` | Value |
 
 Result pages (`feedback.status.<kind>.title` / `.body`):
 
@@ -188,7 +293,9 @@ These rules close the cross-model review findings. They win over earlier section
 Visual spec approved for the screenshots feature. These rules win over earlier sections.
 
 ### 9.1 Config and wire
-- New config field `screenshots: Bool`, default `true`. `isPublicRepo == true` or `screenshots == false` turns the feature off: no capture, no row.
+- Config field `fields.screenshot: FeedbackDuckFieldMode`, default `optional`.
+  Deprecated `screenshots: Bool` maps to it. `.off`, a public repo, or
+  `screenshots == false` turns the feature off: no capture, no row.
 - Request: optional top-level `screenshot` = standard base64 (RFC 4648, `=` padding, no line breaks) of one JPEG. Send the key only when the user attached a screenshot.
 - Limits: decoded JPEG 1 to 460800 bytes, each side 1 to 2048 px. The 16384-byte body rule applies to the JSON body WITHOUT the `screenshot` key (the old text rules stay exactly the same). A JPEG over 460800 bytes → validation error `screenshotTooLarge` (the encoder in 9.4 prevents it).
 - Request timeout: 30 s when the body has a screenshot, else the old 8 s.

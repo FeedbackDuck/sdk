@@ -55,7 +55,7 @@ Ask the user: "Do you already have a deployed Feedback Duck Worker? If yes, send
 
 ## Rules
 
-- **Do not pin versions from memory.** Find the latest SDK tag with `git ls-remote --tags https://github.com/FeedbackDuck/sdk`. Use that tag in place of `v1.0.0` (and the version without "v" in place of `1.0.0`) in the snippets below.
+- **Do not pin versions from memory.** Find the latest SDK tag with `git ls-remote --tags https://github.com/FeedbackDuck/sdk`. Use that tag in place of `v1.1.0` (and the version without "v" in place of `1.1.0`) in the snippets below.
 - **Never read or print secrets.** Do not open, print, or copy `.env`, `.dev.vars`, the `.pem` key file, or any token. Pipe the key file straight into `wrangler secret put`.
 - **Never commit secrets.** Do not commit `.env`, `.dev.vars`, or any `.pem` file.
 - **Keep the Worker fork private.** `apps.json` lists the user's repositories.
@@ -216,7 +216,7 @@ targets:
 Call `FeedbackDuck.configure` once at launch, for example in the `App` initializer. Add `.feedbackDuck()` to the root view. The modifier installs the floating bubble, the shake trigger, and the presenter.
 
 ```swift
-// Package URL: https://github.com/FeedbackDuck/sdk (1.0.0)
+// Package URL: https://github.com/FeedbackDuck/sdk (1.1.0)
 import FeedbackDuck
 
 let endpoint = URL(
@@ -245,7 +245,7 @@ Use the latest tag from the Rules section:
 
 ```bash
 git submodule add https://github.com/FeedbackDuck/sdk feedback-duck-sdk
-git -C feedback-duck-sdk checkout v1.0.0
+git -C feedback-duck-sdk checkout v1.1.0
 ```
 
 CI checkouts must fetch submodules (for GitHub Actions: `submodules: recursive` in `actions/checkout`).
@@ -258,7 +258,7 @@ includeBuild("feedback-duck-sdk/android")
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.eslamx.feedbackduck:sdk:1.0.0")
+    implementation("com.eslamx.feedbackduck:sdk:1.1.0")
 }
 ```
 
@@ -268,7 +268,7 @@ Call `FeedbackDuck.configure` in `Application.onCreate`. If the app has no `Appl
 
 ```kotlin
 // settings.gradle.kts: includeBuild("feedback-duck-sdk/android")
-// dependency: implementation("com.eslamx.feedbackduck:sdk:1.0.0")
+// dependency: implementation("com.eslamx.feedbackduck:sdk:1.1.0")
 val config = FeedbackDuckConfig(
   appId = "my-app-android",
   appName = "My App",
@@ -283,6 +283,42 @@ Call `enableEdgeToEdge()` in the host Activity `onCreate` before `setContent`. T
 
 Optional: add a "Send feedback" row in Settings that calls `FeedbackDuck.present(context)`.
 
+### Customize (optional)
+
+Set the groups that the app needs. The wire contract does not change.
+
+```swift
+let config = FeedbackDuckConfig(
+  appId: "my-app-ios",
+  appName: "My App",
+  endpoint: endpoint,
+  publicRepo: FeedbackDuckPublicRepo(slug: "my-org/my-app"),
+  fields: FeedbackDuckFields(title: .required, email: .off),
+  types: [
+    FeedbackDuckTypeOption(kind: .bug, label: "Problem"),
+    FeedbackDuckTypeOption(kind: .idea, label: "Request"),
+  ],
+  sounds: FeedbackDuckSounds(enabled: true),
+  strings: ["feedback.row.title": "Send a note to {app}"]
+)
+```
+
+```kotlin
+val config = FeedbackDuckConfig(
+  appId = "my-app-android",
+  appName = "My App",
+  endpoint = "https://feedback.example.com/v1/feedback",
+  publicRepo = FeedbackDuckPublicRepo("my-org/my-app"),
+  fields = FeedbackDuckFields(title = FeedbackDuckFieldMode.Required, email = FeedbackDuckFieldMode.Off),
+  types = listOf(
+    FeedbackDuckTypeOption(FeedbackDuckTypeKind.Bug, label = "Problem"),
+    FeedbackDuckTypeOption(FeedbackDuckTypeKind.Idea, label = "Request"),
+  ),
+  sounds = FeedbackDuckSounds(enabled = true),
+  strings = mapOf("feedback.row.title" to "Send a note to {app}"),
+)
+```
+
 ### SDK options
 
 | Field | Type | Default | Notes |
@@ -290,13 +326,18 @@ Optional: add a "Send feedback" row in Settings that calls `FeedbackDuck.present
 | `appId` | String | `required` | Allowlist key in apps.json. Matches ^[a-z0-9-]+$ up to 64 characters. |
 | `appName` | String | `required` | Host app label displayed in form copy and retry messages. |
 | `endpoint` | URL / String | `required` | Your Worker /v1/feedback endpoint. Must use https with a host, no user info, and no whitespace. |
-| `isPublicRepo` | Bool | `false` | Hides email input, strips email, and displays the public GitHub notice. |
-| `screenshots` | Bool | `true` | Captures an optional screen image with on-device redaction. Ignored when isPublicRepo is true. |
+| `publicRepo` | FeedbackDuckPublicRepo? | `nil` | `{ slug: "owner/name" }`. Public repos hide email, show the public warning, and allow the prefilled GitHub link. |
+| `fields` | FeedbackDuckFields | optional, markup on | Sets `title`, `email`, and `screenshot` to off, optional, or required. `markup` toggles the screenshot editor. |
+| `types` | List of FeedbackDuckTypeOption | Bug, Idea, Other | Ordered type picker. Each entry sets kind, optional label, and optional icon. One type hides the picker. |
+| `sounds` | FeedbackDuckSounds | on, bundled | Open and sent quacks. Set a source to nil/null to disable one sound. |
+| `strings` | Map | empty | Overrides any SDK string key. Same keys on iOS and Android. |
 | `bubble` | FeedbackDuckTrigger | `.beta` | Controls the floating button trigger: off, beta (ON in TestFlight/debug), or on. |
 | `shake` | FeedbackDuckTrigger | `.beta` | Controls the shake trigger: off, beta, or on. |
 | `bubbleBottomInset` | CGFloat / Dp | `100` | Keeps the snapped floating bubble above bottom host app controls. |
 | `branding` | Bool | `true` | Controls only the 'Sent with Feedback Duck' footer line inside the form. |
 | `theme` | FeedbackDuckTheme | `.default` | Custom light and dark color tokens, card radii, and font overrides. |
+| `isPublicRepo` | Bool | `false` | **Deprecated.** Use `publicRepo`. |
+| `screenshots` | Bool | `true` | **Deprecated.** Use `fields.screenshot`. |
 
 ## Verify
 

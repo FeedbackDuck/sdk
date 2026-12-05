@@ -42,7 +42,7 @@ Run `./scripts/sync-skill.sh` before each release to update it.
 
 ### iOS (Swift Package Manager)
 
-Add the package by URL in Xcode. Use the package from version `1.0.0`.
+Add the package by URL in Xcode. Use the package from version `1.1.0`.
 
 ```
 https://github.com/FeedbackDuck/sdk
@@ -50,11 +50,11 @@ https://github.com/FeedbackDuck/sdk
 
 ### Android (Gradle composite build)
 
-Add the SDK as a git submodule and check out tag `v1.0.0`.
+Add the SDK as a git submodule and check out tag `v1.1.0`.
 
 ```bash
 git submodule add https://github.com/FeedbackDuck/sdk feedback-duck-sdk
-git -C feedback-duck-sdk checkout v1.0.0
+git -C feedback-duck-sdk checkout v1.1.0
 ```
 
 Include the build in your `settings.gradle.kts`.
@@ -67,7 +67,7 @@ Add the dependency in your module `build.gradle.kts`.
 
 ```kotlin
 dependencies {
-    implementation("com.eslamx.feedbackduck:sdk:1.0.0")
+    implementation("com.eslamx.feedbackduck:sdk:1.1.0")
 }
 ```
 
@@ -85,7 +85,7 @@ Maven Central coordinates come later.
 
 The Gradle module is now `:sdk`. It was `:feedbackduck`.
 
-- Change your dependency to `com.eslamx.feedbackduck:sdk:1.0.0`.
+- Change your dependency to `com.eslamx.feedbackduck:sdk:1.1.0`.
 - Pass `endpoint` in `FeedbackDuckConfig`. The endpoint is now required.
 
 ## Configure
@@ -135,15 +135,128 @@ FeedbackDuckHost {
 }
 ```
 
-## Screenshots
+## Customize
 
-The SDK can attach one screenshot to a report. The feature is on by default.
-Set `screenshots = false` to turn it off.
+The config has four groups with the same names on iOS and Android: `fields`,
+`types`, `sounds`, and `strings`. The old flat flags still work. They are
+deprecated aliases.
 
-When `screenshots` is `true`, add **Photos** (optional, user-initiated) to
-your App Store privacy form and your Play Data safety form. State on your
-privacy page that Feedback Duck stores attached screenshots in Cloudflare R2
-for 180 days.
+### Fields
+
+`title`, `email`, and `screenshot` can be `off`, `optional`, or `required`.
+The message is always required. A required field blocks Preview until the
+user fills it. On a public repo the email field is always off.
+
+```swift
+let config = FeedbackDuckConfig(
+    appId: "my-app",
+    appName: "My App",
+    endpoint: endpoint,
+    fields: FeedbackDuckFields(
+        title: .required,
+        email: .off,
+        screenshot: .optional,
+        markup: true
+    )
+)
+```
+
+```kotlin
+val config = FeedbackDuckConfig(
+    appId = "my-app",
+    appName = "My App",
+    endpoint = "https://feedback.example.com/v1/feedback",
+    fields = FeedbackDuckFields(
+        title = FeedbackDuckFieldMode.Required,
+        email = FeedbackDuckFieldMode.Off,
+        screenshot = FeedbackDuckFieldMode.Optional,
+        markup = true,
+    ),
+)
+```
+
+### Types
+
+Pass an ordered list. Each entry sets `kind`, an optional `label`, and an
+optional `icon`. The wire value stays `bug`, `idea`, or `other`. An empty
+list uses the default Bug, Idea, Other list. One type hides the picker.
+
+```swift
+types: [
+    FeedbackDuckTypeOption(kind: .bug, label: "Problem", icon: "exclamationmark.triangle"),
+    FeedbackDuckTypeOption(kind: .idea, label: "Request"),
+]
+```
+
+```kotlin
+types = listOf(
+    FeedbackDuckTypeOption(FeedbackDuckTypeKind.Bug, label = "Problem", icon = Icons.Default.Warning),
+    FeedbackDuckTypeOption(FeedbackDuckTypeKind.Idea, label = "Request"),
+),
+```
+
+### Sounds
+
+Two CC0 quacks ship with the SDK. Quack A plays when the form opens. Quack B
+plays after a successful send. The iOS `AVAudioSession` category is `.ambient`,
+so the silent switch mutes the sound. Android plays only when the ringer mode
+is normal. Pass `nil` or `null` to disable one sound. A custom file never
+crashes the app.
+
+```swift
+sounds: FeedbackDuckSounds(
+    enabled: true,
+    open: .bundled,
+    sent: .file(Bundle.main.url(forResource: "sent", withExtension: "caf")!)
+)
+```
+
+```kotlin
+sounds = FeedbackDuckSounds(
+    enabled = true,
+    open = FeedbackDuckSoundSource.Bundled,
+    sent = FeedbackDuckSoundSource.Resource(R.raw.sent),
+),
+```
+
+### Strings
+
+One key set is used on both platforms. Lookup order is: the app `strings`
+override map, the app localized resource with the same key, then the SDK
+default. Android gets the override map in v1.1.0.
+
+```swift
+strings: ["feedback.row.title": "Send a note to {app}"]
+```
+
+```kotlin
+strings = mapOf("feedback.row.title" to "Send a note to {app}"),
+```
+
+Read every key in `docs/API.md`.
+
+### Public repositories
+
+Set `publicRepo` with the `owner/name` slug. The SDK shows a public warning.
+The email field hides. The preview shows a "Post with my GitHub account" link
+with the title, message, and a diagnostics table filled in. The link is
+trimmed so the URL stays under 8000 bytes. The thanks page shows
+"View on GitHub" when the Worker returns an `issueUrl`.
+
+```swift
+publicRepo: FeedbackDuckPublicRepo(slug: "my-org/my-app")
+```
+
+```kotlin
+publicRepo = FeedbackDuckPublicRepo("my-org/my-app"),
+```
+
+## Screenshots and privacy
+
+The screenshot field is on by default. When it is not off, add **Photos**
+(optional, user-initiated) to your App Store privacy form and your Play Data
+safety form. State on your privacy page that Feedback Duck stores attached
+screenshots in Cloudflare R2 for 180 days.
 
 ## Brand
 
