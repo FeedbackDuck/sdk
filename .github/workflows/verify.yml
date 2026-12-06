@@ -121,7 +121,8 @@ jobs:
 
       - name: Verify iOS SDK and example iOS simulator build
         if: matrix.suite == 'ios'
-        run: SKIP_ANDROID=true ./scripts/verify.sh
+        # Cold macOS runners need up to about 3 min to boot a simulator.
+        run: SIM_BOOT_TIMEOUT_SEC=420 SKIP_ANDROID=true ./scripts/verify.sh
 
       - name: Verify Flutter wrapper and example iOS simulator build
         if: matrix.suite == 'flutter'
