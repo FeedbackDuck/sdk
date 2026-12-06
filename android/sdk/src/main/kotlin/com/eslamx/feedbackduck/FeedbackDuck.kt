@@ -333,26 +333,37 @@ object FeedbackDuck {
         _captureSignal.value?.cancel()
         _captureSignal.value = null
         _isCapturing.value = false
-        _state.update { it.copy(isPresented = false, hasWaitingDraft = false) }
+        _state.update {
+            it.copy(
+                bubbleEnabled = false,
+                shakeEnabled = false,
+                isPresented = false,
+                hasWaitingDraft = false,
+            )
+        }
         _configVersion.update { it + 1 }
     }
 
     /**
      * Install the floating feedback bubble and lifecycle-aware shake detector directly on
-     * [activity] without requiring a Compose host root. Safe to call more than once.
+     * [activity] without requiring a Compose host root. Safe to call from any thread and safe to
+     * call more than once.
      */
     fun attachOverlay(activity: Activity) {
-        ensureActivityCallbacksRegistered(activity.application)
-        val trackedState = when {
-            resumedHostActivity?.get() === activity -> Lifecycle.State.RESUMED
-            else -> activityStates[activity] ?: Lifecycle.State.INITIALIZED
-        }
         runOnMain {
+            ensureActivityCallbacksRegistered(activity.application)
+            val trackedState = when {
+                resumedHostActivity?.get() === activity -> Lifecycle.State.RESUMED
+                else -> activityStates[activity] ?: Lifecycle.State.INITIALIZED
+            }
             FeedbackDuckOverlayManager.attach(activity, trackedState)
         }
     }
 
-    /** Remove the overlay bubble and shake detector installed on [activity]. */
+    /**
+     * Remove the overlay bubble and shake detector installed on [activity]. Safe to call from any
+     * thread.
+     */
     fun detachOverlay(activity: Activity) {
         runOnMain {
             FeedbackDuckOverlayManager.detach(activity)
@@ -360,9 +371,12 @@ object FeedbackDuck {
     }
 
     private fun ensureActivityCallbacksRegistered(application: Application?) {
-        if (application != null && registeredApp?.get() !== application) {
-            registeredApp = WeakReference(application)
-            application.registerActivityLifecycleCallbacks(activityLifecycleCallbacks)
+        if (application == null) return
+        synchronized(lock) {
+            if (registeredApp?.get() !== application) {
+                registeredApp = WeakReference(application)
+                application.registerActivityLifecycleCallbacks(activityLifecycleCallbacks)
+            }
         }
     }
 
@@ -375,9 +389,13 @@ object FeedbackDuck {
     internal fun present(context: Context, trigger: FeedbackDuckOpenTrigger) {
         val currentRuntime = runtime
         if (currentRuntime == null) {
-            val isDebuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-            if (isDebuggable) {
-                check(false) { "FeedbackDuck.configure() must be called before FeedbackDuck.present()" }
+            if (trigger == FeedbackDuckOpenTrigger.Programmatic) {
+                val isDebuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                if (isDebuggable) {
+                    check(false) { "FeedbackDuck.configure() must be called before FeedbackDuck.present()" }
+                }
+            } else {
+                Log.w(TAG, "FeedbackDuck.present() ignored because SDK is not configured.")
             }
             return
         }
