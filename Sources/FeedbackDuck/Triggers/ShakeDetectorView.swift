@@ -12,6 +12,10 @@ final class FeedbackDuckShakeDebouncer {
         lastShakeTime = now
         return true
     }
+
+    func reset() {
+        lastShakeTime = .distantPast
+    }
 }
 
 /// Swizzle-free shake detector installed as a hidden zero-size view controller.
@@ -66,7 +70,7 @@ final class ShakeDetectorViewController: UIViewController {
 
     override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
         super.motionEnded(motion, with: event)
-        guard isActive, motion == .motionShake, debouncer.shouldTrigger() else { return }
+        guard isActive, !isKeyboardVisible, motion == .motionShake, debouncer.shouldTrigger() else { return }
         onShake?()
     }
 

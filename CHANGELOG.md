@@ -7,7 +7,7 @@ All notable changes to the Feedback Duck SDK.
 ### Added
 
 - Host-less overlay attach API for Flutter, React Native, UIKit, and Android Views (`FeedbackDuck.attachOverlay()` / `detachOverlay()` on iOS, `FeedbackDuck.attachOverlay(activity)` / `detachOverlay(activity)` on Android).
-- Passthrough overlay window on iOS (`canBecomeKey == false`, `.alert - 1`) with scene activation handling and swizzle-free shake detection.
+- Passthrough overlay window on iOS (`canBecomeKey == false`, `.normal + 1`) with scene activation handling and host-window shake detection.
 - Passthrough `ComposeView` decor-view overlay on Android with fallback `ViewTreeLifecycleOwner` and `ViewTreeSavedStateRegistryOwner` support for plain `Activity` and `FlutterActivity`.
 
 ## 3.0.0 - 2026-12-06
