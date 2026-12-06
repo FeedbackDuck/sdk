@@ -3,6 +3,7 @@ import CoreMedia
 import Foundation
 
 protocol FeedbackDuckRecordingEngine: AnyObject, Sendable {
+    func prepareFormat() throws -> AVAudioFormat
     func start(onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void) throws -> AVAudioFormat
     func stop()
 }
@@ -14,6 +15,7 @@ enum VoiceRecorderEngineError: Error {
 final class AVAudioEngineRecorder: FeedbackDuckRecordingEngine, @unchecked Sendable {
     private let lock = NSLock()
     private var engine: AVAudioEngine?
+    private var preparedFormat: AVAudioFormat?
     private var configObserver: NSObjectProtocol?
     private let onConfigurationChange: (@Sendable () -> Void)?
 
@@ -21,22 +23,56 @@ final class AVAudioEngineRecorder: FeedbackDuckRecordingEngine, @unchecked Senda
         self.onConfigurationChange = onConfigurationChange
     }
 
-    func start(onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void) throws -> AVAudioFormat {
+    deinit {
+        stop()
+    }
+
+    func prepareFormat() throws -> AVAudioFormat {
         stop()
         let audioEngine = AVAudioEngine()
-        let inputNode = audioEngine.inputNode
-        let format = inputNode.outputFormat(forBus: 0)
+        let format = audioEngine.inputNode.outputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0 else {
             throw VoiceRecorderEngineError.invalidInputFormat
         }
+        audioEngine.prepare()
+        lock.withLock {
+            engine = audioEngine
+            preparedFormat = format
+        }
+        return format
+    }
+
+    func start(onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void) throws -> AVAudioFormat {
+        let prepared: (AVAudioEngine, AVAudioFormat)? = lock.withLock {
+            if let engine, let preparedFormat {
+                return (engine, preparedFormat)
+            }
+            return nil
+        }
+        let audioEngine: AVAudioEngine
+        let format: AVAudioFormat
+        if let prepared {
+            (audioEngine, format) = prepared
+        } else {
+            stop()
+            let newEngine = AVAudioEngine()
+            let newFormat = newEngine.inputNode.outputFormat(forBus: 0)
+            guard newFormat.channelCount > 0, newFormat.sampleRate > 0 else {
+                throw VoiceRecorderEngineError.invalidInputFormat
+            }
+            newEngine.prepare()
+            audioEngine = newEngine
+            format = newFormat
+        }
+        let inputNode = audioEngine.inputNode
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             onBuffer(buffer)
         }
         do {
-            audioEngine.prepare()
             try audioEngine.start()
         } catch {
             inputNode.removeTap(onBus: 0)
+            stop()
             throw error
         }
         let observer = NotificationCenter.default.addObserver(
@@ -48,6 +84,7 @@ final class AVAudioEngineRecorder: FeedbackDuckRecordingEngine, @unchecked Senda
         }
         lock.withLock {
             engine = audioEngine
+            preparedFormat = format
             configObserver = observer
         }
         return format
@@ -57,6 +94,7 @@ final class AVAudioEngineRecorder: FeedbackDuckRecordingEngine, @unchecked Senda
         let (activeEngine, observer) = lock.withLock {
             let current = (engine, configObserver)
             engine = nil
+            preparedFormat = nil
             configObserver = nil
             return current
         }
@@ -70,10 +108,15 @@ final class AVAudioEngineRecorder: FeedbackDuckRecordingEngine, @unchecked Senda
     }
 }
 
+struct AudioWriterResult: Sendable, Equatable {
+    let data: Data
+    let durationMs: Int?
+}
+
 protocol FeedbackDuckAudioWriting: AnyObject, Sendable {
     func open(url: URL, inputFormat: AVAudioFormat) throws
     func write(_ buffer: AVAudioPCMBuffer)
-    func finish() async throws -> Data
+    func finish() async throws -> AudioWriterResult
     func cancel()
 }
 
@@ -90,7 +133,7 @@ final class AVAssetWriterAACWriter: FeedbackDuckAudioWriting, @unchecked Sendabl
     private var pendingBuffers: [AVAudioPCMBuffer] = []
     private var writeFailed = false
     private var isFinishing = false
-    private var finishContinuation: CheckedContinuation<Data, any Error>?
+    private var finishContinuation: CheckedContinuation<AudioWriterResult, any Error>?
 
     static var aacSettings: [String: Any] {
         [
@@ -154,11 +197,11 @@ final class AVAssetWriterAACWriter: FeedbackDuckAudioWriting, @unchecked Sendabl
         }
     }
 
-    func finish() async throws -> Data {
+    func finish() async throws -> AudioWriterResult {
         try await withCheckedThrowingContinuation { continuation in
             queue.async { [weak self] in
                 guard let self else {
-                    continuation.resume(returning: Data())
+                    continuation.resume(returning: AudioWriterResult(data: Data(), durationMs: 0))
                     return
                 }
                 guard !isFinishing, assetWriter != nil, audioInput != nil else {
@@ -264,6 +307,8 @@ final class AVAssetWriterAACWriter: FeedbackDuckAudioWriting, @unchecked Sendabl
             queue.async {
                 let error = self.assetWriter?.error
                 let status = self.assetWriter?.status
+                let seconds = CMTimeGetSeconds(self.currentPTS)
+                let writtenDurationMs = seconds.isFinite ? max(0, Int((seconds * 1000).rounded())) : 0
                 self.resetInternalState(removeExistingFile: false)
                 defer {
                     if let url {
@@ -275,7 +320,8 @@ final class AVAssetWriterAACWriter: FeedbackDuckAudioWriting, @unchecked Sendabl
                     return
                 }
                 do {
-                    try continuation.resume(returning: Data(contentsOf: url))
+                    let data = try Data(contentsOf: url)
+                    continuation.resume(returning: AudioWriterResult(data: data, durationMs: writtenDurationMs))
                 } catch {
                     continuation.resume(throwing: error)
                 }

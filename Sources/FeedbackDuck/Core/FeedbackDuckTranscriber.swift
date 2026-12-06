@@ -46,34 +46,10 @@ enum FeedbackDuckTranscriberFactory {
     }
 }
 
-/// No-op transcriber used below iOS 26 or when Speech is unavailable.
-struct AudioOnlyTranscriber: Transcriber {
-    func requestPermissionIfNeeded() async -> Bool {
-        true
-    }
-
-    func isLocaleSupported() async -> Bool {
-        false
-    }
-
-    func start(
-        tapFormat _: AVAudioFormat?,
-        onAssetState: @escaping @Sendable (TranscriberAssetState) -> Void,
-        onTranscript _: @escaping @Sendable (TranscriptSegment) -> Void
-    ) async -> Bool {
-        onAssetState(.unavailable)
-        return false
-    }
-
-    func feed(_: AVAudioPCMBuffer) {}
-    func finish() async {}
-    func cancel() async {}
-}
-
 #if canImport(Speech)
     @available(iOS 26, *)
     final class SpeechAnalyzerTranscriber: Transcriber, @unchecked Sendable {
-        private struct ActiveSession {
+        fileprivate struct ActiveSession {
             let bridge: AnalyzerInputBridge?
             let analyzer: SpeechAnalyzer?
             let resultsTask: Task<Void, Never>?
@@ -81,11 +57,11 @@ struct AudioOnlyTranscriber: Transcriber {
         }
 
         private let stateLock = NSLock()
+        private var currentGeneration: UInt64 = 0
         private var inputBridge: AnalyzerInputBridge?
         private var analyzer: SpeechAnalyzer?
         private var resultsTask: Task<Void, Never>?
         private var downloadTask: Task<Bool, Never>?
-        private var isCancelled = false
 
         func requestPermissionIfNeeded() async -> Bool {
             switch SFSpeechRecognizer.authorizationStatus() {
@@ -118,17 +94,19 @@ struct AudioOnlyTranscriber: Transcriber {
             onAssetState: @escaping @Sendable (TranscriberAssetState) -> Void,
             onTranscript: @escaping @Sendable (TranscriptSegment) -> Void
         ) async -> Bool {
-            resetCancellationFlag()
+            let (token, stale) = beginNewGeneration()
+            cleanupStaleSession(stale)
 
             guard
-                let module = await resolvedModule(onAssetState: onAssetState),
-                !currentIsCancelled()
+                let module = await resolvedModule(token: token, onAssetState: onAssetState),
+                isCurrentToken(token)
             else {
                 return false
             }
             onAssetState(.ready)
 
             return await prepareAndStartAnalyzer(
+                token: token,
                 module: module,
                 tapFormat: tapFormat,
                 onTranscript: onTranscript
@@ -141,52 +119,76 @@ struct AudioOnlyTranscriber: Transcriber {
         }
 
         func finish() async {
-            let active = takeActiveSession()
+            let active = invalidateAndTakeActiveSession()
             active.downloadTask?.cancel()
-            active.bridge?.finish()
-            if let analyzer = active.analyzer {
-                try? await analyzer.finalizeAndFinishThroughEndOfInput()
+            active.bridge?.finish(immediately: false)
+            await withTaskCancellationHandler {
+                if let analyzer = active.analyzer {
+                    try? await analyzer.finalizeAndFinishThroughEndOfInput()
+                }
+                await active.resultsTask?.value
+            } onCancel: {
+                active.resultsTask?.cancel()
+                if let analyzer = active.analyzer {
+                    Task {
+                        await analyzer.cancelAndFinishNow()
+                    }
+                }
             }
-            await active.resultsTask?.value
         }
 
         func cancel() async {
-            markCancelled()
-            let active = takeActiveSession()
+            let active = invalidateAndTakeActiveSession()
             active.downloadTask?.cancel()
-            active.bridge?.finish()
+            active.bridge?.finish(immediately: true)
             if let analyzer = active.analyzer {
                 await analyzer.cancelAndFinishNow()
             }
             active.resultsTask?.cancel()
         }
+    }
 
-        private func resolvedModule(
+    @available(iOS 26, *)
+    private extension SpeechAnalyzerTranscriber {
+        func resolvedModule(
+            token: UInt64,
             onAssetState: @escaping @Sendable (TranscriberAssetState) -> Void
         ) async -> SpeechTranscriber? {
+            guard isCurrentToken(token) else { return nil }
             guard SpeechTranscriber.isAvailable,
                   let supportedLocale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current)
             else {
-                onAssetState(.unavailable)
+                if isCurrentToken(token) {
+                    onAssetState(.unavailable)
+                }
                 return nil
             }
+            guard isCurrentToken(token) else { return nil }
             let module = SpeechTranscriber(locale: supportedLocale, preset: .progressiveTranscription)
             let assetStatus = await AssetInventory.status(forModules: [module])
+            guard isCurrentToken(token) else { return nil }
             guard assetStatus != .unsupported else {
                 onAssetState(.unavailable)
                 return nil
             }
             if assetStatus == .supported || assetStatus == .downloading {
-                let installed = await installAssetsIfNeeded(module: module, onAssetState: onAssetState)
-                guard installed, !currentIsCancelled() else {
-                    onAssetState(.unavailable)
+                let installed = await installAssetsIfNeeded(
+                    token: token,
+                    module: module,
+                    onAssetState: onAssetState
+                )
+                guard installed, isCurrentToken(token) else {
+                    if isCurrentToken(token) {
+                        onAssetState(.unavailable)
+                    }
                     return nil
                 }
             }
             return module
         }
 
-        private func prepareAndStartAnalyzer(
+        func prepareAndStartAnalyzer(
+            token: UInt64,
             module: SpeechTranscriber,
             tapFormat: AVAudioFormat?,
             onTranscript: @escaping @Sendable (TranscriptSegment) -> Void
@@ -195,29 +197,48 @@ struct AudioOnlyTranscriber: Transcriber {
                 compatibleWith: [module],
                 considering: tapFormat
             )
+            guard isCurrentToken(token) else { return false }
+
             let bridge = AnalyzerInputBridge(sourceFormat: tapFormat, targetFormat: analyzerFormat)
             let speechAnalyzer = SpeechAnalyzer(modules: [module])
 
             do {
                 try await speechAnalyzer.prepareToAnalyze(in: analyzerFormat)
+                guard isCurrentToken(token) else {
+                    bridge.finish(immediately: true)
+                    await speechAnalyzer.cancelAndFinishNow()
+                    return false
+                }
                 try await speechAnalyzer.start(inputSequence: bridge.stream)
             } catch {
-                bridge.finish()
+                bridge.finish(immediately: true)
                 return false
             }
 
-            guard !currentIsCancelled() else {
-                bridge.finish()
+            guard isCurrentToken(token) else {
+                bridge.finish(immediately: true)
                 await speechAnalyzer.cancelAndFinishNow()
                 return false
             }
 
-            let consumer = makeResultsConsumer(module: module, onTranscript: onTranscript)
-            storeActiveSession(bridge: bridge, analyzer: speechAnalyzer, resultsTask: consumer)
+            let consumer = makeResultsConsumer(token: token, module: module, onTranscript: onTranscript)
+            let stored = storeActiveSessionIfCurrent(
+                token: token,
+                bridge: bridge,
+                analyzer: speechAnalyzer,
+                resultsTask: consumer
+            )
+            guard stored else {
+                consumer.cancel()
+                bridge.finish(immediately: true)
+                await speechAnalyzer.cancelAndFinishNow()
+                return false
+            }
             return true
         }
 
-        private func makeResultsConsumer(
+        func makeResultsConsumer(
+            token: UInt64,
             module: SpeechTranscriber,
             onTranscript: @escaping @Sendable (TranscriptSegment) -> Void
         ) -> Task<Void, Never> {
@@ -225,6 +246,7 @@ struct AudioOnlyTranscriber: Transcriber {
                 var finalizedText = ""
                 do {
                     for try await result in module.results {
+                        guard !Task.isCancelled, isCurrentToken(token) else { break }
                         let text = String(result.text.characters)
                         if result.isFinal {
                             finalizedText = FeedbackDuckTranscriptMerger.appendFinalized(text, to: finalizedText)
@@ -239,17 +261,20 @@ struct AudioOnlyTranscriber: Transcriber {
             }
         }
 
-        private func installAssetsIfNeeded(
+        func installAssetsIfNeeded(
+            token: UInt64,
             module: SpeechTranscriber,
             onAssetState: @escaping @Sendable (TranscriberAssetState) -> Void
         ) async -> Bool {
+            guard isCurrentToken(token) else { return false }
             onAssetState(.downloading(nil))
             do {
                 guard let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) else {
                     return true
                 }
+                guard isCurrentToken(token) else { return false }
                 let progressTask = Task {
-                    while !Task.isCancelled {
+                    while !Task.isCancelled, isCurrentToken(token) {
                         onAssetState(.downloading(request.progress.fractionCompleted))
                         try? await Task.sleep(for: .milliseconds(150))
                     }
@@ -262,10 +287,23 @@ struct AudioOnlyTranscriber: Transcriber {
                         return false
                     }
                 }
-                stateLock.withLock { downloadTask = installTask }
+                let stored = stateLock.withLock { () -> Bool in
+                    guard currentGeneration == token else { return false }
+                    downloadTask = installTask
+                    return true
+                }
+                guard stored else {
+                    installTask.cancel()
+                    progressTask.cancel()
+                    return false
+                }
                 defer {
                     progressTask.cancel()
-                    stateLock.withLock { downloadTask = nil }
+                    stateLock.withLock {
+                        if currentGeneration == token {
+                            downloadTask = nil
+                        }
+                    }
                 }
                 return await installTask.value
             } catch {
@@ -273,32 +311,56 @@ struct AudioOnlyTranscriber: Transcriber {
             }
         }
 
-        private func resetCancellationFlag() {
-            stateLock.withLock { isCancelled = false }
-        }
-
-        private func markCancelled() {
-            stateLock.withLock { isCancelled = true }
-        }
-
-        private func currentIsCancelled() -> Bool {
-            stateLock.withLock { isCancelled }
-        }
-
-        private func storeActiveSession(
-            bridge: AnalyzerInputBridge,
-            analyzer: SpeechAnalyzer,
-            resultsTask: Task<Void, Never>
-        ) {
+        func beginNewGeneration() -> (token: UInt64, stale: ActiveSession) {
             stateLock.withLock {
-                inputBridge = bridge
-                self.analyzer = analyzer
-                self.resultsTask = resultsTask
+                currentGeneration &+= 1
+                let stale = ActiveSession(
+                    bridge: inputBridge,
+                    analyzer: analyzer,
+                    resultsTask: resultsTask,
+                    downloadTask: downloadTask
+                )
+                inputBridge = nil
+                analyzer = nil
+                resultsTask = nil
+                downloadTask = nil
+                return (currentGeneration, stale)
             }
         }
 
-        private func takeActiveSession() -> ActiveSession {
+        func cleanupStaleSession(_ stale: ActiveSession) {
+            stale.downloadTask?.cancel()
+            stale.bridge?.finish(immediately: true)
+            stale.resultsTask?.cancel()
+            if let staleAnalyzer = stale.analyzer {
+                Task {
+                    await staleAnalyzer.cancelAndFinishNow()
+                }
+            }
+        }
+
+        func isCurrentToken(_ token: UInt64) -> Bool {
+            stateLock.withLock { currentGeneration == token }
+        }
+
+        func storeActiveSessionIfCurrent(
+            token: UInt64,
+            bridge: AnalyzerInputBridge,
+            analyzer: SpeechAnalyzer,
+            resultsTask: Task<Void, Never>
+        ) -> Bool {
             stateLock.withLock {
+                guard currentGeneration == token else { return false }
+                inputBridge = bridge
+                self.analyzer = analyzer
+                self.resultsTask = resultsTask
+                return true
+            }
+        }
+
+        func invalidateAndTakeActiveSession() -> ActiveSession {
+            stateLock.withLock {
+                currentGeneration &+= 1
                 let result = ActiveSession(
                     bridge: inputBridge,
                     analyzer: analyzer,
@@ -311,82 +373,6 @@ struct AudioOnlyTranscriber: Transcriber {
                 downloadTask = nil
                 return result
             }
-        }
-    }
-
-    @available(iOS 26, *)
-    private final class AnalyzerInputBridge: @unchecked Sendable {
-        let stream: AsyncStream<AnalyzerInput>
-        private let continuation: AsyncStream<AnalyzerInput>.Continuation
-        private let lock = NSLock()
-        private var converter: AVAudioConverter?
-        private var targetFormat: AVAudioFormat?
-        private var isClosed = false
-
-        init(sourceFormat: AVAudioFormat?, targetFormat: AVAudioFormat?) {
-            var capturedContinuation: AsyncStream<AnalyzerInput>.Continuation!
-            stream = AsyncStream<AnalyzerInput> { continuation in
-                capturedContinuation = continuation
-            }
-            continuation = capturedContinuation
-            self.targetFormat = targetFormat
-            if let sourceFormat, let targetFormat, sourceFormat != targetFormat {
-                converter = AVAudioConverter(from: sourceFormat, to: targetFormat)
-            }
-        }
-
-        func yield(_ buffer: AVAudioPCMBuffer) {
-            let copied: AVAudioPCMBuffer? = lock.withLock {
-                guard !isClosed else { return nil }
-                return Self.copyOrConvert(buffer: buffer, targetFormat: targetFormat, converter: &converter)
-            }
-            if let copied {
-                continuation.yield(AnalyzerInput(buffer: copied))
-            }
-        }
-
-        func finish() {
-            lock.withLock {
-                guard !isClosed else { return }
-                isClosed = true
-            }
-            continuation.finish()
-        }
-
-        private static func copyOrConvert(
-            buffer: AVAudioPCMBuffer,
-            targetFormat: AVAudioFormat?,
-            converter: inout AVAudioConverter?
-        ) -> AVAudioPCMBuffer? {
-            guard buffer.frameLength > 0 else { return nil }
-            let outputFormat = targetFormat ?? buffer.format
-            if buffer.format == outputFormat {
-                return AudioBufferCopy.copyPCMBuffer(buffer)
-            }
-            if converter == nil || converter?.inputFormat != buffer.format || converter?.outputFormat != outputFormat {
-                converter = AVAudioConverter(from: buffer.format, to: outputFormat)
-            }
-            guard let converter else { return nil }
-            let ratio = outputFormat.sampleRate / max(1, buffer.format.sampleRate)
-            let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * ratio)) + 16
-            guard let outBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity) else {
-                return nil
-            }
-            var error: NSError?
-            var provided = false
-            let status = converter.convert(to: outBuffer, error: &error) { _, outStatus in
-                if provided {
-                    outStatus.pointee = .noDataNow
-                    return nil
-                }
-                provided = true
-                outStatus.pointee = .haveData
-                return buffer
-            }
-            guard status != .error, error == nil, outBuffer.frameLength > 0 else {
-                return nil
-            }
-            return outBuffer
         }
     }
 #endif

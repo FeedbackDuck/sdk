@@ -120,6 +120,7 @@ final class FeedbackDuckRuntime {
     private var startupTask: Task<Void, Never>?
     private var presentationTask: Task<Void, Never>?
     private var activeCaptureGate: CaptureContinuationGate?
+    private weak var activeFormModel: FeedbackDuckFormModel?
     private var isPresenting = false
     private var presentationGeneration: UInt64 = 0
 
@@ -167,6 +168,7 @@ final class FeedbackDuckRuntime {
         presentationTask = nil
         activeCaptureGate?.cancel()
         activeCaptureGate = nil
+        cancelActiveVoiceWork()
         isPresenting = false
         state.isCapturingScreenshot = false
         capturedScreenshot = nil
@@ -211,6 +213,7 @@ final class FeedbackDuckRuntime {
         presentationTask = nil
         activeCaptureGate?.cancel()
         activeCaptureGate = nil
+        cancelActiveVoiceWork()
         isPresenting = false
         state.isCapturingScreenshot = false
         capturedScreenshot = nil
@@ -219,6 +222,16 @@ final class FeedbackDuckRuntime {
             self?.state.isPresented = false
             self?.capturedScreenshot = nil
         }
+    }
+
+    func registerActiveFormModel(_ formModel: FeedbackDuckFormModel) {
+        activeFormModel = formModel
+    }
+
+    private func cancelActiveVoiceWork() {
+        activeFormModel?.cancelVoiceRecording()
+        activeFormModel?.stopVoicePlayback()
+        activeFormModel = nil
     }
 
     func clearCapturedScreenshot() {
@@ -240,6 +253,7 @@ final class FeedbackDuckRuntime {
             },
             onDismissed: { [weak self] in
                 guard let self, presentationGeneration == generation else { return }
+                cancelActiveVoiceWork()
                 isPresenting = false
                 state.isPresented = false
                 capturedScreenshot = nil
@@ -348,51 +362,5 @@ final class FeedbackDuckRuntime {
             )
             _ = await task?.value
         }
-    }
-}
-
-@MainActor
-private final class CaptureContinuationGate {
-    private var continuation: CheckedContinuation<CGImage?, Never>?
-    private var captureTask: Task<Void, Never>?
-    private var timeoutTask: Task<Void, Never>?
-
-    func start(
-        capturer: any FeedbackDuckScreenshotCapturing,
-        continuation: CheckedContinuation<CGImage?, Never>,
-        clock: ContinuousClock,
-        start: ContinuousClock.Instant
-    ) {
-        self.continuation = continuation
-        let frameWait = capturer.frameWaitDuration
-        let budget = capturer.captureBudgetDuration
-        captureTask = Task { @MainActor in
-            try? await Task.sleep(for: frameWait)
-            guard !Task.isCancelled else {
-                self.finish(with: nil)
-                return
-            }
-            let image = await capturer.captureKeyWindowAsync()
-            let elapsed = start.duration(to: clock.now)
-            self.finish(with: elapsed > budget ? nil : image)
-        }
-        timeoutTask = Task { @MainActor in
-            try? await Task.sleep(for: budget)
-            self.finish(with: nil)
-        }
-    }
-
-    func cancel() {
-        finish(with: nil)
-    }
-
-    private func finish(with image: CGImage?) {
-        guard let continuation else { return }
-        self.continuation = nil
-        captureTask?.cancel()
-        timeoutTask?.cancel()
-        captureTask = nil
-        timeoutTask = nil
-        continuation.resume(returning: image)
     }
 }

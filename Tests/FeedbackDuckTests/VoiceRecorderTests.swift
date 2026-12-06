@@ -160,14 +160,49 @@ struct VoiceRecorderTests {
             writer.write(buffer)
         }
 
-        let m4aData = try await writer.finish()
+        let result = try await writer.finish()
+        let m4aData = result.data
         #expect(!m4aData.isEmpty)
         #expect(m4aData.count < 12000)
+        #expect(m4aData.count <= FeedbackDuckContract.maximumAudioBytes)
         #expect(m4aData.dropFirst(4).prefix(4) == Data("ftyp".utf8))
+        let majorBrand = String(bytes: m4aData.dropFirst(8).prefix(4), encoding: .utf8)
+        #expect(majorBrand.map { ["M4A ", "isom", "mp42"].contains($0) } == true)
+        #expect(hasMP4Box("moov", in: m4aData))
+        let durationMs = try #require(result.durationMs)
+        #expect((1450 ... 1550).contains(durationMs))
         #expect(!FileManager.default.fileExists(atPath: tempURL.path))
 
         let player = try AVAudioPlayer(data: m4aData)
         #expect(player.duration > 1.0)
+        #expect(abs(durationMs - Int((player.duration * 1000).rounded())) <= 50)
+    }
+
+    private func hasMP4Box(_ fourCC: String, in data: Data) -> Bool {
+        var offset = 0
+        while offset + 8 <= data.count {
+            let size = data.subdata(in: offset ..< offset + 4).withUnsafeBytes {
+                UInt32(bigEndian: $0.load(as: UInt32.self))
+            }
+            let type = String(bytes: data.subdata(in: offset + 4 ..< offset + 8), encoding: .utf8)
+            if type == fourCC {
+                return true
+            }
+            if size == 1 {
+                guard offset + 16 <= data.count else { break }
+                let extendedSize = data.subdata(in: offset + 8 ..< offset + 16).withUnsafeBytes {
+                    UInt64(bigEndian: $0.load(as: UInt64.self))
+                }
+                guard extendedSize >= 16, extendedSize <= UInt64(data.count - offset) else { break }
+                offset += Int(extendedSize)
+            } else if size == 0 {
+                break
+            } else {
+                guard size >= 8 else { break }
+                offset += Int(size)
+            }
+        }
+        return false
     }
 
     @Test("Audio player configures playback session and restores previous host session afterwards")

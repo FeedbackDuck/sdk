@@ -163,6 +163,8 @@ final class FeedbackDuckFormModel {
     var voicePermissionDenied = false
     var voicePrefixBeforeRecording = ""
     var voiceLastMergedMessage: String?
+    var voiceAnchoredTranscript = ""
+    var voiceLastAppliedTranscript = ""
     var voiceHadTranscriptInSession = false
 
     var screenshotMarks: [ScreenshotMark] = []
@@ -286,6 +288,7 @@ final class FeedbackDuckFormModel {
                 runtime.dismiss()
             }
         )
+        runtime.registerActiveFormModel(self)
     }
 
     var inFlightReportIds: Set<String> {

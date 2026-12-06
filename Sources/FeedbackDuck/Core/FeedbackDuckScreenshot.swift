@@ -311,3 +311,49 @@ final class UIKitScreenshotCapturer: FeedbackDuckScreenshotCapturing {
         return rendered.cgImage
     }
 }
+
+@MainActor
+final class CaptureContinuationGate {
+    private var continuation: CheckedContinuation<CGImage?, Never>?
+    private var captureTask: Task<Void, Never>?
+    private var timeoutTask: Task<Void, Never>?
+
+    func start(
+        capturer: any FeedbackDuckScreenshotCapturing,
+        continuation: CheckedContinuation<CGImage?, Never>,
+        clock: ContinuousClock,
+        start: ContinuousClock.Instant
+    ) {
+        self.continuation = continuation
+        let frameWait = capturer.frameWaitDuration
+        let budget = capturer.captureBudgetDuration
+        captureTask = Task { @MainActor in
+            try? await Task.sleep(for: frameWait)
+            guard !Task.isCancelled else {
+                self.finish(with: nil)
+                return
+            }
+            let image = await capturer.captureKeyWindowAsync()
+            let elapsed = start.duration(to: clock.now)
+            self.finish(with: elapsed > budget ? nil : image)
+        }
+        timeoutTask = Task { @MainActor in
+            try? await Task.sleep(for: budget)
+            self.finish(with: nil)
+        }
+    }
+
+    func cancel() {
+        finish(with: nil)
+    }
+
+    private func finish(with image: CGImage?) {
+        guard let continuation else { return }
+        self.continuation = nil
+        captureTask?.cancel()
+        timeoutTask?.cancel()
+        captureTask = nil
+        timeoutTask = nil
+        continuation.resume(returning: image)
+    }
+}

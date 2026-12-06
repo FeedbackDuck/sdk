@@ -46,6 +46,8 @@ extension FeedbackDuckFormModel {
 
         voicePrefixBeforeRecording = message
         voiceLastMergedMessage = nil
+        voiceAnchoredTranscript = ""
+        voiceLastAppliedTranscript = ""
         voiceHadTranscriptInSession = false
         recordingElapsedSeconds = 0
 
@@ -82,6 +84,8 @@ extension FeedbackDuckFormModel {
         isRecordingVoice = false
         speechAssetState = .idle
         voiceLastMergedMessage = nil
+        voiceAnchoredTranscript = ""
+        voiceLastAppliedTranscript = ""
         Task { @MainActor [voiceRecorder] in
             await voiceRecorder.cancel()
         }
@@ -93,12 +97,26 @@ extension FeedbackDuckFormModel {
 
         if voiceLastMergedMessage == nil {
             voicePrefixBeforeRecording = message
+            voiceAnchoredTranscript = ""
         } else if message != voiceLastMergedMessage {
+            voicePrefixBeforeRecording = message
+            voiceAnchoredTranscript = voiceLastAppliedTranscript
+        }
+
+        let delta = FeedbackDuckTranscriptMerger.suffix(
+            of: trimmedTranscript,
+            beyond: voiceAnchoredTranscript
+        )
+        voiceLastAppliedTranscript = trimmedTranscript
+        guard !delta.isEmpty else {
+            if message != voiceLastMergedMessage {
+                voiceLastMergedMessage = message
+            }
             return
         }
 
         let merged = FeedbackDuckTranscriptMerger.merge(
-            transcript: trimmedTranscript,
+            transcript: delta,
             into: voicePrefixBeforeRecording
         )
         voiceLastMergedMessage = merged
@@ -111,6 +129,8 @@ extension FeedbackDuckFormModel {
         isRecordingVoice = false
         speechAssetState = .idle
         voiceLastMergedMessage = nil
+        voiceAnchoredTranscript = ""
+        voiceLastAppliedTranscript = ""
 
         switch result {
         case let .finished(m4aData, durationMs):
@@ -165,6 +185,8 @@ extension FeedbackDuckFormModel {
         recordingElapsedSeconds = 0
         voicePrefixBeforeRecording = ""
         voiceLastMergedMessage = nil
+        voiceAnchoredTranscript = ""
+        voiceLastAppliedTranscript = ""
         voiceHadTranscriptInSession = false
     }
 }

@@ -128,6 +128,7 @@ struct FeedbackFormView: View {
         }
         .onDisappear {
             model.stopVoicePlayback()
+            model.cancelVoiceRecording()
         }
     }
 

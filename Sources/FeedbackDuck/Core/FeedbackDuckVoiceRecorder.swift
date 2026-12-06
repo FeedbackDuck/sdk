@@ -1,61 +1,12 @@
 @preconcurrency import AVFoundation
 import Foundation
-import UIKit
-
-/// Outcome produced when a voice recording stops.
-enum VoiceRecordingStopResult: Sendable, Equatable {
-    case finished(m4aData: Data, durationMs: Int)
-    case droppedTooShort
-    case failed
-}
-
-@MainActor
-protocol FeedbackDuckVoiceHapticPlaying: AnyObject {
-    func playSoftImpact()
-}
-
-@MainActor
-final class UIKitVoiceHapticPlayer: FeedbackDuckVoiceHapticPlaying {
-    func playSoftImpact() {
-        let generator = UIImpactFeedbackGenerator(style: .soft)
-        generator.prepare()
-        generator.impactOccurred()
-    }
-}
-
-@MainActor
-protocol VoiceRecorderTimerControlling: AnyObject {
-    func start(interval: TimeInterval, onTick: @escaping @MainActor () -> Void)
-    func stop()
-}
-
-@MainActor
-final class RunLoopVoiceRecorderTimer: VoiceRecorderTimerControlling {
-    private var timer: Timer?
-
-    func start(interval: TimeInterval, onTick: @escaping @MainActor () -> Void) {
-        stop()
-        let scheduled = Timer(timeInterval: interval, repeats: true) { _ in
-            Task { @MainActor in
-                onTick()
-            }
-        }
-        RunLoop.main.add(scheduled, forMode: .common)
-        timer = scheduled
-    }
-
-    func stop() {
-        timer?.invalidate()
-        timer = nil
-    }
-}
 
 /// Coordinates the single input tap, AAC writer, transcriber, 120 s cap, and audio session restoration.
 @MainActor
 final class FeedbackDuckVoiceRecorder {
-    static let maxDurationSeconds = 120
-    static let maxDurationMs = 120_000
-    static let minimumDurationMs = 1000
+    nonisolated static let maxDurationSeconds = 120
+    nonisolated static let maxDurationMs = 120_000
+    nonisolated static let minimumDurationMs = 1000
 
     enum State: Equatable {
         case idle
@@ -75,6 +26,7 @@ final class FeedbackDuckVoiceRecorder {
     private let transcriber: any Transcriber
     private let haptics: any FeedbackDuckVoiceHapticPlaying
     private let timer: any VoiceRecorderTimerControlling
+    private let transcriberFinishTimeout: Duration
     private let now: @Sendable () -> TimeInterval
 
     private var activeEngine: (any FeedbackDuckRecordingEngine)?
@@ -83,9 +35,11 @@ final class FeedbackDuckVoiceRecorder {
     private var sessionObserverToken: AnyObject?
     private var startTime: TimeInterval = 0
     private var lastReportedSecond = -1
+    private var recordingSessionToken: UInt64 = 0
     private var transcriptionStartTask: Task<Void, Never>?
     private var transcriptionActive = false
     private let transcriberReadyGate = TranscriberReadyGate()
+    private let teardownBox = RecorderTeardownBox()
 
     private var onElapsedSeconds: (@MainActor (Int) -> Void)?
     private var onAssetState: (@MainActor (TranscriberAssetState) -> Void)?
@@ -103,6 +57,7 @@ final class FeedbackDuckVoiceRecorder {
         transcriber: any Transcriber = FeedbackDuckTranscriberFactory.makeDefault(),
         haptics: any FeedbackDuckVoiceHapticPlaying = UIKitVoiceHapticPlayer(),
         timer: any VoiceRecorderTimerControlling = RunLoopVoiceRecorderTimer(),
+        transcriberFinishTimeout: Duration = .seconds(2),
         now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.sessionController = sessionController
@@ -111,14 +66,21 @@ final class FeedbackDuckVoiceRecorder {
         self.transcriber = transcriber
         self.haptics = haptics
         self.timer = timer
+        self.transcriberFinishTimeout = transcriberFinishTimeout
         self.now = now
+    }
+
+    deinit {
+        teardownBox.teardown()
     }
 
     func stop() async -> VoiceRecordingStopResult {
         await stopInternal(cappedAtMax: false)
     }
+}
 
-    private func startEngineAndWriter(
+private extension FeedbackDuckVoiceRecorder {
+    func startEngineAndWriter(
         engine: any FeedbackDuckRecordingEngine,
         writer: any FeedbackDuckAudioWriting
     ) -> AVAudioFormat? {
@@ -128,14 +90,14 @@ final class FeedbackDuckVoiceRecorder {
         let readyGate = transcriberReadyGate
         let activeTranscriber = transcriber
         do {
-            let tapFormat = try engine.start { buffer in
+            let preparedFormat = try engine.prepareFormat()
+            try writer.open(url: tempURL, inputFormat: preparedFormat)
+            return try engine.start { buffer in
                 writer.write(buffer)
                 if readyGate.isReady {
                     activeTranscriber.feed(buffer)
                 }
             }
-            try writer.open(url: tempURL, inputFormat: tapFormat)
-            return tapFormat
         } catch {
             engine.stop()
             writer.cancel()
@@ -144,7 +106,7 @@ final class FeedbackDuckVoiceRecorder {
     }
 
     // swiftlint:disable:next function_parameter_count
-    private func activateRecordingState(
+    func activateRecordingState(
         snapshot: AudioSessionSnapshot,
         engine: any FeedbackDuckRecordingEngine,
         writer: any FeedbackDuckAudioWriting,
@@ -153,7 +115,9 @@ final class FeedbackDuckVoiceRecorder {
         onAssetState: @escaping @MainActor (TranscriberAssetState) -> Void,
         onTranscript: @escaping @MainActor (TranscriptSegment) -> Void,
         onAutoStop: @escaping @MainActor (VoiceRecordingStopResult) -> Void
-    ) {
+    ) -> UInt64 {
+        recordingSessionToken &+= 1
+        let sessionToken = recordingSessionToken
         savedSession = snapshot
         activeEngine = engine
         activeWriter = writer
@@ -170,15 +134,21 @@ final class FeedbackDuckVoiceRecorder {
 
         sessionObserverToken = sessionController.startObservingEvents { [weak self] _ in
             Task { @MainActor [weak self] in
-                await self?.handleInterruptionOrRouteStop()
+                await self?.handleInterruptionOrRouteStop(sessionToken: sessionToken)
             }
         }
         timer.start(interval: 0.2) { [weak self] in
-            self?.handleTimerTick()
+            self?.handleTimerTick(sessionToken: sessionToken)
         }
+        syncTeardownBox()
+        return sessionToken
     }
 
-    private func beginTranscriptionIfNeeded(useTranscriber: Bool, tapFormat: AVAudioFormat) {
+    func beginTranscriptionIfNeeded(
+        useTranscriber: Bool,
+        tapFormat: AVAudioFormat,
+        sessionToken: UInt64
+    ) {
         guard useTranscriber else {
             onAssetState?(.unavailable)
             return
@@ -190,33 +160,36 @@ final class FeedbackDuckVoiceRecorder {
                 tapFormat: tapFormat,
                 onAssetState: { [weak recorder] assetState in
                     Task { @MainActor in
-                        recorder?.onAssetState?(assetState)
+                        guard let recorder, recorder.recordingSessionToken == sessionToken else { return }
+                        recorder.onAssetState?(assetState)
                     }
                 },
                 onTranscript: { [weak recorder] segment in
                     Task { @MainActor in
-                        recorder?.onTranscript?(segment)
+                        guard let recorder, recorder.recordingSessionToken == sessionToken else { return }
+                        recorder.onTranscript?(segment)
                     }
                 }
             )
-            guard recorder.state == .recording else { return }
+            guard recorder.state == .recording, recorder.recordingSessionToken == sessionToken else { return }
             recorder.transcriberReadyGate.setReady(started)
         }
+        syncTeardownBox()
     }
 
-    private func handleInterruptionOrRouteStop() async {
-        guard state == .recording else { return }
+    func handleInterruptionOrRouteStop(sessionToken: UInt64) async {
+        guard state == .recording, recordingSessionToken == sessionToken else { return }
         let completion = onAutoStop
         let result = await stopInternal(cappedAtMax: false)
         completion?(result)
     }
 
-    private func stopInternal(cappedAtMax: Bool) async -> VoiceRecordingStopResult {
+    func stopInternal(cappedAtMax: Bool) async -> VoiceRecordingStopResult {
         guard state == .recording else { return .failed }
         state = .stopping
         let elapsedSeconds = max(0, now() - startTime)
         let rawDurationMs = Int((elapsedSeconds * 1000).rounded())
-        let finalDurationMs = cappedAtMax
+        let fallbackDurationMs = cappedAtMax
             ? Self.maxDurationMs
             : min(Self.maxDurationMs, max(0, rawDurationMs))
 
@@ -225,10 +198,11 @@ final class FeedbackDuckVoiceRecorder {
         let startTask = transcriptionStartTask
         transcriptionStartTask = nil
         startTask?.cancel()
+        syncTeardownBox()
 
         if transcriptionActive {
             if wasTranscriberReady {
-                await transcriber.finish()
+                await finishTranscriberWithTimeout()
             } else {
                 await transcriber.cancel()
             }
@@ -237,34 +211,77 @@ final class FeedbackDuckVoiceRecorder {
         activeWriter = nil
         restoreSavedSession()
 
-        let result = await Self.finalizeWriter(writer, durationMs: finalDurationMs)
+        let result = await VoiceRecorderFinalizer.finalize(writer, fallbackDurationMs: fallbackDurationMs)
+        recordingSessionToken &+= 1
         clearCallbacks()
+        teardownBox.clear()
         state = .idle
         return result
     }
 
-    private func cleanupObserversAndEngine() {
+    func finishTranscriberWithTimeout() async {
+        let activeTranscriber = transcriber
+        let timeout = transcriberFinishTimeout
+        let gate = FinishTimeoutGate()
+        let finishTask = Task {
+            await activeTranscriber.finish()
+            gate.resumeIfPending()
+        }
+        let timeoutTask = Task {
+            try? await Task.sleep(for: timeout)
+            finishTask.cancel()
+            gate.resumeIfPending()
+        }
+        await withCheckedContinuation { continuation in
+            gate.wait(continuation: continuation)
+        }
+        timeoutTask.cancel()
+    }
+
+    func cleanupObserversAndEngine() {
         timer.stop()
         sessionController.stopObservingEvents(sessionObserverToken)
         sessionObserverToken = nil
         transcriberReadyGate.setReady(false)
         activeEngine?.stop()
         activeEngine = nil
+        syncTeardownBox()
     }
 
-    private func restoreSavedSession() {
+    func restoreSavedSession() {
         if let savedSession {
             self.savedSession = nil
+            syncTeardownBox()
             sessionController.restoreSession(savedSession)
         }
     }
 
-    private func clearCallbacks() {
+    func clearCallbacks() {
         transcriptionActive = false
         onElapsedSeconds = nil
         onAssetState = nil
         onTranscript = nil
         onAutoStop = nil
+    }
+
+    func syncTeardownBox() {
+        let hasMainActorResources = (state == .recording) || savedSession != nil || sessionObserverToken != nil
+        let resources = hasMainActorResources
+            ? RecorderTeardownBox.MainActorResources(
+                timer: state == .recording ? timer : nil,
+                sessionController: sessionController,
+                observerToken: sessionObserverToken,
+                savedSession: savedSession
+            )
+            : nil
+        teardownBox.update(
+            engine: activeEngine,
+            writer: activeWriter,
+            startTask: transcriptionStartTask,
+            transcriptionActive: transcriptionActive,
+            transcriber: transcriber,
+            mainActorResources: resources
+        )
     }
 }
 
@@ -290,14 +307,15 @@ extension FeedbackDuckVoiceRecorder {
         let writer = writerFactory()
         let engine = engineFactory { [weak self] in
             Task { @MainActor [weak self] in
-                await self?.handleInterruptionOrRouteStop()
+                guard let self else { return }
+                await handleInterruptionOrRouteStop(sessionToken: recordingSessionToken)
             }
         }
         guard let tapFormat = startEngineAndWriter(engine: engine, writer: writer) else {
             sessionController.restoreSession(snapshot)
             return false
         }
-        activateRecordingState(
+        let sessionToken = activateRecordingState(
             snapshot: snapshot,
             engine: engine,
             writer: writer,
@@ -307,16 +325,22 @@ extension FeedbackDuckVoiceRecorder {
             onTranscript: onTranscript,
             onAutoStop: onAutoStop
         )
-        beginTranscriptionIfNeeded(useTranscriber: useTranscriber, tapFormat: tapFormat)
+        beginTranscriptionIfNeeded(
+            useTranscriber: useTranscriber,
+            tapFormat: tapFormat,
+            sessionToken: sessionToken
+        )
         return true
     }
 
     func cancel() async {
         guard state == .recording else { return }
         state = .stopping
+        recordingSessionToken &+= 1
         cleanupObserversAndEngine()
         transcriptionStartTask?.cancel()
         transcriptionStartTask = nil
+        syncTeardownBox()
         if transcriptionActive {
             await transcriber.cancel()
         }
@@ -324,11 +348,13 @@ extension FeedbackDuckVoiceRecorder {
         activeWriter = nil
         restoreSavedSession()
         clearCallbacks()
+        teardownBox.clear()
         state = .idle
     }
 
-    func handleTimerTick() {
-        guard state == .recording else { return }
+    func handleTimerTick(sessionToken: UInt64? = nil) {
+        let activeToken = sessionToken ?? recordingSessionToken
+        guard state == .recording, recordingSessionToken == activeToken else { return }
         let elapsed = max(0, now() - startTime)
         let wholeSeconds = min(Self.maxDurationSeconds, Int(elapsed))
         if wholeSeconds != lastReportedSecond {
@@ -336,46 +362,17 @@ extension FeedbackDuckVoiceRecorder {
             onElapsedSeconds?(wholeSeconds)
         }
         if elapsed >= TimeInterval(Self.maxDurationSeconds) {
+            timer.stop()
             haptics.playSoftImpact()
             let completion = onAutoStop
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self,
+                      state == .recording,
+                      recordingSessionToken == activeToken
+                else { return }
                 let result = await stopInternal(cappedAtMax: true)
                 completion?(result)
             }
         }
-    }
-
-    private static func finalizeWriter(
-        _ writer: (any FeedbackDuckAudioWriting)?,
-        durationMs: Int
-    ) async -> VoiceRecordingStopResult {
-        guard durationMs >= minimumDurationMs else {
-            writer?.cancel()
-            return .droppedTooShort
-        }
-        guard let writer else { return .failed }
-        do {
-            let data = try await writer.finish()
-            guard !data.isEmpty, data.count <= FeedbackDuckContract.maximumAudioBytes else {
-                return .failed
-            }
-            return .finished(m4aData: data, durationMs: durationMs)
-        } catch {
-            return .failed
-        }
-    }
-}
-
-private final class TranscriberReadyGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var ready = false
-
-    var isReady: Bool {
-        lock.withLock { ready }
-    }
-
-    func setReady(_ value: Bool) {
-        lock.withLock { ready = value }
     }
 }

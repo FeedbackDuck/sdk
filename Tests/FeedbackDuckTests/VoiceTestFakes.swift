@@ -69,11 +69,65 @@ final class FakeAudioSessionController: FeedbackDuckAudioSessionControlling {
     }
 }
 
+final class FakeAudioSessionBacking: FeedbackDuckAudioSessionBacking {
+    struct CategoryCall: Equatable {
+        let category: AVAudioSession.Category
+        let mode: AVAudioSession.Mode
+        let options: AVAudioSession.CategoryOptions
+    }
+
+    var category: AVAudioSession.Category
+    var mode: AVAudioSession.Mode
+    var categoryOptions: AVAudioSession.CategoryOptions
+    var isOtherAudioPlaying: Bool
+    var setActiveError: (any Error)?
+    private(set) var setCategoryCalls: [CategoryCall] = []
+    private(set) var setActiveCalls: [(Bool, AVAudioSession.SetActiveOptions)] = []
+
+    init(
+        category: AVAudioSession.Category = .ambient,
+        mode: AVAudioSession.Mode = .default,
+        categoryOptions: AVAudioSession.CategoryOptions = [],
+        isOtherAudioPlaying: Bool = false
+    ) {
+        self.category = category
+        self.mode = mode
+        self.categoryOptions = categoryOptions
+        self.isOtherAudioPlaying = isOtherAudioPlaying
+    }
+
+    func setCategory(
+        _ category: AVAudioSession.Category,
+        mode: AVAudioSession.Mode,
+        options: AVAudioSession.CategoryOptions
+    ) throws {
+        setCategoryCalls.append(CategoryCall(category: category, mode: mode, options: options))
+        self.category = category
+        self.mode = mode
+        categoryOptions = options
+    }
+
+    func setActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws {
+        setActiveCalls.append((active, options))
+        if active, let setActiveError {
+            throw setActiveError
+        }
+    }
+}
+
 final class FakeRecordingEngine: FeedbackDuckRecordingEngine, @unchecked Sendable {
     private let lock = NSLock()
     private var tapHandler: (@Sendable (AVAudioPCMBuffer) -> Void)?
+    private(set) var prepareCount = 0
     private(set) var startCount = 0
     private(set) var stopCount = 0
+    var onLifecycleEvent: (@Sendable (String) -> Void)?
+
+    func prepareFormat() throws -> AVAudioFormat {
+        lock.withLock { prepareCount += 1 }
+        onLifecycleEvent?("engine.prepare")
+        return AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+    }
 
     func start(onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void) throws -> AVAudioFormat {
         let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
@@ -81,6 +135,7 @@ final class FakeRecordingEngine: FeedbackDuckRecordingEngine, @unchecked Sendabl
             startCount += 1
             tapHandler = onBuffer
         }
+        onLifecycleEvent?("engine.start")
         return format
     }
 
@@ -107,19 +162,22 @@ final class FakeAudioWriter: FeedbackDuckAudioWriting, @unchecked Sendable {
     private(set) var finishCount = 0
     private(set) var cancelCount = 0
     var outputData = Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70])
+    var overrideDurationMs: Int?
+    var onLifecycleEvent: (@Sendable (String) -> Void)?
 
     func open(url _: URL, inputFormat _: AVAudioFormat) throws {
         lock.withLock { openCount += 1 }
+        onLifecycleEvent?("writer.open")
     }
 
     func write(_: AVAudioPCMBuffer) {
         lock.withLock { writtenBuffers += 1 }
     }
 
-    func finish() async throws -> Data {
+    func finish() async throws -> AudioWriterResult {
         lock.withLock {
             finishCount += 1
-            return outputData
+            return AudioWriterResult(data: outputData, durationMs: overrideDurationMs)
         }
     }
 
@@ -129,16 +187,27 @@ final class FakeAudioWriter: FeedbackDuckAudioWriting, @unchecked Sendable {
 }
 
 final class FakeTranscriber: Transcriber, @unchecked Sendable {
+    struct StartCallbacks: Sendable {
+        let onAssetState: @Sendable (TranscriberAssetState) -> Void
+        let onTranscript: @Sendable (TranscriptSegment) -> Void
+    }
+
     private let lock = NSLock()
     var permissionResult = true
     var localeSupported = true
     var shouldStart = true
+    var suspendNextStart = false
+    var hangFinish = false
     private(set) var permissionCalls = 0
+    private(set) var startCalls = 0
     private(set) var fedBufferCount = 0
     private(set) var finishCalls = 0
     private(set) var cancelCalls = 0
     private var assetCallback: (@Sendable (TranscriberAssetState) -> Void)?
     private var transcriptCallback: (@Sendable (TranscriptSegment) -> Void)?
+    private var startHistory: [StartCallbacks] = []
+    private var pendingStartContinuations: [CheckedContinuation<Bool, Never>] = []
+    private var pendingFinishContinuations: [CheckedContinuation<Void, Never>] = []
 
     func requestPermissionIfNeeded() async -> Bool {
         lock.withLock { permissionCalls += 1 }
@@ -154,12 +223,54 @@ final class FakeTranscriber: Transcriber, @unchecked Sendable {
         onAssetState: @escaping @Sendable (TranscriberAssetState) -> Void,
         onTranscript: @escaping @Sendable (TranscriptSegment) -> Void
     ) async -> Bool {
-        lock.withLock {
+        let shouldSuspend = lock.withLock { () -> Bool in
+            startCalls += 1
             assetCallback = onAssetState
             transcriptCallback = onTranscript
+            startHistory.append(StartCallbacks(onAssetState: onAssetState, onTranscript: onTranscript))
+            if suspendNextStart {
+                suspendNextStart = false
+                return true
+            }
+            return false
+        }
+        if shouldSuspend {
+            return await withCheckedContinuation { continuation in
+                lock.withLock {
+                    pendingStartContinuations.append(continuation)
+                }
+            }
         }
         onAssetState(shouldStart ? .ready : .unavailable)
         return shouldStart
+    }
+
+    func resumeSuspendedStart(at index: Int = 0, returning result: Bool) {
+        let continuation = lock.withLock { () -> CheckedContinuation<Bool, Never>? in
+            guard index < pendingStartContinuations.count else { return nil }
+            return pendingStartContinuations.remove(at: index)
+        }
+        continuation?.resume(returning: result)
+    }
+
+    func emitAssetState(_ state: TranscriberAssetState, forStartIndex index: Int? = nil) {
+        let callback = lock.withLock { () -> (@Sendable (TranscriberAssetState) -> Void)? in
+            if let index, index < startHistory.count {
+                return startHistory[index].onAssetState
+            }
+            return assetCallback
+        }
+        callback?(state)
+    }
+
+    func emitTranscript(finalized: String, volatile: String, forStartIndex index: Int? = nil) {
+        let callback = lock.withLock { () -> (@Sendable (TranscriptSegment) -> Void)? in
+            if let index, index < startHistory.count {
+                return startHistory[index].onTranscript
+            }
+            return transcriptCallback
+        }
+        callback?(TranscriptSegment(finalizedText: finalized, volatileText: volatile))
     }
 
     func feed(_: AVAudioPCMBuffer) {
@@ -167,21 +278,32 @@ final class FakeTranscriber: Transcriber, @unchecked Sendable {
     }
 
     func finish() async {
-        lock.withLock { finishCalls += 1 }
+        let shouldHang = lock.withLock { () -> Bool in
+            finishCalls += 1
+            return hangFinish
+        }
+        if shouldHang {
+            await withCheckedContinuation { continuation in
+                lock.withLock {
+                    pendingFinishContinuations.append(continuation)
+                }
+            }
+        }
+    }
+
+    func releaseHungFinish() {
+        let continuations = lock.withLock {
+            let current = pendingFinishContinuations
+            pendingFinishContinuations.removeAll()
+            return current
+        }
+        for continuation in continuations {
+            continuation.resume()
+        }
     }
 
     func cancel() async {
         lock.withLock { cancelCalls += 1 }
-    }
-
-    func emitAssetState(_ state: TranscriberAssetState) {
-        let callback = lock.withLock { assetCallback }
-        callback?(state)
-    }
-
-    func emitTranscript(finalized: String, volatile: String) {
-        let callback = lock.withLock { transcriptCallback }
-        callback?(TranscriptSegment(finalizedText: finalized, volatileText: volatile))
     }
 }
 

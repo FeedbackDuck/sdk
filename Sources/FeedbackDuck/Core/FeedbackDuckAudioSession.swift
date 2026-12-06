@@ -6,15 +6,21 @@ struct AudioSessionSnapshot: Sendable, Equatable {
     let categoryRawValue: String
     let modeRawValue: String
     let optionsRawValue: UInt
+    let wasOtherAudioPlaying: Bool
+    let didActivateSession: Bool
 
     init(
         category: AVAudioSession.Category,
         mode: AVAudioSession.Mode,
-        options: AVAudioSession.CategoryOptions
+        options: AVAudioSession.CategoryOptions,
+        wasOtherAudioPlaying: Bool = false,
+        didActivateSession: Bool = false
     ) {
         categoryRawValue = category.rawValue
         modeRawValue = mode.rawValue
         optionsRawValue = options.rawValue
+        self.wasOtherAudioPlaying = wasOtherAudioPlaying
+        self.didActivateSession = didActivateSession
     }
 
     var category: AVAudioSession.Category {
@@ -28,12 +34,46 @@ struct AudioSessionSnapshot: Sendable, Equatable {
     var options: AVAudioSession.CategoryOptions {
         AVAudioSession.CategoryOptions(rawValue: optionsRawValue)
     }
+
+    var hostHadActiveSession: Bool {
+        switch category {
+        case .playback, .record, .playAndRecord, .multiRoute:
+            true
+        default:
+            false
+        }
+    }
+
+    func activatingSession() -> AudioSessionSnapshot {
+        AudioSessionSnapshot(
+            category: category,
+            mode: mode,
+            options: options,
+            wasOtherAudioPlaying: wasOtherAudioPlaying,
+            didActivateSession: true
+        )
+    }
 }
 
 enum AudioSessionInterruptionEvent: Sendable, Equatable {
     case interruptionBegan
     case routeUnavailable
 }
+
+protocol FeedbackDuckAudioSessionBacking: AnyObject {
+    var category: AVAudioSession.Category { get }
+    var mode: AVAudioSession.Mode { get }
+    var categoryOptions: AVAudioSession.CategoryOptions { get }
+    var isOtherAudioPlaying: Bool { get }
+    func setCategory(
+        _ category: AVAudioSession.Category,
+        mode: AVAudioSession.Mode,
+        options: AVAudioSession.CategoryOptions
+    ) throws
+    func setActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws
+}
+
+extension AVAudioSession: FeedbackDuckAudioSessionBacking {}
 
 @MainActor
 protocol FeedbackDuckAudioSessionControlling: AnyObject {
@@ -48,11 +88,21 @@ protocol FeedbackDuckAudioSessionControlling: AnyObject {
 
 @MainActor
 final class AVAudioSessionController: FeedbackDuckAudioSessionControlling {
-    private let session: AVAudioSession
+    private let session: any FeedbackDuckAudioSessionBacking
     private let notificationCenter: NotificationCenter
 
-    init(session: AVAudioSession = .sharedInstance(), notificationCenter: NotificationCenter = .default) {
-        self.session = session
+    convenience init(
+        session: AVAudioSession = .sharedInstance(),
+        notificationCenter: NotificationCenter = .default
+    ) {
+        self.init(backing: session, notificationCenter: notificationCenter)
+    }
+
+    init(
+        backing: any FeedbackDuckAudioSessionBacking,
+        notificationCenter: NotificationCenter = .default
+    ) {
+        session = backing
         self.notificationCenter = notificationCenter
     }
 
@@ -77,22 +127,18 @@ final class AVAudioSessionController: FeedbackDuckAudioSessionControlling {
     }
 
     func beginRecordingSession() throws -> AudioSessionSnapshot {
-        let snapshot = currentSnapshot()
-        try session.setCategory(.record, mode: .default, options: [])
-        try session.setActive(true, options: [])
-        return snapshot
+        try activateSession(category: .record)
     }
 
     func beginPlaybackSession() throws -> AudioSessionSnapshot {
-        let snapshot = currentSnapshot()
-        try session.setCategory(.playback, mode: .default, options: [])
-        try session.setActive(true, options: [])
-        return snapshot
+        try activateSession(category: .playback)
     }
 
     func restoreSession(_ snapshot: AudioSessionSnapshot) {
         try? session.setCategory(snapshot.category, mode: snapshot.mode, options: snapshot.options)
-        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        if snapshot.didActivateSession, !snapshot.hostHadActiveSession {
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     func startObservingEvents(
@@ -111,24 +157,38 @@ final class AVAudioSessionController: FeedbackDuckAudioSessionControlling {
         (token as? SessionObserverToken)?.stop()
     }
 
+    private func activateSession(category: AVAudioSession.Category) throws -> AudioSessionSnapshot {
+        let snapshot = currentSnapshot()
+        do {
+            try session.setCategory(category, mode: .default, options: [])
+            try session.setActive(true, options: [])
+            return snapshot.activatingSession()
+        } catch {
+            restoreSession(snapshot)
+            throw error
+        }
+    }
+
     private func currentSnapshot() -> AudioSessionSnapshot {
         AudioSessionSnapshot(
             category: session.category,
             mode: session.mode,
-            options: session.categoryOptions
+            options: session.categoryOptions,
+            wasOtherAudioPlaying: session.isOtherAudioPlaying,
+            didActivateSession: false
         )
     }
 }
 
 @MainActor
 private final class SessionObserverToken {
-    private let session: AVAudioSession
+    private let session: any FeedbackDuckAudioSessionBacking
     private let notificationCenter: NotificationCenter
     private let onEvent: @MainActor (AudioSessionInterruptionEvent) -> Void
     private var tokens: [NSObjectProtocol] = []
 
     init(
-        session: AVAudioSession,
+        session: any FeedbackDuckAudioSessionBacking,
         notificationCenter: NotificationCenter,
         onEvent: @escaping @MainActor (AudioSessionInterruptionEvent) -> Void
     ) {
