@@ -281,9 +281,10 @@ final class UIKitScreenshotCapturer: FeedbackDuckScreenshotCapturing {
             .filter { $0.activationState == .foregroundActive }
 
         for scene in activeScenes {
-            let candidate = scene.keyWindow
-                ?? scene.windows.first(where: \.isKeyWindow)
-                ?? scene.windows.first(where: { !$0.isHidden })
+            let appWindows = scene.windows.filter { !($0 is FeedbackDuckOverlayWindow) }
+            let candidate = scene.keyWindow.flatMap { $0 is FeedbackDuckOverlayWindow ? nil : $0 }
+                ?? appWindows.first(where: \.isKeyWindow)
+                ?? appWindows.first(where: { !$0.isHidden })
             if let window = candidate {
                 return window
             }
