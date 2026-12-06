@@ -1,3 +1,4 @@
+import ObjectiveC
 import Observation
 import SwiftUI
 import UIKit
@@ -7,9 +8,6 @@ import UIKit
 final class FeedbackDuckOverlayWindow: UIWindow {
     var isBubbleVisible = false
     var bubbleFrame: CGRect = .zero
-    var isShakeActive = false
-    var shakeDebouncer: FeedbackDuckShakeDebouncer?
-    var onShake: (@MainActor () -> Void)?
 
     override var canBecomeKey: Bool {
         false
@@ -21,15 +19,6 @@ final class FeedbackDuckOverlayWindow: UIWindow {
         }
         return super.hitTest(point, with: event)
     }
-
-    override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
-        super.motionEnded(motion, with: event)
-        guard isShakeActive, motion == .motionShake else { return }
-        if let shakeDebouncer, !shakeDebouncer.shouldTrigger() {
-            return
-        }
-        onShake?()
-    }
 }
 
 @MainActor
@@ -38,7 +27,7 @@ final class FeedbackDuckOverlayVisibilityState {
     var isKeyboardVisible = false
 }
 
-private struct FeedbackDuckOverlayRootView: View {
+struct FeedbackDuckOverlayRootView: View {
     let overlayState: FeedbackDuckOverlayVisibilityState
     let onBubbleStateChange: @MainActor (Bool, CGRect) -> Void
 
@@ -80,13 +69,16 @@ private struct FeedbackDuckOverlayRootView: View {
     }
 }
 
-/// Coordinates the host-less overlay window and swizzle-free app-window shake detector.
+/// Coordinates the host-less overlay window and host-window shake detection.
 @MainActor
 final class FeedbackDuckOverlayCoordinator {
     private(set) var isAttached = false
     var targetToken: ObjectIdentifier?
     var overlayWindow: FeedbackDuckOverlayWindow?
+    private(set) weak var attachedHostWindow: UIWindow?
+    private var attachedHostWindowID: ObjectIdentifier?
     private(set) weak var attachedHostRootController: UIViewController?
+    private var attachedHostRootID: ObjectIdentifier?
     private(set) var shakeController: ShakeDetectorViewController?
 
     let overlayState = FeedbackDuckOverlayVisibilityState()
@@ -95,6 +87,7 @@ final class FeedbackDuckOverlayCoordinator {
 
     struct AttachmentTarget {
         let token: ObjectIdentifier
+        let hostWindow: UIWindow?
         let hostRootController: UIViewController?
         let makeWindow: @MainActor () -> FeedbackDuckOverlayWindow
     }
@@ -114,6 +107,7 @@ final class FeedbackDuckOverlayCoordinator {
             ?? appWindows.first(where: { !$0.isHidden })
         return AttachmentTarget(
             token: ObjectIdentifier(scene),
+            hostWindow: hostWindow,
             hostRootController: hostWindow?.rootViewController,
             makeWindow: { FeedbackDuckOverlayWindow(windowScene: scene) }
         )
@@ -122,6 +116,7 @@ final class FeedbackDuckOverlayCoordinator {
     func attach() {
         guard !isAttached else { return }
         isAttached = true
+        UIWindow.feedbackDuckInstallMotionHook()
         installObservers()
         syncState()
     }
@@ -133,6 +128,9 @@ final class FeedbackDuckOverlayCoordinator {
         overlayState.isKeyboardVisible = false
         teardownOverlayWindow()
         detachShakeController()
+        shakeDebouncer.reset()
+        attachedHostWindow = nil
+        attachedHostWindowID = nil
     }
 
     func syncState() {
@@ -141,7 +139,15 @@ final class FeedbackDuckOverlayCoordinator {
             if overlayWindow == nil || targetToken != target.token {
                 installOverlayWindow(makeWindow: target.makeWindow, token: target.token)
             }
-            if attachedHostRootController !== target.hostRootController {
+            let targetWindowID = target.hostWindow.map(ObjectIdentifier.init)
+            let targetRootID = target.hostRootController.map(ObjectIdentifier.init)
+            let hostChanged = attachedHostWindow !== target.hostWindow
+                || attachedHostWindowID != targetWindowID
+                || attachedHostRootController !== target.hostRootController
+                || attachedHostRootID != targetRootID
+            if hostChanged {
+                attachedHostWindow = target.hostWindow
+                attachedHostWindowID = targetWindowID
                 attachShakeController(to: target.hostRootController)
             }
         }
@@ -157,9 +163,26 @@ final class FeedbackDuckOverlayCoordinator {
         guard targetToken == ObjectIdentifier(scene) else { return }
         teardownOverlayWindow()
         detachShakeController()
+        attachedHostWindow = nil
+        attachedHostWindowID = nil
         if isAttached {
             syncState()
         }
+    }
+
+    func handleWindowMotionEnded(_ motion: UIEvent.EventSubtype, window: UIWindow) {
+        guard isAttached, motion == .motionShake, !(window is FeedbackDuckOverlayWindow) else { return }
+        if let hostWindow = attachedHostWindow {
+            guard window === hostWindow else { return }
+        } else {
+            guard window.isKeyWindow else { return }
+        }
+        let state = FeedbackDuck.state
+        guard !overlayState.isKeyboardVisible,
+              FeedbackDuckState.shouldDetectShake(runtime: FeedbackDuck.runtime, state: state),
+              shakeDebouncer.shouldTrigger()
+        else { return }
+        FeedbackDuck.present(trigger: .shake)
     }
 
     private func installOverlayWindow(
@@ -169,14 +192,10 @@ final class FeedbackDuckOverlayCoordinator {
         teardownOverlayWindow()
 
         let window = makeWindow()
-        window.windowLevel = .alert - 1
+        // Sit above normal app windows while staying below host UIAlertControllers and system alerts.
+        window.windowLevel = .normal + 1
         window.backgroundColor = .clear
         window.isOpaque = false
-        window.shakeDebouncer = shakeDebouncer
-        window.onShake = {
-            guard FeedbackDuck.state.shakeEnabled, !FeedbackDuck.state.isPresented else { return }
-            FeedbackDuck.present(trigger: .shake)
-        }
 
         let rootView = FeedbackDuckOverlayRootView(overlayState: overlayState) { [weak window] visible, frame in
             guard let window else { return }
@@ -208,8 +227,7 @@ final class FeedbackDuckOverlayCoordinator {
         detachShakeController()
         guard let hostRootController else { return }
 
-        // Reuse the swizzle-free responder-chain detector on the app key window so
-        // we never steal keyboard focus or make the overlay window key.
+        // Keep a fallback responder for hosts with no active first responder without stealing focus.
         let controller = ShakeDetectorViewController(debouncer: shakeDebouncer)
         let hostViewVisible = hostRootController.isViewLoaded && hostRootController.view.window != nil
         hostRootController.addChild(controller)
@@ -225,6 +243,7 @@ final class FeedbackDuckOverlayCoordinator {
 
         shakeController = controller
         attachedHostRootController = hostRootController
+        attachedHostRootID = ObjectIdentifier(hostRootController)
     }
 
     private func detachShakeController() {
@@ -242,6 +261,7 @@ final class FeedbackDuckOverlayCoordinator {
         }
         shakeController = nil
         attachedHostRootController = nil
+        attachedHostRootID = nil
     }
 
     private func updateVisibilityAndShake() {
@@ -259,10 +279,12 @@ final class FeedbackDuckOverlayCoordinator {
             window.isHidden = !showBubble
         }
 
-        let isShakeActive = FeedbackDuckState.shouldDetectShake(runtime: runtime, state: state)
-        overlayWindow?.isShakeActive = isShakeActive
+        let isShakeActive = !overlayState.isKeyboardVisible
+            && FeedbackDuckState.shouldDetectShake(runtime: runtime, state: state)
         shakeController?.update(isActive: isShakeActive) {
-            guard FeedbackDuck.state.shakeEnabled, !FeedbackDuck.state.isPresented else { return }
+            guard !FeedbackDuck.overlayCoordinator.overlayState.isKeyboardVisible,
+                  FeedbackDuckState.shouldDetectShake(runtime: FeedbackDuck.runtime, state: FeedbackDuck.state)
+            else { return }
             FeedbackDuck.present(trigger: .shake)
         }
     }
@@ -270,20 +292,23 @@ final class FeedbackDuckOverlayCoordinator {
     private func installObservers() {
         guard observers.isEmpty else { return }
         let center = NotificationCenter.default
-        let activateName = UIWindowScene.didActivateNotification
+        let activateName = UIScene.didActivateNotification
         observers.append(
-            center.addObserver(forName: activateName, object: nil, queue: .main) { [weak self] notification in
-                let sceneRef = notification.object as? UIWindowScene
+            center.addObserver(forName: activateName, object: nil, queue: .main) { [weak self] note in
+                let sceneRef = note.object as? UIWindowScene
                 MainActor.assumeIsolated {
-                    guard let scene = sceneRef else { return }
-                    self?.handleSceneDidActivate(scene)
+                    if let scene = sceneRef {
+                        self?.handleSceneDidActivate(scene)
+                    } else {
+                        self?.syncState()
+                    }
                 }
             }
         )
         let disconnectName = UIScene.didDisconnectNotification
         observers.append(
-            center.addObserver(forName: disconnectName, object: nil, queue: .main) { [weak self] notification in
-                let sceneRef = notification.object as? UIScene
+            center.addObserver(forName: disconnectName, object: nil, queue: .main) { [weak self] note in
+                let sceneRef = note.object as? UIScene
                 MainActor.assumeIsolated {
                     guard let scene = sceneRef else { return }
                     self?.handleSceneDidDisconnect(scene)
@@ -317,5 +342,46 @@ final class FeedbackDuckOverlayCoordinator {
             NotificationCenter.default.removeObserver(observer)
         }
         observers.removeAll()
+    }
+}
+
+private extension UIWindow {
+    private typealias MotionEndedIMP = @convention(c) (
+        AnyObject,
+        Selector,
+        UIEvent.EventSubtype,
+        UIEvent?
+    ) -> Void
+
+    private static var originalMotionEndedIMP: MotionEndedIMP?
+
+    private static let feedbackDuckMotionHookInstalled: Void = {
+        let selector = #selector(UIResponder.motionEnded(_:with:))
+        let swizzledSelector = #selector(UIWindow.feedbackDuck_motionEnded(_:with:))
+        guard
+            let originalMethod = class_getInstanceMethod(UIWindow.self, selector),
+            let swizzledMethod = class_getInstanceMethod(UIWindow.self, swizzledSelector)
+        else {
+            return
+        }
+        originalMotionEndedIMP = unsafeBitCast(method_getImplementation(originalMethod), to: MotionEndedIMP.self)
+        let added = class_addMethod(
+            UIWindow.self,
+            selector,
+            method_getImplementation(swizzledMethod),
+            method_getTypeEncoding(swizzledMethod)
+        )
+        if !added {
+            method_exchangeImplementations(originalMethod, swizzledMethod)
+        }
+    }()
+
+    static func feedbackDuckInstallMotionHook() {
+        _ = feedbackDuckMotionHookInstalled
+    }
+
+    @objc dynamic func feedbackDuck_motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
+        Self.originalMotionEndedIMP?(self, #selector(UIResponder.motionEnded(_:with:)), motion, event)
+        FeedbackDuck.overlayCoordinator.handleWindowMotionEnded(motion, window: self)
     }
 }
