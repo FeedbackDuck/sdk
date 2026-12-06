@@ -92,6 +92,9 @@ struct FeedbackFormView: View {
                         titleField
                     }
                     messageField
+                    if model.hasVoiceNoteRow || model.voiceError != nil {
+                        FeedbackFormVoiceSectionView(model: model, theme: theme, palette: palette)
+                    }
                     if model.fields.email != .off {
                         emailField
                     }
@@ -120,7 +123,11 @@ struct FeedbackFormView: View {
         .onChange(of: model.path) { _, newPath in
             if !newPath.isEmpty {
                 dismissKeyboard()
+                model.stopVoicePlayback()
             }
+        }
+        .onDisappear {
+            model.stopVoicePlayback()
         }
     }
 
@@ -232,17 +239,26 @@ struct FeedbackFormView: View {
             Text(label)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(palette.ink)
-            TextField(
-                "",
-                text: $model.message,
-                prompt: Text(model.strings.string(for: "feedback.form.message.placeholder"))
-                    .foregroundStyle(palette.muted),
-                axis: .vertical
-            )
-            .focused($focusedField, equals: .message)
-            .font(theme.bodyFont)
-            .foregroundStyle(palette.ink)
-            .lineLimit(5 ... 12)
+            VStack(alignment: .leading, spacing: 6) {
+                TextField(
+                    "",
+                    text: $model.message,
+                    prompt: Text(model.strings.string(for: "feedback.form.message.placeholder"))
+                        .foregroundStyle(palette.muted),
+                    axis: .vertical
+                )
+                .focused($focusedField, equals: .message)
+                .font(theme.bodyFont)
+                .foregroundStyle(palette.ink)
+                .lineLimit(5 ... 12)
+                .frame(minHeight: model.canShowMicButton ? 106 : 120, alignment: .topLeading)
+                .accessibilityLabel(label)
+                .accessibilityIdentifier("feedback.form.message")
+
+                if model.canShowMicButton {
+                    FeedbackVoiceAccessoryBar(model: model, palette: palette)
+                }
+            }
             .padding(.horizontal, 14)
             .padding(.vertical, 15)
             .frame(minHeight: 150, alignment: .topLeading)
@@ -251,8 +267,14 @@ struct FeedbackFormView: View {
                 RoundedRectangle(cornerRadius: theme.controlRadius)
                     .strokeBorder(messageBorder, lineWidth: 1)
             )
-            .accessibilityLabel(label)
-            .accessibilityIdentifier("feedback.form.message")
+
+            if model.voicePermissionDenied {
+                Text(model.strings.string(for: "feedback.form.voice.permission_denied"))
+                    .font(.footnote)
+                    .foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("feedback.form.voice.permission_denied")
+            }
 
             if let error = model.messageError ?? model.bodySizeError {
                 Text(error)

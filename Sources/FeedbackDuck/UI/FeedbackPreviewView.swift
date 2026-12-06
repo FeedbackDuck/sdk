@@ -16,6 +16,14 @@ struct FeedbackPreviewView: View {
                     if let report = model.preparedReport {
                         reportPanel(report)
                         diagnosticsPanel
+                        if let voiceNote = report.voiceNote, !model.isPublicRepo {
+                            FeedbackPreviewVoicePanelView(
+                                model: model,
+                                voiceNote: voiceNote,
+                                theme: theme,
+                                palette: palette
+                            )
+                        }
                         if let screenshotImage = Self.screenshotImage(from: report) {
                             screenshotPanel(screenshotImage)
                         }
@@ -36,6 +44,9 @@ struct FeedbackPreviewView: View {
         .navigationBarBackButtonHidden(true)
         .onAppear {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+        .onDisappear {
+            model.stopVoicePlayback()
         }
     }
 
@@ -89,10 +100,12 @@ struct FeedbackPreviewView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Text(report.message)
-                .font(theme.bodyFont)
-                .foregroundStyle(palette.ink)
-                .fixedSize(horizontal: false, vertical: true)
+            if !report.message.isEmpty {
+                Text(report.message)
+                    .font(theme.bodyFont)
+                    .foregroundStyle(palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if let email = report.email, !model.isPublicRepo {
                 Text(email)
@@ -219,6 +232,7 @@ struct FeedbackPreviewView: View {
     private var footerBar: some View {
         VStack(spacing: 4) {
             Button {
+                model.stopVoicePlayback()
                 Task { await model.sendPreparedReport() }
             } label: {
                 Group {

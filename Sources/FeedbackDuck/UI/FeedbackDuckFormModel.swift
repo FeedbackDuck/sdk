@@ -89,6 +89,16 @@ final class FeedbackDuckFormModel {
         didSet {
             messageError = nil
             bodySizeError = nil
+            if FeedbackDuckText.trim(message).isEmpty {
+                dictated = false
+                if let existing = recordedVoiceNote, existing.dictated {
+                    recordedVoiceNote = VoiceNote(
+                        m4aData: existing.m4aData,
+                        durationMs: existing.durationMs,
+                        dictated: false
+                    )
+                }
+            }
         }
     }
 
@@ -114,7 +124,7 @@ final class FeedbackDuckFormModel {
         }
     }
 
-    var voiceNote: VoiceNote? {
+    var recordedVoiceNote: VoiceNote? {
         didSet {
             voiceError = nil
             messageError = nil
@@ -122,7 +132,38 @@ final class FeedbackDuckFormModel {
         }
     }
 
+    var isVoiceNoteAttached = false {
+        didSet {
+            voiceError = nil
+            messageError = nil
+            bodySizeError = nil
+        }
+    }
+
+    var voiceNote: VoiceNote? {
+        get {
+            guard !isPublicRepo, isVoiceNoteAttached else { return nil }
+            return recordedVoiceNote
+        }
+        set {
+            if let newValue, !isPublicRepo {
+                recordedVoiceNote = newValue
+                isVoiceNoteAttached = true
+            } else {
+                recordedVoiceNote = nil
+                isVoiceNoteAttached = false
+            }
+        }
+    }
+
     var dictated = false
+    var isRecordingVoice = false
+    var recordingElapsedSeconds = 0
+    var speechAssetState: TranscriberAssetState = .idle
+    var voicePermissionDenied = false
+    var voicePrefixBeforeRecording = ""
+    var voiceLastMergedMessage: String?
+    var voiceHadTranscriptInSession = false
 
     var screenshotMarks: [ScreenshotMark] = []
     var capturedScreenshot: UIImage?
@@ -148,6 +189,8 @@ final class FeedbackDuckFormModel {
     let strings: FeedbackDuckStrings
     let diagnostics: FeedbackDiagnostics
     let sendManager: FeedbackDuckSendManager
+    let voiceRecorder: FeedbackDuckVoiceRecorder
+    let voicePlayer: FeedbackDuckAudioPlayer
     private let store: FeedbackDuckDraftStore
     private let client: FeedbackDuckClient
     private let onDelivered: @MainActor () -> Void
@@ -170,6 +213,8 @@ final class FeedbackDuckFormModel {
         store: FeedbackDuckDraftStore,
         client: FeedbackDuckClient,
         sendManager: FeedbackDuckSendManager = FeedbackDuckSendManager(),
+        voiceRecorder: FeedbackDuckVoiceRecorder = FeedbackDuckVoiceRecorder(),
+        voicePlayer: FeedbackDuckAudioPlayer = FeedbackDuckAudioPlayer(),
         onDelivered: @escaping @MainActor () -> Void = {},
         onHasWaitingDraftChanged: @escaping @MainActor (Bool) -> Void = { _ in },
         onClearCapturedScreenshot: @escaping @MainActor () -> Void = {},
@@ -204,6 +249,8 @@ final class FeedbackDuckFormModel {
         self.store = store
         self.client = client
         self.sendManager = sendManager
+        self.voiceRecorder = voiceRecorder
+        self.voicePlayer = voicePlayer
         self.onDelivered = onDelivered
         self.onHasWaitingDraftChanged = onHasWaitingDraftChanged
         self.onClearCapturedScreenshot = onClearCapturedScreenshot
@@ -276,7 +323,7 @@ final class FeedbackDuckFormModel {
     var canPreview: Bool {
         let hasMessage = !FeedbackDuckText.trim(message).isEmpty
         let hasVoice = !isPublicRepo && voiceNote != nil
-        guard hasMessage || hasVoice, !isEncodingScreenshot else { return false }
+        guard hasMessage || hasVoice, !isEncodingScreenshot, !isRecordingVoice else { return false }
         if fields.title == .required, FeedbackDuckText.trim(title).isEmpty {
             return false
         }

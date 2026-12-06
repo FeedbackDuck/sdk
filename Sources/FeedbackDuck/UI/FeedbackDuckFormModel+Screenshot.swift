@@ -132,9 +132,7 @@ extension FeedbackDuckFormModel {
         isScreenshotAttached = false
         screenshotError = nil
         editorError = nil
-        voiceNote = nil
-        dictated = false
-        voiceError = nil
+        resetVoiceState()
         clearCapturedScreenshot()
     }
 }
