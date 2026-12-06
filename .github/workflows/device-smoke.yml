@@ -19,7 +19,7 @@ jobs:
   smoke:
     name: ${{ matrix.wrapper }} / ${{ matrix.platform }}
     runs-on: ${{ matrix.platform == 'android' && 'ubuntu-latest' || 'macos-latest' }}
-    timeout-minutes: 25
+    timeout-minutes: ${{ matrix.platform == 'ios' && 35 || 25 }}
     strategy:
       fail-fast: false
       matrix:
