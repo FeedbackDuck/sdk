@@ -300,7 +300,7 @@ These rules close the cross-model review findings. They win over earlier section
 12. **Shake focus.** iOS never calls `becomeFirstResponder` while the keyboard is visible or another responder is first responder. It tries again on `keyboardDidHide`.
 13. **Presentation state.** `isPresented` turns true only after the UI appears and false when it goes away (iOS presentation completion and dismissal, Android Activity `onStart`/`onDestroy` with `isFinishing`). A failed presentation leaves it false. Debug builds assert when `present()` runs before `configure`.
 14. **Accessibility.** Default fonts scale with Dynamic Type / font scale (iOS `Font.custom(_:size:relativeTo:)` or system styles, Android `sp`). Page titles have the heading trait / `semantics { heading() }`. Every text field has a semantic label equal to its visible label. The segmented control allows 2 lines.
-15. **iOS privacy manifest.** The package ships `Resources/PrivacyInfo.xcprivacy`: `NSPrivacyAccessedAPICategoryUserDefaults` reason `CA92.1`, the three collected data types, tracking `false`.
+15. **iOS privacy manifest.** The package ships `Resources/PrivacyInfo.xcprivacy`: `NSPrivacyAccessedAPICategoryUserDefaults` reason `CA92.1`, the collected data types (user content, email, diagnostics, photos, audio), tracking `false`. `NSPrivacyCollectedDataTypeAudioData` (linked `false`, tracking `false`, app functionality) covers the optional voice note (v3.0.0).
 16. **Vector tests compare every key present in `expect`** (`message`, `title`, `email` with `null` meaning absent, `error`, `kind`, `field`, `retryAfter`, `issueUrl`, `status`). A missing comparison is a test bug.
 
 ## 9. Screenshots

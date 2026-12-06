@@ -6,6 +6,13 @@ All notable changes to the Feedback Duck SDK.
 
 Adds v2 multipart submission, voice configuration, and attachment separation. This is a clean breaking release with no deprecated aliases.
 
+### Added
+
+- Voice input (opt-in with `fields.voice = optional`, private repos only). The user taps the mic and talks for up to 2:00. Live text comes from on-device transcription (iOS 26+ `SpeechTranscriber`, Android 13+ on-device `SpeechRecognizer`). Older systems record without text.
+- Optional voice note: the same recording as AAC `.m4a` (mono, 24 kbps). The "Attach my voice note" toggle is off by default. Preview has play, pause, and delete.
+- iOS `PrivacyInfo.xcprivacy` declares `NSPrivacyCollectedDataTypeAudioData` (not linked, no tracking, app functionality).
+- Host apps that turn voice on add `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` (iOS) or `RECORD_AUDIO` (Android).
+
 ### Breaking changes
 
 | Concept | v2.x | v3.0.0 |
