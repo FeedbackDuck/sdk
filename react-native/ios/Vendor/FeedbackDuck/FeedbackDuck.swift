@@ -34,7 +34,11 @@ public enum FeedbackDuck {
     /// Presents the UI for a user trigger. Bubble and shake play the open quack.
     static func present(trigger: FeedbackDuckOpenTrigger) {
         guard let runtime else {
-            assertionFailure("FeedbackDuck.present() called before FeedbackDuck.configure(_:).")
+            if trigger == .programmatic {
+                assertionFailure("FeedbackDuck.present() called before FeedbackDuck.configure(_:).")
+            } else {
+                NSLog("FeedbackDuck: present ignored before configure(_:).")
+            }
             return
         }
         runtime.present(trigger: trigger)
@@ -85,8 +89,7 @@ public enum FeedbackDuck {
         soundPlayer: (any FeedbackDuckSoundPlaying)? = nil
     ) {
         guard FeedbackDuckConfig.isValidEndpoint(config.endpoint) else {
-            let message = "FeedbackDuckConfig.endpoint must be an https URL with a host."
-            NSLog("FeedbackDuck: %@", message)
+            NSLog("FeedbackDuck: %@", "FeedbackDuckConfig.endpoint must be an https URL with a host.")
             runtime?.cancelStartupTask()
             runtime = nil
             state.isPresented = false
@@ -101,20 +104,16 @@ public enum FeedbackDuck {
         state.isPresented = false
         state.isCapturingScreenshot = false
         state.configVersion &+= 1
-        let preferences = FeedbackDuckPreferences(defaults: defaults)
-        let client = FeedbackDuckClient(transport: transport, endpoint: config.endpoint)
-        let resolvedPresenter = presenter ?? UIKitFeedbackDuckPresenter()
-        let resolvedCapturer = screenshotCapturer ?? UIKitScreenshotCapturer()
         let newRuntime = FeedbackDuckRuntime(
             config: config,
             state: state,
             store: store,
-            client: client,
-            preferences: preferences,
+            client: FeedbackDuckClient(transport: transport, endpoint: config.endpoint),
+            preferences: FeedbackDuckPreferences(defaults: defaults),
             diagnostics: diagnostics,
             betaCheck: betaCheck,
-            presenter: resolvedPresenter,
-            screenshotCapturer: resolvedCapturer,
+            presenter: presenter ?? UIKitFeedbackDuckPresenter(),
+            screenshotCapturer: screenshotCapturer ?? UIKitScreenshotCapturer(),
             soundPlayer: soundPlayer ?? FeedbackDuckSoundPlayer()
         )
         runtime = newRuntime

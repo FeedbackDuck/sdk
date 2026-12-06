@@ -104,6 +104,7 @@ internal fun FeedbackDuckOverlayContent(
     val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val config = remember(configVersion) { FeedbackDuck.currentConfig() }
     val shouldShowBubble = config != null && sdkState.bubbleEnabled && !sdkState.isPresented && !imeVisible
+    val shouldDetectShake = config != null && sdkState.shakeEnabled && !sdkState.isPresented
 
     SideEffect {
         FeedbackDuck.hostDarkTheme = darkTheme
@@ -130,15 +131,15 @@ internal fun FeedbackDuckOverlayContent(
         signal.complete(Unit)
     }
 
-    DisposableEffect(lifecycleOwner, sdkState.shakeEnabled, sdkState.isPresented, overlayContext) {
-        if (!sdkState.shakeEnabled || sdkState.isPresented) {
+    DisposableEffect(lifecycleOwner, shouldDetectShake, overlayContext) {
+        if (!shouldDetectShake) {
             onDispose { }
         } else {
             val sensorManager = overlayContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
             val detector = FeedbackDuckShakeDetector(
                 sensorManager = sensorManager,
                 onShake = {
-                    if (!FeedbackDuck.state.value.isPresented) {
+                    if (FeedbackDuck.currentConfig() != null && !FeedbackDuck.state.value.isPresented) {
                         FeedbackDuck.present(overlayContext, FeedbackDuckOpenTrigger.Shake)
                     }
                 },
@@ -165,7 +166,11 @@ internal fun FeedbackDuckOverlayContent(
         FeedbackBubbleOverlay(
             config = config,
             darkTheme = darkTheme,
-            onClick = { FeedbackDuck.present(overlayContext, FeedbackDuckOpenTrigger.Bubble) },
+            onClick = {
+                if (FeedbackDuck.currentConfig() != null) {
+                    FeedbackDuck.present(overlayContext, FeedbackDuckOpenTrigger.Bubble)
+                }
+            },
             onBubbleBoundsChanged = { left, top, right, bottom ->
                 onBubbleBoundsChanged?.invoke(left, top, right, bottom, true)
             },
