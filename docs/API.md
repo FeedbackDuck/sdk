@@ -14,6 +14,7 @@ Both platforms use the same names. Swift uses `camelCase` cases. Kotlin uses `se
 | Configure once at launch | `FeedbackDuck.configure(_ config: FeedbackDuckConfig)` | `FeedbackDuck.configure(context: Context, config: FeedbackDuckConfig)` in `Application.onCreate` |
 | Open the form | `FeedbackDuck.present()` | `FeedbackDuck.present(context: Context)` |
 | Install bubble + shake + presenter | `View.feedbackDuck()` on the root view | `FeedbackDuckHost { content }` around the root content |
+| Host-less bubble + shake overlay | `FeedbackDuck.attachOverlay()` / `detachOverlay()` | `FeedbackDuck.attachOverlay(activity)` / `detachOverlay(activity)` |
 | User preferences and draft state | `FeedbackDuck.state` (`@MainActor @Observable FeedbackDuckState`) | `FeedbackDuck.state` (`StateFlow<FeedbackDuckState>`) + setters on `FeedbackDuck` |
 
 `FeedbackDuckState` fields: `bubbleEnabled: Bool`, `shakeEnabled: Bool`, `hasWaitingDraft: Bool`, `isPresented: Bool`.
@@ -22,6 +23,21 @@ Setters: `setBubbleEnabled(Bool)`, `setShakeEnabled(Bool)`. Each setter persists
 `configure` also runs the launch auto-retry: when the stored draft was last `retry`, send it once in the background. Never block launch.
 
 `present()` before `configure` is a programmer error: `assertionFailure` (iOS) / `check` (Android) in debug, no-op in release.
+
+### 1.1 Host-less attach (Flutter, React Native, UIKit, Views)
+
+Use these methods when the host app has no SwiftUI root or Compose root.
+
+- **iOS:** Call `@MainActor FeedbackDuck.attachOverlay()` once at launch or when a scene activates. Call `FeedbackDuck.detachOverlay()` to remove it.
+  - The SDK adds a passthrough `UIWindow` at `.alert - 1` on the active foreground `UIWindowScene`.
+  - Touches outside the bubble reach the app window. The overlay window never becomes key and never steals keyboard focus.
+  - If called early, the overlay attaches when a scene activates. Calling attach twice does nothing.
+  - Shake reuses the swizzle-free `ShakeDetectorViewController` on the host key window root controller (plus `motionEnded` on the overlay window). It never steals focus when a host text input is first responder.
+- **Android:** Call `FeedbackDuck.attachOverlay(activity: Activity)` and `FeedbackDuck.detachOverlay(activity: Activity)`.
+  - The SDK adds a passthrough `ComposeView` container to the activity decor view and ties shake detection to the activity lifecycle.
+  - On plain `Activity` or `FlutterActivity` hosts without decor `ViewTree` owners, the SDK installs fallback lifecycle and saved-state owners on the overlay.
+  - Touches outside the bubble pass through to underlying views. Calling attach twice for the same activity does nothing.
+  - Screenshot capture hides the overlay bubble for two frames before `PixelCopy` runs.
 
 ## 2. Config
 

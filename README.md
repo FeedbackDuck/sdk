@@ -135,6 +135,30 @@ FeedbackDuckHost {
 }
 ```
 
+### Host-less attach (Flutter, React Native, UIKit, Views)
+
+Use the overlay attach API when your app has no SwiftUI root or Compose root.
+
+**iOS (UIKit, Flutter, React Native):**
+
+```swift
+FeedbackDuck.attachOverlay()
+// Later, to remove the overlay:
+FeedbackDuck.detachOverlay()
+```
+
+The overlay attaches to the active window scene and waits if called before activation. Touches outside the bubble pass through without stealing keyboard focus.
+
+**Android (Views, Flutter, React Native):**
+
+```kotlin
+FeedbackDuck.attachOverlay(activity)
+// Later, to remove the overlay:
+FeedbackDuck.detachOverlay(activity)
+```
+
+The overlay attaches to the activity decor view and works with `ComponentActivity`, `ReactActivity`, `FlutterFragmentActivity`, `FlutterActivity`, and plain `Activity`. Touches outside the bubble pass through and shake follows the activity lifecycle.
+
 ## Customize
 
 The config has grouped options with the same names on iOS and Android:
