@@ -1,0 +1,67 @@
+buildscript {
+  def resolvedKotlinVersion = rootProject.ext.has('kotlinVersion') ? rootProject.ext.get('kotlinVersion') : '2.2.10'
+  repositories {
+    mavenCentral()
+  }
+  dependencies {
+    classpath("org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:${resolvedKotlinVersion}")
+  }
+}
+
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+
+def safeExtGet(String prop, Object fallback) {
+  return rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
+}
+
+group = 'com.eslamx.feedbackduck'
+version = '3.1.0'
+
+android {
+  namespace "com.eslamx.feedbackduck"
+
+  def resolvedCompileSdk = safeExtGet('compileSdkVersion', 36) as int
+  def resolvedMinSdk = safeExtGet('minSdkVersion', 26) as int
+  compileSdk Math.max(resolvedCompileSdk, 36)
+
+  defaultConfig {
+    minSdk Math.max(resolvedMinSdk, 26)
+    versionCode 1
+    versionName "3.1.0"
+    consumerProguardFiles "consumer-rules.pro"
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+
+  buildFeatures {
+    compose true
+  }
+
+  sourceSets {
+    main {
+      kotlin.srcDirs += 'src/vendor/kotlin'
+      res.srcDirs += 'src/vendor/res'
+    }
+  }
+
+  lintOptions {
+    abortOnError false
+  }
+}
+
+dependencies {
+  implementation 'androidx.core:core:1.18.0'
+  implementation 'androidx.activity:activity-compose:1.10.1'
+  implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.9.0'
+  implementation platform('androidx.compose:compose-bom:2026.04.01')
+  implementation 'androidx.compose.ui:ui'
+  implementation 'androidx.compose.foundation:foundation'
+  implementation 'androidx.compose.ui:ui-tooling-preview'
+}

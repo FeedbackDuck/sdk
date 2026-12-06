@@ -1,0 +1,303 @@
+package com.eslamx.feedbackduck
+
+import android.content.Context
+import android.hardware.SensorManager
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.math.roundToInt
+
+/**
+ * Wraps the host app's root composable to provide the floating feedback bubble
+ * and lifecycle-aware shake detection.
+ *
+ * Host activities must call `enableEdgeToEdge()` so `WindowInsets.ime` and
+ * `WindowInsets.safeDrawing` report accurate keyboard and safe-area insets for the bubble.
+ */
+@Composable
+fun FeedbackDuckHost(
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    content: @Composable () -> Unit,
+) {
+    val context = LocalContext.current
+    val configVersion by FeedbackDuck.configVersion.collectAsStateWithLifecycle()
+    val strings = remember(configVersion) {
+        FeedbackDuck.currentStrings()
+            ?: FeedbackDuckStrings(context.applicationContext, "", emptyMap())
+    }
+    CompositionLocalProvider(LocalFeedbackDuckStrings provides strings) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .semantics { testTagsAsResourceId = true },
+        ) {
+            content()
+
+            FeedbackDuckOverlayContent(
+                darkTheme = darkTheme,
+                overlayContext = context,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun FeedbackDuckOverlayContent(
+    darkTheme: Boolean,
+    overlayContext: Context,
+    onBubbleBoundsChanged: ((left: Float, top: Float, right: Float, bottom: Float, visible: Boolean) -> Unit)? = null,
+) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val configVersion by FeedbackDuck.configVersion.collectAsStateWithLifecycle()
+    val sdkState by FeedbackDuck.state.collectAsStateWithLifecycle()
+    val isCapturing by FeedbackDuck.isCapturing.collectAsStateWithLifecycle()
+    val captureSignal by FeedbackDuck.captureSignal.collectAsStateWithLifecycle()
+
+    val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    val config = remember(configVersion) { FeedbackDuck.currentConfig() }
+    val shouldShowBubble = config != null && sdkState.bubbleEnabled && !sdkState.isPresented && !imeVisible
+
+    SideEffect {
+        FeedbackDuck.hostDarkTheme = darkTheme
+        if (!isCapturing) {
+            FeedbackDuck.setHostBubbleVisible(shouldShowBubble)
+        }
+        if (!shouldShowBubble || isCapturing) {
+            onBubbleBoundsChanged?.invoke(0f, 0f, 0f, 0f, false)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            FeedbackDuck.setHostBubbleVisible(false)
+            onBubbleBoundsChanged?.invoke(0f, 0f, 0f, 0f, false)
+        }
+    }
+
+    LaunchedEffect(captureSignal, isCapturing) {
+        val signal = captureSignal ?: return@LaunchedEffect
+        if (!isCapturing) return@LaunchedEffect
+        withFrameNanos { }
+        withFrameNanos { }
+        signal.complete(Unit)
+    }
+
+    DisposableEffect(lifecycleOwner, sdkState.shakeEnabled, sdkState.isPresented, overlayContext) {
+        if (!sdkState.shakeEnabled || sdkState.isPresented) {
+            onDispose { }
+        } else {
+            val sensorManager = overlayContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            val detector = FeedbackDuckShakeDetector(
+                sensorManager = sensorManager,
+                onShake = {
+                    if (!FeedbackDuck.state.value.isPresented) {
+                        FeedbackDuck.present(overlayContext, FeedbackDuckOpenTrigger.Shake)
+                    }
+                },
+            )
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> detector.start()
+                    Lifecycle.Event.ON_PAUSE -> detector.stop()
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                detector.start()
+            }
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                detector.stop()
+            }
+        }
+    }
+
+    if (config != null && shouldShowBubble && !isCapturing) {
+        FeedbackBubbleOverlay(
+            config = config,
+            darkTheme = darkTheme,
+            onClick = { FeedbackDuck.present(overlayContext, FeedbackDuckOpenTrigger.Bubble) },
+            onBubbleBoundsChanged = { left, top, right, bottom ->
+                onBubbleBoundsChanged?.invoke(left, top, right, bottom, true)
+            },
+        )
+    }
+}
+
+@Composable
+private fun FeedbackBubbleOverlay(
+    config: FeedbackDuckConfig,
+    darkTheme: Boolean,
+    onClick: () -> Unit,
+    onBubbleBoundsChanged: ((left: Float, top: Float, right: Float, bottom: Float) -> Unit)? = null,
+) {
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val isRtl = layoutDirection == LayoutDirection.Rtl
+    val palette = if (darkTheme) config.theme.dark else config.theme.light
+    val prefs = FeedbackDuck.currentPrefs()
+    val bubbleLabel = stringResource(R.string.feedback_bubble_label)
+
+    val safeTopPx = WindowInsets.safeDrawing.getTop(density).toFloat()
+    val safeBottomPx = WindowInsets.safeDrawing.getBottom(density).toFloat()
+    val leftSafePx = WindowInsets.safeDrawing.getLeft(density, layoutDirection).toFloat()
+    val rightSafePx = WindowInsets.safeDrawing.getRight(density, layoutDirection).toFloat()
+    val startSafePx = if (isRtl) rightSafePx else leftSafePx
+    val endSafePx = if (isRtl) leftSafePx else rightSafePx
+    val bubbleSizeDp = BubbleMarkMetrics.BUBBLE_DIAMETER_DP.dp
+    val bubbleSizePx = with(density) { bubbleSizeDp.toPx() }
+    val edgeMarginPx = with(density) { 12.dp.toPx() }
+    val bottomInsetPx = with(density) { config.bubbleBottomInset.toPx() }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val widthPx = with(density) { maxWidth.toPx() }
+        val heightPx = with(density) { maxHeight.toPx() }
+        val bounds = BubbleSnapBounds(
+            containerWidthPx = widthPx,
+            containerHeightPx = heightPx,
+            bubbleSizePx = bubbleSizePx,
+            edgeMarginPx = edgeMarginPx,
+            topSafePx = safeTopPx,
+            bottomSafePx = safeBottomPx,
+            bottomInsetPx = bottomInsetPx,
+            isRtl = isRtl,
+            startSafePx = startSafePx,
+            endSafePx = endSafePx,
+        )
+
+        var savedPosition by remember(prefs) {
+            mutableStateOf(prefs?.bubblePosition() ?: BubblePosition())
+        }
+        var isDragging by remember { mutableStateOf(false) }
+        var dragX by remember { mutableFloatStateOf(0f) }
+        var dragY by remember { mutableFloatStateOf(0f) }
+
+        val resolvedOffset = BubbleSnapMath.resolveOffset(savedPosition, bounds)
+        val displayX = if (isDragging) dragX else resolvedOffset.first
+        val displayY = if (isDragging) dragY else resolvedOffset.second
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .offset { IntOffset(displayX.roundToInt(), displayY.roundToInt()) }
+                .size(bubbleSizeDp)
+                .onGloballyPositioned { coordinates ->
+                    val rect = coordinates.boundsInRoot()
+                    onBubbleBoundsChanged?.invoke(rect.left, rect.top, rect.right, rect.bottom)
+                }
+                .clip(CircleShape)
+                .background(palette.accent, CircleShape)
+                .border(1.dp, palette.line, CircleShape)
+                .semantics {
+                    testTag = "feedback.bubble"
+                    contentDescription = bubbleLabel
+                }
+                .pointerInput(bounds) {
+                    detectDragGestures(
+                        onDragStart = {
+                            val current = BubbleSnapMath.resolveOffset(savedPosition, bounds)
+                            dragX = current.first
+                            dragY = current.second
+                            isDragging = true
+                        },
+                        onDragEnd = {
+                            val snapped = BubbleSnapMath.snapOnRelease(dragX, dragY, bounds)
+                            savedPosition = snapped.position
+                            prefs?.setBubblePosition(snapped.position)
+                            isDragging = false
+                        },
+                        onDragCancel = {
+                            val snapped = BubbleSnapMath.snapOnRelease(dragX, dragY, bounds)
+                            savedPosition = snapped.position
+                            prefs?.setBubblePosition(snapped.position)
+                            isDragging = false
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            val clamped = BubbleSnapMath.clampDragOffset(
+                                xPx = dragX + dragAmount.x,
+                                yPx = dragY + dragAmount.y,
+                                bounds = bounds,
+                            )
+                            dragX = clamped.first
+                            dragY = clamped.second
+                        },
+                    )
+                }
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = bubbleLabel,
+                    onClick = onClick,
+                ),
+        ) {
+            FeedbackBubbleMarkContent(tint = palette.onAccent)
+        }
+    }
+}
+
+@Composable
+internal fun FeedbackBubbleMarkContent(
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Image(
+        imageVector = FeedbackDuckMarkVector,
+        contentDescription = null,
+        colorFilter = ColorFilter.tint(tint),
+        modifier = modifier
+            .size(BubbleMarkMetrics.MARK_BOX_SIZE_DP.dp)
+            .absoluteOffset(
+                x = BubbleMarkMetrics.MARK_OFFSET_X_DP.dp,
+                y = BubbleMarkMetrics.MARK_OFFSET_Y_DP.dp,
+            ),
+    )
+}
