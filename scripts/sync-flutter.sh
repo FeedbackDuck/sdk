@@ -36,8 +36,12 @@ sync_pair() {
 }
 
 if [[ "${1:-}" == "--check" ]]; then
-  check_pair "$IOS_SRC" "$IOS_DST" "iOS"
-  check_pair "$ANDROID_SRC" "$ANDROID_DST" "Android"
+  status=0
+  check_pair "$IOS_SRC" "$IOS_DST" "iOS" || status=1
+  check_pair "$ANDROID_SRC" "$ANDROID_DST" "Android" || status=1
+  if [[ "$status" -ne 0 ]]; then
+    exit "$status"
+  fi
   echo "[sync-flutter] OK (no drift)"
 elif [[ -z "${1:-}" ]]; then
   sync_pair "$IOS_SRC" "$IOS_DST" "iOS"
