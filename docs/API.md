@@ -34,6 +34,8 @@ Use these methods when the host app has no SwiftUI root or Compose root.
   - Touches outside the bubble reach the app window. The overlay window never becomes key and never steals keyboard focus.
   - If called early, the overlay attaches when a scene activates. Calling attach twice does nothing.
   - On first `attachOverlay()`, the SDK exchanges `UIWindow.motionEnded(_:with:)` once on `UIWindow` (idempotent, always calls the original implementation). It also attaches `ShakeDetectorViewController` to the host root controller without stealing first responder, and reattaches when the host window or root controller changes. Shake ignores events while the keyboard is visible.
+  - A host responder that overrides `motionEnded(_:with:)` and does not call `super` stops the event before it reaches the window. Then shake does not open the form.
+  - Resources: SwiftPM builds use `Bundle.module`. CocoaPods builds (Flutter fallback, React Native) must ship the strings and sounds in a resource bundle named `FeedbackDuckResources` or `feedback_duck_resources`. Any other name makes the SDK fall back to English strings and no bundled sounds.
 - **Android:** Call `FeedbackDuck.attachOverlay(activity: Activity)` and `FeedbackDuck.detachOverlay(activity: Activity)` from any thread.
   - The SDK adds a passthrough `ComposeView` container to the activity decor view and ties shake detection to the activity lifecycle.
   - On plain `Activity` or `FlutterActivity` hosts without decor `ViewTree` owners, the SDK installs fallback lifecycle and saved-state owners on the overlay.
@@ -206,7 +208,7 @@ Shape: `cardRadius` 14, `controlRadius` 12. Button height 54. Type: `titleFont` 
 
 ## 5. Strings and Result Pages
 
-Strings live in the SDK (`Bundle.module` String Catalog `Localizable.xcstrings` on iOS, `res/values/strings.xml` on Android). `{app}` is `appName`. Android names: dots → underscores, `feedback_duck_` prefix is NOT used, follow the contract (`feedback_row_title`). A host overrides any string on both platforms through
+Strings live in the SDK (String Catalog `Localizable.xcstrings` in the SDK resource bundle on iOS, `res/values/strings.xml` on Android). `{app}` is `appName`. Android names: dots → underscores, `feedback_duck_` prefix is NOT used, follow the contract (`feedback_row_title`). A host overrides any string on both platforms through
 `FeedbackDuckConfig.strings` keyed by the dotted key. The app can also add a
 same-name localized resource that wins over the SDK default. Android maps dots
 to underscores.
