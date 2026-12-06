@@ -17,8 +17,10 @@ import android.view.PixelCopy
 import android.view.Window
 import android.view.WindowManager
 import androidx.core.graphics.createBitmap
+import androidx.lifecycle.Lifecycle
 import java.io.File
 import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -70,6 +72,9 @@ object FeedbackDuck {
     private val _captureSignal = MutableStateFlow<CompletableDeferred<Unit>?>(null)
     internal val captureSignal: StateFlow<CompletableDeferred<Unit>?> = _captureSignal.asStateFlow()
 
+    private val _configVersion = MutableStateFlow(0L)
+    internal val configVersion: StateFlow<Long> = _configVersion.asStateFlow()
+
     private val lock = Any()
     private val draftMutex = Mutex()
     private val inFlightMutex = Mutex()
@@ -110,6 +115,8 @@ object FeedbackDuck {
     @Volatile
     private var resumedHostActivity: WeakReference<Activity>? = null
 
+    private val activityStates = WeakHashMap<Activity, Lifecycle.State>()
+
     @Volatile
     internal var hostDarkTheme: Boolean? = null
 
@@ -125,11 +132,24 @@ object FeedbackDuck {
     private var launchWatchdogRunnable: Runnable? = null
 
     private val activityLifecycleCallbacks = object : Application.ActivityLifecycleCallbacks {
-        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
-        override fun onActivityStarted(activity: Activity) = Unit
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+            if (activity !is FeedbackDuckActivity) {
+                activityStates[activity] = Lifecycle.State.CREATED
+            }
+        }
+
+        override fun onActivityStarted(activity: Activity) {
+            if (activity !is FeedbackDuckActivity) {
+                activityStates[activity] = Lifecycle.State.STARTED
+                FeedbackDuckOverlayManager.onActivityLifecycleStateChanged(activity, Lifecycle.State.STARTED)
+            }
+        }
+
         override fun onActivityResumed(activity: Activity) {
             if (activity !is FeedbackDuckActivity) {
                 resumedHostActivity = WeakReference(activity)
+                activityStates[activity] = Lifecycle.State.RESUMED
+                FeedbackDuckOverlayManager.onActivityLifecycleStateChanged(activity, Lifecycle.State.RESUMED)
             }
         }
 
@@ -137,13 +157,28 @@ object FeedbackDuck {
             if (resumedHostActivity?.get() === activity) {
                 resumedHostActivity = null
             }
+            if (activity !is FeedbackDuckActivity) {
+                activityStates[activity] = Lifecycle.State.STARTED
+                FeedbackDuckOverlayManager.onActivityLifecycleStateChanged(activity, Lifecycle.State.STARTED)
+            }
         }
 
-        override fun onActivityStopped(activity: Activity) = Unit
+        override fun onActivityStopped(activity: Activity) {
+            if (activity !is FeedbackDuckActivity) {
+                activityStates[activity] = Lifecycle.State.CREATED
+                FeedbackDuckOverlayManager.onActivityLifecycleStateChanged(activity, Lifecycle.State.CREATED)
+            }
+        }
+
         override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+
         override fun onActivityDestroyed(activity: Activity) {
             if (resumedHostActivity?.get() === activity) {
                 resumedHostActivity = null
+            }
+            activityStates.remove(activity)
+            if (activity !is FeedbackDuckActivity) {
+                FeedbackDuckOverlayManager.onActivityLifecycleStateChanged(activity, Lifecycle.State.DESTROYED)
             }
         }
     }
@@ -193,11 +228,7 @@ object FeedbackDuck {
             return Job().apply { complete() }
         }
         val appContext = context.applicationContext ?: context
-        val application = appContext as? Application
-        if (application != null && registeredApp?.get() !== application) {
-            registeredApp = WeakReference(application)
-            application.registerActivityLifecycleCallbacks(activityLifecycleCallbacks)
-        }
+        ensureActivityCallbacksRegistered(appContext as? Application)
         val isBetaBuild = (appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         val prefs = FeedbackDuckPrefs.from(appContext)
         val draftStore = FeedbackDuckDraftStore(File(appContext.noBackupFilesDir, DRAFT_DIR_NAME))
@@ -275,6 +306,7 @@ object FeedbackDuck {
             hasWaitingDraft = false,
             isPresented = false,
         )
+        _configVersion.update { it + 1 }
 
         val job = scope.launch {
             runLaunchAutoRetry(nextRuntime)
@@ -302,6 +334,36 @@ object FeedbackDuck {
         _captureSignal.value = null
         _isCapturing.value = false
         _state.update { it.copy(isPresented = false, hasWaitingDraft = false) }
+        _configVersion.update { it + 1 }
+    }
+
+    /**
+     * Install the floating feedback bubble and lifecycle-aware shake detector directly on
+     * [activity] without requiring a Compose host root. Safe to call more than once.
+     */
+    fun attachOverlay(activity: Activity) {
+        ensureActivityCallbacksRegistered(activity.application)
+        val trackedState = when {
+            resumedHostActivity?.get() === activity -> Lifecycle.State.RESUMED
+            else -> activityStates[activity] ?: Lifecycle.State.INITIALIZED
+        }
+        runOnMain {
+            FeedbackDuckOverlayManager.attach(activity, trackedState)
+        }
+    }
+
+    /** Remove the overlay bubble and shake detector installed on [activity]. */
+    fun detachOverlay(activity: Activity) {
+        runOnMain {
+            FeedbackDuckOverlayManager.detach(activity)
+        }
+    }
+
+    private fun ensureActivityCallbacksRegistered(application: Application?) {
+        if (application != null && registeredApp?.get() !== application) {
+            registeredApp = WeakReference(application)
+            application.registerActivityLifecycleCallbacks(activityLifecycleCallbacks)
+        }
     }
 
     /** Open the full-screen feedback flow. A programmatic open does not play the quack. */
@@ -979,6 +1041,8 @@ object FeedbackDuck {
         activeFormModel = null
         hostDarkTheme = null
         resumedHostActivity = null
+        activityStates.clear()
+        FeedbackDuckOverlayManager.resetForTesting()
         isPresenting.set(false)
         openSoundPending.set(false)
         hostBubbleVisible.set(false)

@@ -35,6 +35,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -65,14 +67,42 @@ fun FeedbackDuckHost(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
+    val configVersion by FeedbackDuck.configVersion.collectAsStateWithLifecycle()
+    val strings = remember(configVersion) {
+        FeedbackDuck.currentStrings()
+            ?: FeedbackDuckStrings(context.applicationContext, "", emptyMap())
+    }
+    CompositionLocalProvider(LocalFeedbackDuckStrings provides strings) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .semantics { testTagsAsResourceId = true },
+        ) {
+            content()
+
+            FeedbackDuckOverlayContent(
+                darkTheme = darkTheme,
+                overlayContext = context,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun FeedbackDuckOverlayContent(
+    darkTheme: Boolean,
+    overlayContext: Context,
+    onBubbleBoundsChanged: ((left: Float, top: Float, right: Float, bottom: Float, visible: Boolean) -> Unit)? = null,
+) {
     val lifecycleOwner = LocalLifecycleOwner.current
+    val configVersion by FeedbackDuck.configVersion.collectAsStateWithLifecycle()
     val sdkState by FeedbackDuck.state.collectAsStateWithLifecycle()
     val isCapturing by FeedbackDuck.isCapturing.collectAsStateWithLifecycle()
     val captureSignal by FeedbackDuck.captureSignal.collectAsStateWithLifecycle()
 
     val density = LocalDensity.current
     val imeVisible = WindowInsets.ime.getBottom(density) > 0
-    val config = FeedbackDuck.currentConfig()
+    val config = remember(configVersion) { FeedbackDuck.currentConfig() }
     val shouldShowBubble = config != null && sdkState.bubbleEnabled && !sdkState.isPresented && !imeVisible
 
     SideEffect {
@@ -80,11 +110,15 @@ fun FeedbackDuckHost(
         if (!isCapturing) {
             FeedbackDuck.setHostBubbleVisible(shouldShowBubble)
         }
+        if (!shouldShowBubble || isCapturing) {
+            onBubbleBoundsChanged?.invoke(0f, 0f, 0f, 0f, false)
+        }
     }
 
     DisposableEffect(Unit) {
         onDispose {
             FeedbackDuck.setHostBubbleVisible(false)
+            onBubbleBoundsChanged?.invoke(0f, 0f, 0f, 0f, false)
         }
     }
 
@@ -96,16 +130,16 @@ fun FeedbackDuckHost(
         signal.complete(Unit)
     }
 
-    DisposableEffect(lifecycleOwner, sdkState.shakeEnabled, sdkState.isPresented, context) {
+    DisposableEffect(lifecycleOwner, sdkState.shakeEnabled, sdkState.isPresented, overlayContext) {
         if (!sdkState.shakeEnabled || sdkState.isPresented) {
             onDispose { }
         } else {
-            val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            val sensorManager = overlayContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
             val detector = FeedbackDuckShakeDetector(
                 sensorManager = sensorManager,
                 onShake = {
                     if (!FeedbackDuck.state.value.isPresented) {
-                        FeedbackDuck.present(context, FeedbackDuckOpenTrigger.Shake)
+                        FeedbackDuck.present(overlayContext, FeedbackDuckOpenTrigger.Shake)
                     }
                 },
             )
@@ -127,26 +161,15 @@ fun FeedbackDuckHost(
         }
     }
 
-    val strings = remember(config) {
-        FeedbackDuck.currentStrings()
-            ?: FeedbackDuckStrings(context.applicationContext, "", emptyMap())
-    }
-    CompositionLocalProvider(LocalFeedbackDuckStrings provides strings) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .semantics { testTagsAsResourceId = true },
-        ) {
-            content()
-
-            if (config != null && shouldShowBubble && !isCapturing) {
-                FeedbackBubbleOverlay(
-                    config = config,
-                    darkTheme = darkTheme,
-                    onClick = { FeedbackDuck.present(context, FeedbackDuckOpenTrigger.Bubble) },
-                )
-            }
-        }
+    if (config != null && shouldShowBubble && !isCapturing) {
+        FeedbackBubbleOverlay(
+            config = config,
+            darkTheme = darkTheme,
+            onClick = { FeedbackDuck.present(overlayContext, FeedbackDuckOpenTrigger.Bubble) },
+            onBubbleBoundsChanged = { left, top, right, bottom ->
+                onBubbleBoundsChanged?.invoke(left, top, right, bottom, true)
+            },
+        )
     }
 }
 
@@ -155,6 +178,7 @@ private fun FeedbackBubbleOverlay(
     config: FeedbackDuckConfig,
     darkTheme: Boolean,
     onClick: () -> Unit,
+    onBubbleBoundsChanged: ((left: Float, top: Float, right: Float, bottom: Float) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
@@ -206,6 +230,10 @@ private fun FeedbackBubbleOverlay(
             modifier = Modifier
                 .offset { IntOffset(displayX.roundToInt(), displayY.roundToInt()) }
                 .size(bubbleSizeDp)
+                .onGloballyPositioned { coordinates ->
+                    val rect = coordinates.boundsInRoot()
+                    onBubbleBoundsChanged?.invoke(rect.left, rect.top, rect.right, rect.bottom)
+                }
                 .clip(CircleShape)
                 .background(palette.accent, CircleShape)
                 .border(1.dp, palette.line, CircleShape)
