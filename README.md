@@ -147,7 +147,7 @@ FeedbackDuck.attachOverlay()
 FeedbackDuck.detachOverlay()
 ```
 
-The overlay attaches to the active window scene and waits if called before activation. Touches outside the bubble pass through without stealing keyboard focus.
+The overlay attaches at `.normal + 1` on the foreground-active key window scene and waits if called before activation. Touches outside the bubble pass through without stealing keyboard focus, and shake events are observed on the host window without taking first responder.
 
 **Android (Views, Flutter, React Native):**
 
@@ -157,7 +157,7 @@ FeedbackDuck.attachOverlay(activity)
 FeedbackDuck.detachOverlay(activity)
 ```
 
-The overlay attaches to the activity decor view and works with `ComponentActivity`, `ReactActivity`, `FlutterFragmentActivity`, `FlutterActivity`, and plain `Activity`. Touches outside the bubble pass through and shake follows the activity lifecycle.
+The overlay attaches to the activity decor view and works with `ComponentActivity`, `ReactActivity`, `FlutterFragmentActivity`, `FlutterActivity`, and plain `Activity`. Both calls are safe from any thread. Touches outside the bubble pass through and shake follows the activity lifecycle.
 
 ## Customize
 
