@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "Feedback Duck Example",
+    "slug": "feedback-duck-example",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.eslamx.feedbackduck.reactnative.example",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.eslamx.feedbackduck.reactnative.example"
+    },
+    "plugins": [
+      [
+        "../app.plugin.js",
+        {
+          "voice": true
+        }
+      ]
+    ],
+    "experiments": {
+      "autolinkingModuleResolution": true
+    }
+  }
+}

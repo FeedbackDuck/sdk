@@ -1,0 +1,10 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "paths": {
+      "@feedback-duck/react-native": ["../src/index"],
+      "@feedback-duck/react-native/*": ["../src/*"]
+    }
+  }
+}
