@@ -91,6 +91,14 @@ public struct FeedbackDuckTypeOption: Sendable, Equatable {
     }
 }
 
+/// Where the form shows its Preview button.
+public enum FeedbackDuckPreviewPlacement: String, Sendable, Equatable, CaseIterable {
+    /// The button sits at the end of the form and scrolls with it. Nothing is pinned above the keyboard.
+    case inline
+    /// The button sits in the top bar, opposite Close. It stays visible while the user types.
+    case topBar
+}
+
 /// One sound source. `nil` on a sound turns that sound off.
 public enum FeedbackDuckSoundSource: Sendable, Equatable {
     /// The quack file inside the SDK bundle.
@@ -242,6 +250,7 @@ public struct FeedbackDuckConfig: Sendable, Equatable {
     public var strings: [String: String]
     public var theme: FeedbackDuckTheme
     public var branding: Bool
+    public var previewPlacement: FeedbackDuckPreviewPlacement
 
     /// The one initializer. A public repo uses `publicRepo`. Its email and screenshot are forced off.
     public init(
@@ -257,7 +266,8 @@ public struct FeedbackDuckConfig: Sendable, Equatable {
         sounds: FeedbackDuckSounds = .default,
         strings: [String: String] = [:],
         theme: FeedbackDuckTheme = .default,
-        branding: Bool = true
+        branding: Bool = true,
+        previewPlacement: FeedbackDuckPreviewPlacement = .inline
     ) {
         self.appId = appId
         self.appName = appName
@@ -272,6 +282,7 @@ public struct FeedbackDuckConfig: Sendable, Equatable {
         self.strings = strings
         self.theme = theme
         self.branding = branding
+        self.previewPlacement = previewPlacement
     }
 }
 

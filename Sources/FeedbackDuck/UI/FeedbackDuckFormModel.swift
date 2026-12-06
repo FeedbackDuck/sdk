@@ -133,6 +133,7 @@ final class FeedbackDuckFormModel {
     let types: [FeedbackDuckTypeOption]
     let screenshotsEnabled: Bool
     let branding: Bool
+    let previewPlacement: FeedbackDuckPreviewPlacement
     let strings: FeedbackDuckStrings
     let diagnostics: FeedbackDiagnostics
     let sendManager: FeedbackDuckSendManager
@@ -149,6 +150,7 @@ final class FeedbackDuckFormModel {
         publicRepo: FeedbackDuckPublicRepo? = nil,
         screenshotsEnabled: Bool = true,
         branding: Bool = true,
+        previewPlacement: FeedbackDuckPreviewPlacement = .inline,
         fields: FeedbackDuckFields = .default,
         types: [FeedbackDuckTypeOption] = FeedbackDuckTypeOption.defaultTypes,
         capturedScreenshot: UIImage? = nil,
@@ -182,6 +184,7 @@ final class FeedbackDuckFormModel {
         let resolvedScreenshots = resolvedFields.screenshot != .off
         self.screenshotsEnabled = resolvedScreenshots
         self.branding = branding
+        self.previewPlacement = previewPlacement
         self.capturedScreenshot = resolvedScreenshots ? capturedScreenshot : nil
         isScreenshotAttached = resolvedFields.screenshot == .required && capturedScreenshot != nil
         self.strings = strings
@@ -202,6 +205,7 @@ final class FeedbackDuckFormModel {
             publicRepo: runtime.config.publicRepo,
             screenshotsEnabled: runtime.config.effectiveFields.screenshot != .off,
             branding: runtime.config.branding,
+            previewPlacement: runtime.config.previewPlacement,
             fields: runtime.config.effectiveFields,
             types: runtime.types,
             capturedScreenshot: runtime.capturedScreenshot,

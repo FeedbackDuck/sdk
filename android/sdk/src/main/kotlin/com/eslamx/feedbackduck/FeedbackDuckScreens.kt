@@ -178,6 +178,7 @@ private fun FeedbackTopBar(
     testTagId: String?,
     palette: FeedbackDuckPalette,
     onClick: () -> Unit,
+    trailing: @Composable () -> Unit = {},
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -198,6 +199,8 @@ private fun FeedbackTopBar(
         ) {
             BackChevronIcon(tint = palette.ink)
         }
+        Spacer(modifier = Modifier.weight(1f))
+        trailing()
     }
 }
 
@@ -218,6 +221,12 @@ private fun FeedbackFormScreen(
     onSendWaitingDraft: () -> Unit,
     onDiscardWaitingDraft: () -> Unit,
 ) {
+    val focusManager = LocalFocusManager.current
+    val previewEnabled = uiState.canPreview && !uiState.isSending
+    val previewAction = {
+        focusManager.clearFocus()
+        onPreview()
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -228,7 +237,18 @@ private fun FeedbackFormScreen(
             testTagId = "feedback.form.close",
             palette = palette,
             onClick = onClose,
-        )
+        ) {
+            if (uiState.previewPlacement == FeedbackDuckPreviewPlacement.TopBar) {
+                TopBarTextButton(
+                    label = stringResource(R.string.feedback_form_preview),
+                    enabled = previewEnabled,
+                    testTagId = "feedback.form.preview",
+                    theme = theme,
+                    palette = palette,
+                    onClick = previewAction,
+                )
+            }
+        }
 
         Column(
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -356,23 +376,62 @@ private fun FeedbackFormScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-
-        FooterContainer(verticalSpacing = 12.dp) {
-            PrimaryButton(
-                label = stringResource(R.string.feedback_form_preview),
-                enabled = uiState.canPreview && !uiState.isSending,
-                isLoading = false,
-                testTagId = "feedback.form.preview",
-                theme = theme,
-                palette = palette,
-                onClick = onPreview,
-            )
-            if (uiState.branding) {
-                BrandingFooter(theme = theme, palette = palette)
+            // The end of the scroll content. Nothing is pinned, so the keyboard never covers a field.
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(top = 8.dp, bottom = 16.dp),
+            ) {
+                if (uiState.previewPlacement == FeedbackDuckPreviewPlacement.Inline) {
+                    PrimaryButton(
+                        label = stringResource(R.string.feedback_form_preview),
+                        enabled = previewEnabled,
+                        isLoading = false,
+                        testTagId = "feedback.form.preview",
+                        theme = theme,
+                        palette = palette,
+                        onClick = previewAction,
+                    )
+                }
+                if (uiState.branding) {
+                    BrandingFooter(theme = theme, palette = palette)
+                }
             }
         }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun TopBarTextButton(
+    label: String,
+    enabled: Boolean,
+    testTagId: String,
+    theme: FeedbackDuckTheme,
+    palette: FeedbackDuckPalette,
+    onClick: () -> Unit,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .alpha(if (enabled) 1f else 0.4f)
+            .clip(RoundedCornerShape(10.dp))
+            .testTag(testTagId)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp),
+    ) {
+        BasicText(
+            text = label,
+            style = TextStyle(
+                fontFamily = theme.bodyFont,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 17.sp,
+                color = palette.accent,
+            ),
+        )
     }
 }
 

@@ -1,9 +1,22 @@
 import SwiftUI
 
-struct FormTopBarView: View {
+struct FormTopBarView<Trailing: View>: View {
     let closeLabel: String
     let ink: Color
     let onClose: () -> Void
+    @ViewBuilder let trailing: () -> Trailing
+
+    init(
+        closeLabel: String,
+        ink: Color,
+        onClose: @escaping () -> Void,
+        @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
+    ) {
+        self.closeLabel = closeLabel
+        self.ink = ink
+        self.onClose = onClose
+        self.trailing = trailing
+    }
 
     var body: some View {
         HStack {
@@ -18,6 +31,7 @@ struct FormTopBarView: View {
             .accessibilityLabel(closeLabel)
             .accessibilityIdentifier("feedback.form.close")
             Spacer()
+            trailing()
         }
         .frame(minHeight: 52)
         .padding(.horizontal, 8)

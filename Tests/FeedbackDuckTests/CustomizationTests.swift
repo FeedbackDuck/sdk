@@ -36,6 +36,14 @@ struct CustomizationTests {
         #expect(!emptySlug.hasPublicRepoSlug)
     }
 
+    @Test("Preview placement defaults to inline and reaches the form model")
+    func previewPlacement() throws {
+        let config = FeedbackDuckConfig(appId: "demo", appName: "Demo", endpoint: TestSupport.endpoint)
+        #expect(config.previewPlacement == .inline)
+        #expect(try makeModel().previewPlacement == .inline)
+        #expect(try makeModel(previewPlacement: .topBar).previewPlacement == .topBar)
+    }
+
     @Test("Type list keeps order and drops duplicates")
     func typeNormalization() {
         let empty = FeedbackDuckTypeOption.normalized([])
@@ -125,7 +133,8 @@ struct CustomizationTests {
 
     private func makeModel(
         fields: FeedbackDuckFields = .default,
-        capturedScreenshot: UIImage? = nil
+        capturedScreenshot: UIImage? = nil,
+        previewPlacement: FeedbackDuckPreviewPlacement = .inline
     ) throws -> FeedbackDuckFormModel {
         let store = FeedbackDuckDraftStore(
             fileURL: FileManager.default.temporaryDirectory
@@ -138,6 +147,7 @@ struct CustomizationTests {
         return FeedbackDuckFormModel(
             appId: "demo",
             isPublicRepo: false,
+            previewPlacement: previewPlacement,
             fields: fields,
             capturedScreenshot: capturedScreenshot,
             strings: FeedbackDuckStrings(appName: "Demo"),

@@ -2,6 +2,21 @@
 
 All notable changes to the Feedback Duck SDK.
 
+## 2.1.0 - Unreleased
+
+### Changed
+
+- The form no longer pins the Preview button and footer above the keyboard.
+  The button and the footer line now sit at the end of the scroll content, so
+  the keyboard never covers a field or the screenshot row. Same on iOS and
+  Android.
+
+### Added
+
+- `FeedbackDuckConfig.previewPlacement`: `inline` (default) or `topBar`.
+  `topBar` puts Preview in the top bar, opposite Close, so it stays visible
+  while the user types.
+
 ## 2.0.0 - 2026-12-05
 
 Adds customization and public-repo support. This is a breaking release. The

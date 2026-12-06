@@ -74,6 +74,10 @@ struct FeedbackFormView: View {
         VStack(spacing: 0) {
             FormTopBarView(closeLabel: model.strings.string(for: "feedback.common.close"), ink: palette.ink) {
                 model.close()
+            } trailing: {
+                if model.previewPlacement == .topBar {
+                    topBarPreviewButton
+                }
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -94,13 +98,13 @@ struct FeedbackFormView: View {
                     if model.hasScreenshotRow {
                         FeedbackScreenshotSectionView(model: model, theme: theme, palette: palette)
                     }
+                    formEnd
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 4)
-                .padding(.bottom, 16)
+                .padding(.bottom, 20)
             }
             .scrollDismissesKeyboard(.interactively)
-            footerBar
         }
         .background(palette.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
@@ -298,30 +302,12 @@ struct FeedbackFormView: View {
         }
     }
 
-    private var footerBar: some View {
+    /// The end of the scroll content. Nothing is pinned, so the keyboard never covers a field.
+    private var formEnd: some View {
         VStack(spacing: 12) {
-            Button {
-                Task { await model.validateAndPreparePreview() }
-            } label: {
-                Group {
-                    if model.isEncodingScreenshot {
-                        ProgressView()
-                            .tint(palette.onAccent)
-                    } else {
-                        Text(model.strings.string(for: "feedback.form.preview"))
-                    }
-                }
-                .font(theme.bodyFont.weight(.semibold))
-                .foregroundStyle(palette.onAccent)
-                .frame(maxWidth: .infinity, minHeight: 54)
-                .background(palette.accent, in: RoundedRectangle(cornerRadius: theme.controlRadius))
-                .compositingGroup()
-                .opacity(model.canPreview ? 1 : 0.4)
+            if model.previewPlacement == .inline {
+                inlinePreviewButton
             }
-            .buttonStyle(.plain)
-            .disabled(!model.canPreview)
-            .accessibilityIdentifier("feedback.form.preview")
-
             if model.branding {
                 BrandingFooterView(
                     text: model.strings.string(for: "feedback.footer.brand"),
@@ -330,9 +316,55 @@ struct FeedbackFormView: View {
                 )
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 12)
-        .padding(.bottom, 20)
-        .background(palette.background)
+        .padding(.top, 8)
+    }
+
+    private func preview() {
+        dismissKeyboard()
+        Task { await model.validateAndPreparePreview() }
+    }
+
+    private var inlinePreviewButton: some View {
+        Button(action: preview) {
+            Group {
+                if model.isEncodingScreenshot {
+                    ProgressView()
+                        .tint(palette.onAccent)
+                } else {
+                    Text(model.strings.string(for: "feedback.form.preview"))
+                }
+            }
+            .font(theme.bodyFont.weight(.semibold))
+            .foregroundStyle(palette.onAccent)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background(palette.accent, in: RoundedRectangle(cornerRadius: theme.controlRadius))
+            .compositingGroup()
+            .opacity(model.canPreview ? 1 : 0.4)
+        }
+        .buttonStyle(.plain)
+        .disabled(!model.canPreview)
+        .accessibilityIdentifier("feedback.form.preview")
+    }
+
+    private var topBarPreviewButton: some View {
+        Button(action: preview) {
+            Group {
+                if model.isEncodingScreenshot {
+                    ProgressView()
+                        .tint(palette.accent)
+                } else {
+                    Text(model.strings.string(for: "feedback.form.preview"))
+                }
+            }
+            .font(theme.bodyFont.weight(.semibold))
+            .foregroundStyle(palette.accent)
+            .padding(.horizontal, 12)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+            .opacity(model.canPreview ? 1 : 0.4)
+        }
+        .buttonStyle(.plain)
+        .disabled(!model.canPreview)
+        .accessibilityIdentifier("feedback.form.preview")
     }
 }

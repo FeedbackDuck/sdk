@@ -69,6 +69,15 @@ data class FeedbackDuckTypeOption(
     }
 }
 
+/** Where the form shows its Preview button. */
+enum class FeedbackDuckPreviewPlacement {
+    /** The button sits at the end of the form and scrolls with it. Nothing is pinned above the keyboard. */
+    Inline,
+
+    /** The button sits in the top bar, opposite Close. It stays visible while the user types. */
+    TopBar,
+}
+
 /** One sound source. A null sound turns that sound off. */
 sealed interface FeedbackDuckSoundSource {
     /** The quack file inside the SDK resources. */
@@ -169,6 +178,7 @@ data class FeedbackDuckConfig(
     val strings: Map<String, String> = emptyMap(),
     val theme: FeedbackDuckTheme = FeedbackDuckTheme.Default,
     val branding: Boolean = true,
+    val previewPlacement: FeedbackDuckPreviewPlacement = FeedbackDuckPreviewPlacement.Inline,
 ) {
     /** True when the target repository is public. Only [publicRepo] selects it. */
     internal val isPublic: Boolean

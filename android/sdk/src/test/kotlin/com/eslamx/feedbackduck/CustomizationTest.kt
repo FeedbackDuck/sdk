@@ -42,6 +42,16 @@ class CustomizationTest {
     }
 
     @Test
+    fun previewPlacementDefaultsToInlineAndReachesUiState() {
+        val config = FeedbackDuckConfig(appId = "demo", appName = "Demo", endpoint = TEST_ENDPOINT)
+        assertEquals(FeedbackDuckPreviewPlacement.Inline, config.previewPlacement)
+        assertEquals(FeedbackDuckPreviewPlacement.Inline, newModel(config).uiState.value.previewPlacement)
+
+        val topBar = config.copy(previewPlacement = FeedbackDuckPreviewPlacement.TopBar)
+        assertEquals(FeedbackDuckPreviewPlacement.TopBar, newModel(topBar).uiState.value.previewPlacement)
+    }
+
+    @Test
     fun typeListKeepsOrderAndDropsDuplicates() {
         assertEquals(
             listOf(FeedbackDuckTypeKind.Bug, FeedbackDuckTypeKind.Idea, FeedbackDuckTypeKind.Other),

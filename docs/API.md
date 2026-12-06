@@ -39,6 +39,7 @@ Setters: `setBubbleEnabled(Bool)`, `setShakeEnabled(Bool)`. Each setter persists
 | `shake` | `FeedbackDuckTrigger` | `.beta` | Default for the user toggle |
 | `bubbleBottomInset` | points / dp | `100` | The bubble never enters this band at the bottom (host bottom buttons) |
 | `branding` | Bool | `true` | Hides only the form footer line |
+| `previewPlacement` | `FeedbackDuckPreviewPlacement` | `.inline` | `.inline` puts Preview at the end of the form, scrolling with it. `.topBar` puts Preview in the top bar, opposite Close. Nothing is pinned above the keyboard in either mode. |
 | `theme` | `FeedbackDuckTheme` | `.default` | Section 4 |
 
 An invalid endpoint never crashes the host app. The SDK logs one clear error
@@ -365,7 +366,7 @@ Test IDs (add to section 6): `feedback.form.screenshot`, `feedback.form.screensh
 - Unit tests on both platforms: the encoder stays at or under 460800 bytes for a noisy 1600x3200 bitmap, the JPEG starts with `FF D8 FF` and has no APP1 Exif segment, a Hide mark makes its pixels black in the output, draft v1 → v2 read, the request JSON keeps the 16384 rule without the screenshot.
 
 ### 9.10 Footer
-- The Form page shows one centered line under the Preview button: the Feedback Duck mark (14 pt/dp, mono, `muted` color) and `feedback.footer.brand` "Sent with Feedback Duck" (13 pt/sp, `muted`). Not shown on Preview, Editor, or Result.
+- The Form page shows one centered line at the end of the scroll content, under the inline Preview button: the Feedback Duck mark (14 pt/dp, mono, `muted` color) and `feedback.footer.brand` "Sent with Feedback Duck" (13 pt/sp, `muted`). Not shown on Preview, Editor, or Result.
 - Mark: the Feedback Duck mono mark as an inline vector (iOS `Path` or `Shape`, Android `ImageVector`). No image files.
 - Config `branding: Bool`, default `true`. `false` hides the line.
 - Decorative for screen readers except the text (the mark has no label). Test ID `feedback.footer`.

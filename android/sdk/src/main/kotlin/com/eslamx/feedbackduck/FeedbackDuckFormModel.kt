@@ -69,6 +69,7 @@ internal data class FeedbackDuckUiState(
     val screenshotError: FeedbackFormFieldError? = null,
     val isPublicRepo: Boolean = false,
     val branding: Boolean = true,
+    val previewPlacement: FeedbackDuckPreviewPlacement = FeedbackDuckPreviewPlacement.Inline,
     val appName: String = "",
     val hasWaitingDraft: Boolean = false,
     val waitingDraftLabel: String? = null,
@@ -239,6 +240,7 @@ internal class FeedbackDuckFormModel(
             fields = fields,
             isPublicRepo = isPublic,
             branding = config.branding,
+            previewPlacement = config.previewPlacement,
             appName = config.appName,
             hasScreenshotCapture = originalCapture != null,
             isScreenshotAttached = fields.screenshot == FeedbackDuckFieldMode.Required &&

@@ -335,6 +335,7 @@ val config = FeedbackDuckConfig(
 | `shake` | FeedbackDuckTrigger | `.beta` | Controls the shake trigger: off, beta, or on. |
 | `bubbleBottomInset` | CGFloat / Dp | `100` | Keeps the snapped floating bubble above bottom host app controls. |
 | `branding` | Bool | `true` | Controls only the 'Sent with Feedback Duck' footer line inside the form. |
+| `previewPlacement` | FeedbackDuckPreviewPlacement | `.inline` | `inline`: Preview button at the end of the form, scrolls with it. `topBar`: Preview in the top bar, always visible while typing. |
 | `theme` | FeedbackDuckTheme | `.default` | Custom light and dark color tokens, card radii, and font overrides. |
 
 ## Verify
