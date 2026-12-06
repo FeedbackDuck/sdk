@@ -91,7 +91,7 @@ private extension FeedbackDuckSoundPlayer {
     func resolve(_ source: FeedbackDuckSoundSource, bundledName: String) -> URL? {
         switch source {
         case .bundled:
-            Bundle.module.url(forResource: bundledName, withExtension: "caf")
+            FeedbackDuckBundle.resources.url(forResource: bundledName, withExtension: "caf")
         case let .file(url):
             FileManager.default.fileExists(atPath: url.path) ? url : nil
         }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Resolves localized strings from `config.strings` overrides, then `Bundle.module`.
+/// Resolves localized strings from `config.strings` overrides, then the SDK resource bundle.
 struct FeedbackDuckStrings: Sendable {
     private static let missingSentinel = "__FEEDBACK_DUCK_MISSING_STRING__"
 
@@ -28,7 +28,7 @@ struct FeedbackDuckStrings: Sendable {
             if appLocalized != Self.missingSentinel {
                 template = appLocalized
             } else {
-                let bundled = Bundle.module.localizedString(
+                let bundled = FeedbackDuckBundle.resources.localizedString(
                     forKey: key,
                     value: Self.missingSentinel,
                     table: nil
