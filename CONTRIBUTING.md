@@ -13,7 +13,9 @@ Open an issue before you start a large change. This keeps the work aligned.
 3. Fork the repository.
 4. Make the change on a branch.
 5. Run `./scripts/verify.sh`. It must pass.
-6. Open a pull request.
+6. Open a pull request. GitHub Actions runs the same scripts.
+
+CI runs each wrapper script on its own runner. Linux jobs skip the iOS example build with `SKIP_IOS_BUILD=true`. macOS jobs skip the Android example build with `SKIP_ANDROID_BUILD=true`. Local runs need no flags.
 
 Keep changes small. One change per pull request.
 
