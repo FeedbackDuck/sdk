@@ -43,6 +43,7 @@ class FeedbackDuckPlugin : FlutterPlugin, FeedbackDuckHostApi, ActivityAware {
     private var stateScope: CoroutineScope? = null
     private var stateJob: Job? = null
     private var shouldAttachOverlay: Boolean = false
+    private var didAttachOverlay: Boolean = false
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         applicationContext = binding.applicationContext
@@ -76,11 +77,15 @@ class FeedbackDuckPlugin : FlutterPlugin, FeedbackDuckHostApi, ActivityAware {
         activity = binding.activity
         if (shouldAttachOverlay) {
             FeedbackDuck.attachOverlay(binding.activity)
+            didAttachOverlay = true
         }
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
-        activity?.let { FeedbackDuck.detachOverlay(it) }
+        if (didAttachOverlay) {
+            activity?.let { FeedbackDuck.detachOverlay(it) }
+            didAttachOverlay = false
+        }
         activity = null
     }
 
@@ -88,11 +93,15 @@ class FeedbackDuckPlugin : FlutterPlugin, FeedbackDuckHostApi, ActivityAware {
         activity = binding.activity
         if (shouldAttachOverlay) {
             FeedbackDuck.attachOverlay(binding.activity)
+            didAttachOverlay = true
         }
     }
 
     override fun onDetachedFromActivity() {
-        activity?.let { FeedbackDuck.detachOverlay(it) }
+        if (didAttachOverlay) {
+            activity?.let { FeedbackDuck.detachOverlay(it) }
+            didAttachOverlay = false
+        }
         activity = null
     }
 
@@ -103,9 +112,13 @@ class FeedbackDuckPlugin : FlutterPlugin, FeedbackDuckHostApi, ActivityAware {
         FeedbackDuck.configure(context, nativeConfig)
         shouldAttachOverlay = attachOverlay
         if (attachOverlay) {
-            activity?.let { FeedbackDuck.attachOverlay(it) }
-        } else {
+            activity?.let {
+                FeedbackDuck.attachOverlay(it)
+                didAttachOverlay = true
+            }
+        } else if (didAttachOverlay) {
             activity?.let { FeedbackDuck.detachOverlay(it) }
+            didAttachOverlay = false
         }
         return FeedbackDuck.state.value.toWire()
     }
@@ -128,12 +141,16 @@ class FeedbackDuckPlugin : FlutterPlugin, FeedbackDuckHostApi, ActivityAware {
 
     override fun attachOverlay() {
         shouldAttachOverlay = true
-        activity?.let { FeedbackDuck.attachOverlay(it) }
+        activity?.let {
+            FeedbackDuck.attachOverlay(it)
+            didAttachOverlay = true
+        }
     }
 
     override fun detachOverlay() {
         shouldAttachOverlay = false
         activity?.let { FeedbackDuck.detachOverlay(it) }
+        didAttachOverlay = false
     }
 
     override fun getState(): WireState = FeedbackDuck.state.value.toWire()
@@ -179,15 +196,20 @@ class FeedbackDuckPlugin : FlutterPlugin, FeedbackDuckHostApi, ActivityAware {
                 if (cachedUri != null) {
                     FeedbackDuckSoundSource.UriSource(cachedUri)
                 } else {
-                    FeedbackDuckSoundSource.UriSource(Uri.fromFile(File(context.cacheDir, "missing/$path")))
+                    val missingDir = File(context.cacheDir, "missing")
+                    val safeName = sanitizeAssetFileName(path)
+                    FeedbackDuckSoundSource.UriSource(Uri.fromFile(File(missingDir, safeName)))
                 }
             }
         }
     }
 
+    private fun sanitizeAssetFileName(path: String): String =
+        path.replace('/', '_').replace('\\', '_').replace("..", "_")
+
     private fun cacheFlutterAssetToUri(context: Context, assetPath: String): Uri? {
         return try {
-            val safeName = assetPath.replace('/', '_')
+            val safeName = sanitizeAssetFileName(assetPath)
             val outDir = File(context.cacheDir, "feedback_duck_sounds")
             if (!outDir.exists()) {
                 outDir.mkdirs()

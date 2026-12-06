@@ -1,6 +1,7 @@
 @preconcurrency import Flutter
 import Foundation
 import Observation
+import os
 import SwiftUI
 import UIKit
 
@@ -8,6 +9,7 @@ import UIKit
 public final class FeedbackDuckPlugin: NSObject, FlutterPlugin, FeedbackDuckHostApi, @unchecked Sendable {
     private let registrar: FlutterPluginRegistrar
     private var stateBridge: FeedbackDuckStateBridge?
+    private var didAttachOverlay = false
 
     init(registrar: FlutterPluginRegistrar) {
         self.registrar = registrar
@@ -28,9 +30,13 @@ public final class FeedbackDuckPlugin: NSObject, FlutterPlugin, FeedbackDuckHost
 
     public func detachFromEngine(for registrar: FlutterPluginRegistrar) {
         nonisolated(unsafe) let registrarRef = registrar
-        MainActor.assumeIsolated {
+        onMainActor {
             stateBridge?.stop()
             stateBridge = nil
+            if didAttachOverlay {
+                FeedbackDuck.detachOverlay()
+                didAttachOverlay = false
+            }
             FeedbackDuckHostApiSetup.setUp(binaryMessenger: registrarRef.messenger(), api: nil)
         }
     }
@@ -41,8 +47,10 @@ public final class FeedbackDuckPlugin: NSObject, FlutterPlugin, FeedbackDuckHost
             FeedbackDuck.configure(nativeConfig)
             if attachOverlay {
                 FeedbackDuck.attachOverlay()
-            } else {
+                didAttachOverlay = true
+            } else if didAttachOverlay {
                 FeedbackDuck.detachOverlay()
+                didAttachOverlay = false
             }
             let snapshot = FeedbackDuckStateBridge.snapshot()
             stateBridge?.publishCurrentState()
@@ -77,12 +85,14 @@ public final class FeedbackDuckPlugin: NSObject, FlutterPlugin, FeedbackDuckHost
     func attachOverlay() throws {
         onMainActor {
             FeedbackDuck.attachOverlay()
+            didAttachOverlay = true
         }
     }
 
     func detachOverlay() throws {
         onMainActor {
             FeedbackDuck.detachOverlay()
+            didAttachOverlay = false
         }
     }
 
@@ -253,8 +263,10 @@ private func onMainActor<T: Sendable>(_ work: @MainActor () -> T) -> T {
 @MainActor
 private final class FeedbackDuckStateBridge {
     private let flutterApi: FeedbackDuckFlutterApi
+    private let activeLock = OSAllocatedUnfairLock(initialState: true)
     private var isActive = true
     private var lastSentState: WireState?
+    private var publishTask: Task<Void, Never>?
 
     init(flutterApi: FeedbackDuckFlutterApi) {
         self.flutterApi = flutterApi
@@ -265,31 +277,37 @@ private final class FeedbackDuckStateBridge {
     }
 
     func stop() {
+        activeLock.withLock { $0 = false }
         isActive = false
+        publishTask?.cancel()
+        publishTask = nil
     }
 
     func publishCurrentState() {
+        guard isActive else { return }
         let current = Self.snapshot()
         guard current != lastSentState else { return }
         lastSentState = current
-        Task { @MainActor [weak self] in
-            guard let self, isActive else { return }
+        publishTask?.cancel()
+        publishTask = Task { @MainActor [weak self] in
+            guard let self, isActive, !Task.isCancelled else { return }
             try? await flutterApi.onStateChanged(state: current)
         }
     }
 
     private func observeNext() {
-        guard isActive else { return }
+        guard isActive, activeLock.withLock({ $0 }) else { return }
         withObservationTracking {
             _ = FeedbackDuck.state.bubbleEnabled
             _ = FeedbackDuck.state.shakeEnabled
             _ = FeedbackDuck.state.hasWaitingDraft
             _ = FeedbackDuck.state.isPresented
-        } onChange: { [weak self] in
+        } onChange: { [weak self, activeLock] in
+            guard activeLock.withLock({ $0 }) else { return }
             Task { @MainActor [weak self] in
-                guard let self, isActive else { return }
-                publishCurrentState()
-                observeNext()
+                guard let self, self.isActive else { return }
+                self.publishCurrentState()
+                self.observeNext()
             }
         }
     }
