@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Package visibility for on-device speech recognition on Android 11+. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
+    <application>
+        <activity
+            android:name="com.eslamx.feedbackduck.FeedbackDuckActivity"
+            android:exported="false"
+            android:theme="@style/Theme.FeedbackDuck"
+            android:windowSoftInputMode="adjustResize" />
+    </application>
+</manifest>
