@@ -1,7 +1,7 @@
 appId: ${APP_ID}
 ---
-# Fresh install per CI job, so no clearState (an app reinstall on iOS).
-- launchApp
+- launchApp:
+    clearState: true
 - assertVisible: "Feedback Duck Example"
 - assertVisible:
     id: "feedback.bubble"
