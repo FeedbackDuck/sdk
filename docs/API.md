@@ -152,7 +152,7 @@ Presentation:
 
 | Page | Content | Primary button | Other |
 | :--- | :--- | :--- | :--- |
-| Form | Back/close icon top start. Title "Send feedback". Lead. Waiting-draft panel (only when a draft exists). Segmented Bug / Idea / Other. Title (optional). What happened? (multiline). Email (optional) unless `publicRepo`. Inline validation hint under the failing field | Preview (disabled while message is empty after trim) | |
+| Form | Back/close icon top start. Title "Send feedback". Lead. Waiting-draft panel (only when a draft exists). Segmented Bug / Idea / Other. Title (optional). What happened? (multiline, optional voice mic). Email (optional) unless `publicRepo`. Optional screenshot row. Inline validation hint under the failing field | Preview (disabled until message is filled or a voice note is attached) | |
 | Preview | Title "Preview". Lead. Panel 1: type label (small caps), title, message, email. Panel 2 "Also sent": Phone system, App version (`appVersion (build)`), Language. Note line (private) or public warning (`publicRepo`). Public repos with a slug also show the own-account GitHub link. | Send (shows progress, disabled while sending) | Back |
 | Result | Icon in an inset square, title, body. One per result kind (section 5) | Done (closes) | Secondary per section 5 |
 
@@ -433,8 +433,8 @@ Behavior spec for voice recording and on-device dictation.
 - `message` may be empty only when `audio` is attached. Server responses are unchanged.
 - New config option `fields.voice`: `off | optional`, default `off`. Same name on iOS and Android.
 
-### 10.2 UI behavior spec (later UI slices)
-- **a. Mic button visibility:** Show a mic button next to the message field only when `fields.voice == optional` and `publicRepo` is unset.
+### 10.2 UI behavior spec
+- **a. Mic button visibility:** Show a mic button next to the message field only when `fields.voice == optional` and `publicRepo` is unset. On Android, the host app manifest must also declare `RECORD_AUDIO`, or the mic stays hidden.
 - **b. Permissions:** Tapping the mic requests microphone permission on first use only. On iOS, it also requests speech permission. If permission is denied, show `feedback.form.voice.permission_denied` inline. Typing still works.
 - **c. Recording and live transcription:** During recording, the mic becomes a stop button with a live `M:SS` timer. Recording stops automatically at `2:00` with a soft haptic. Live partial transcripts appear in the message field when on-device transcription is available. iOS 26+ uses `SpeechAnalyzer` and `SpeechTranscriber`. Android API 33+ uses on-device `SpeechRecognizer` fed from an `AudioRecord` stream via `EXTRA_AUDIO_SOURCE`. Otherwise, record audio only.
 - **d. Single capture guarantee:** One recording produces both the transcript and the AAC `.m4a` file. Transcription never leaves the device.
@@ -469,4 +469,4 @@ SDK v3.0.0 is a clean breaking release with no aliases or fallback shims.
 | Dictation flag in `report` | Not present | Optional `"dictated": true` boolean in `report` JSON |
 | Empty message rule | Always rejected | Allowed only when `audio` is attached |
 | Android `FeedbackTransport` | `post(url: String, body: String, ...)` | Multipart byte payload and `Content-Type` header |
-| Draft file `schemaVersion` | `2` (legacy `screenshot` in report) | `3` (stores attachments outside `report`; reads v1, v2, v3) |
+| Draft file `schemaVersion` | `2` (legacy `screenshot` in report) | `3` (stores attachments outside `report`, reads v1, v2, v3) |
