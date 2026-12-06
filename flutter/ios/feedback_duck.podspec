@@ -13,7 +13,7 @@ Flutter plugin bridging to the native Feedback Duck iOS SDK (SwiftUI form, scree
   s.author           = { 'Eslam Hamouda' => 'https://github.com/FeedbackDuck' }
   s.source           = { :path => '.' }
 
-  s.source_files = 'feedback_duck/Sources/feedback_duck/**/*.swift', 'PodspecSupport/**/*.swift'
+  s.source_files = 'feedback_duck/Sources/feedback_duck/**/*.swift'
   s.dependency 'Flutter'
   s.platform = :ios, '17.0'
   s.swift_version = '6.0'
@@ -24,7 +24,7 @@ Flutter plugin bridging to the native Feedback Duck iOS SDK (SwiftUI form, scree
     'feedback_duck_privacy' => [
       'feedback_duck/Sources/feedback_duck/Vendor/Resources/PrivacyInfo.xcprivacy'
     ],
-    'feedback_duck_resources' => [
+    'FeedbackDuckResources' => [
       'feedback_duck/Sources/feedback_duck/Vendor/Resources/Localizable.xcstrings',
       'feedback_duck/Sources/feedback_duck/Vendor/Resources/quack-open.caf',
       'feedback_duck/Sources/feedback_duck/Vendor/Resources/quack-sent.caf'
