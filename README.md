@@ -81,6 +81,21 @@ Consumer requirements (from the SDK build files):
 
 Maven Central coordinates come later.
 
+### Flutter
+
+Add `feedback_duck` from Git in `pubspec.yaml`:
+
+```yaml
+dependencies:
+  feedback_duck:
+    git:
+      url: https://github.com/FeedbackDuck/sdk
+      path: flutter
+      ref: v3.1.0
+```
+
+Read `flutter/README.md` for iOS 17, Android minSdk 26, and permission setup.
+
 ## Migrating from a vendored copy
 
 The Gradle module is now `:sdk`. It was `:feedbackduck`.
