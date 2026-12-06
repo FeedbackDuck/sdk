@@ -91,7 +91,7 @@ jobs:
         working-directory: react-native
         run: npm ci --no-audit --no-fund
 
-      - name: Build React Native Android debug APK (x86_64)
+      - name: Build React Native Android release APK (x86_64)
         if: matrix.wrapper == 'react-native' && matrix.platform == 'android'
         working-directory: react-native/example
         run: |
@@ -116,7 +116,7 @@ jobs:
               GRADLE_ARGS+=(--init-script "$INIT_SCRIPT")
             fi
           fi
-          ./gradlew "${GRADLE_ARGS[@]}" assembleDebug -PreactNativeArchitectures=x86_64
+          ./gradlew "${GRADLE_ARGS[@]}" assembleRelease -PreactNativeArchitectures=x86_64
 
       - name: Build React Native iOS simulator app
         if: matrix.wrapper == 'react-native' && matrix.platform == 'ios'
@@ -143,7 +143,7 @@ jobs:
           xcodebuild build \
             -workspace "$WORKSPACE" \
             -scheme "$SCHEME" \
-            -configuration Debug \
+            -configuration Release \
             -sdk iphonesimulator \
             -destination "generic/platform=iOS Simulator" \
             -derivedDataPath build \
@@ -208,7 +208,7 @@ jobs:
           pattern = (
               "flutter/example/build/ios/iphonesimulator/*.app"
               if wrapper == "flutter"
-              else "react-native/example/ios/build/Build/Products/Debug-iphonesimulator/*.app"
+              else "react-native/example/ios/build/Build/Products/Release-iphonesimulator/*.app"
           )
           apps = sorted(glob.glob(pattern))
           if not apps:
@@ -223,34 +223,7 @@ jobs:
         if: matrix.platform == 'ios'
         run: |
           FLOW="$([ "${{ matrix.wrapper }}" = "flutter" ] && echo flutter/example/.maestro/smoke.yaml || echo react-native/example/.maestro/smoke.yaml)"
-          python3 - "$FLOW" <<'PY'
-          import os
-          import signal
-          import subprocess
-          import sys
-
-          flow = sys.argv[1]
-          command = [
-              "maestro", "test",
-              "--device", os.environ["SIM_UDID"],
-              "-e", f"APP_ID={os.environ['APP_ID']}",
-              flow,
-          ]
-          process = subprocess.Popen(command, start_new_session=True)
-          try:
-              sys.exit(process.wait(timeout=180))
-          except subprocess.TimeoutExpired:
-              sys.stderr.write(f"ERROR: Maestro timed out after 180s: {' '.join(command)}\n")
-              try:
-                  os.killpg(process.pid, signal.SIGTERM)
-                  process.wait(timeout=5)
-              except Exception:
-                  try:
-                      os.killpg(process.pid, signal.SIGKILL)
-                  except Exception:
-                      pass
-              sys.exit(124)
-          PY
+          python3 .github/scripts/maestro-run.py "$FLOW" "$SIM_UDID"
 
       - name: Run Maestro smoke flow (Android)
         if: matrix.platform == 'android'
@@ -261,64 +234,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-boot-timeout: 900
-          script: |
-            set -euo pipefail
-            FLOW="$([ "${{ matrix.wrapper }}" = "flutter" ] && echo flutter/example/.maestro/smoke.yaml || echo react-native/example/.maestro/smoke.yaml)"
-            APK="$([ "${{ matrix.wrapper }}" = "flutter" ] && echo flutter/example/build/app/outputs/flutter-apk/app-debug.apk || echo react-native/example/android/app/build/outputs/apk/debug/app-debug.apk)"
-            mkdir -p "$GITHUB_WORKSPACE/artifacts"
-
-            if [ "${{ matrix.wrapper }}" = "react-native" ]; then
-              (
-                cd react-native/example
-                CI=1 npx expo start --port 8081 --localhost \
-                  > "$GITHUB_WORKSPACE/artifacts/metro.log" 2>&1 &
-              )
-              for _ in $(seq 1 60); do
-                if curl -fsS http://localhost:8081/status > /dev/null; then
-                  break
-                fi
-                sleep 2
-              done
-              curl -fsS http://localhost:8081/status
-              adb reverse tcp:8081 tcp:8081
-            fi
-
-            adb install -r "$APK"
-            set +e
-            python3 - "$FLOW" <<'PY'
-            import os
-            import signal
-            import subprocess
-            import sys
-
-            flow = sys.argv[1]
-            command = [
-                "maestro", "test",
-                "-e", f"APP_ID={os.environ['APP_ID']}",
-                flow,
-            ]
-            process = subprocess.Popen(command, start_new_session=True)
-            try:
-                sys.exit(process.wait(timeout=180))
-            except subprocess.TimeoutExpired:
-                sys.stderr.write(f"ERROR: Maestro timed out after 180s: {' '.join(command)}\n")
-                try:
-                    os.killpg(process.pid, signal.SIGTERM)
-                    process.wait(timeout=5)
-                except Exception:
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except Exception:
-                        pass
-                sys.exit(124)
-            PY
-            status=$?
-            set -e
-            if [ "$status" -ne 0 ]; then
-              adb exec-out screencap -p > "$GITHUB_WORKSPACE/artifacts/android-device.png" || true
-              adb logcat -d > "$GITHUB_WORKSPACE/artifacts/logcat.txt" || true
-            fi
-            exit "$status"
+          script: bash .github/scripts/android-smoke.sh ${{ matrix.wrapper }}
 
       - name: Capture iOS simulator screenshot
         if: failure() && matrix.platform == 'ios'
