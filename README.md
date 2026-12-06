@@ -42,7 +42,7 @@ Run `./scripts/sync-skill.sh` before each release to update it.
 
 ### iOS (Swift Package Manager)
 
-Add the package by URL in Xcode. Use the package from version `2.1.0`.
+Add the package by URL in Xcode. Use the package from version `3.0.0`.
 
 ```
 https://github.com/FeedbackDuck/sdk
@@ -50,11 +50,11 @@ https://github.com/FeedbackDuck/sdk
 
 ### Android (Gradle composite build)
 
-Add the SDK as a git submodule and check out tag `v2.1.0`.
+Add the SDK as a git submodule and check out tag `v3.0.0`.
 
 ```bash
 git submodule add https://github.com/FeedbackDuck/sdk feedback-duck-sdk
-git -C feedback-duck-sdk checkout v2.1.0
+git -C feedback-duck-sdk checkout v3.0.0
 ```
 
 Include the build in your `settings.gradle.kts`.
@@ -67,7 +67,7 @@ Add the dependency in your module `build.gradle.kts`.
 
 ```kotlin
 dependencies {
-    implementation("com.eslamx.feedbackduck:sdk:2.1.0")
+    implementation("com.eslamx.feedbackduck:sdk:3.0.0")
 }
 ```
 
@@ -85,12 +85,12 @@ Maven Central coordinates come later.
 
 The Gradle module is now `:sdk`. It was `:feedbackduck`.
 
-- Change your dependency to `com.eslamx.feedbackduck:sdk:2.1.0`.
-- Pass `endpoint` in `FeedbackDuckConfig`. The endpoint is now required.
+- Change your dependency to `com.eslamx.feedbackduck:sdk:3.0.0`.
+- Pass your base Worker URL in `FeedbackDuckConfig.endpoint` (the SDK posts to `<endpoint>/v2/feedback`).
 
 ## Configure
 
-Pass your Worker URL. The SDK has no default endpoint.
+Pass your base Worker URL (for example `https://feedback.example.com`). The SDK posts to `<endpoint>/v2/feedback` and has no default endpoint.
 The URL must use `https` with a non-empty host. It must not have user info
 or whitespace. An invalid endpoint never crashes your app. The SDK logs one
 clear error and disables itself. Reconfigure with a valid endpoint to enable
@@ -104,7 +104,7 @@ import FeedbackDuck
 let config = FeedbackDuckConfig(
     appId: "my-app",
     appName: "My App",
-    endpoint: URL(string: "https://feedback.example.com/v1/feedback")!
+    endpoint: URL(string: "https://feedback.example.com")!
 )
 FeedbackDuck.configure(config)
 ```
@@ -122,7 +122,7 @@ ContentView()
 val config = FeedbackDuckConfig(
     appId = "my-app",
     appName = "My App",
-    endpoint = "https://feedback.example.com/v1/feedback",
+    endpoint = "https://feedback.example.com",
 )
 FeedbackDuck.configure(context, config)
 ```
@@ -143,8 +143,9 @@ The config has grouped options with the same names on iOS and Android:
 ### Fields
 
 `title`, `email`, and `screenshot` can be `off`, `optional`, or `required`.
-The message is always required. A required field blocks Preview until the
-user fills it. On a public repo the email field is always off.
+`voice` can be `off` (default) or `optional`.
+The message is always required unless a voice note is attached. A required field blocks Preview until the
+user fills it. On a public repo `email`, `screenshot`, and `voice` are always off.
 
 ```swift
 let config = FeedbackDuckConfig(
@@ -155,7 +156,8 @@ let config = FeedbackDuckConfig(
         title: .required,
         email: .off,
         screenshot: .optional,
-        markup: true
+        markup: true,
+        voice: .optional
     )
 )
 ```
@@ -164,12 +166,13 @@ let config = FeedbackDuckConfig(
 val config = FeedbackDuckConfig(
     appId = "my-app",
     appName = "My App",
-    endpoint = "https://feedback.example.com/v1/feedback",
+    endpoint = "https://feedback.example.com",
     fields = FeedbackDuckFields(
         title = FeedbackDuckFieldMode.Required,
         email = FeedbackDuckFieldMode.Off,
         screenshot = FeedbackDuckFieldMode.Optional,
         markup = true,
+        voice = FeedbackDuckVoiceMode.Optional,
     ),
 )
 ```
@@ -251,12 +254,21 @@ publicRepo: FeedbackDuckPublicRepo(slug: "my-org/my-app")
 publicRepo = FeedbackDuckPublicRepo("my-org/my-app"),
 ```
 
-## Screenshots and privacy
+## Screenshots, voice notes, and privacy
 
 The screenshot field is on by default. When it is not off, add **Photos**
 (optional, user-initiated) to your App Store privacy form and your Play Data
-safety form. State on your privacy page that Feedback Duck stores attached
-screenshots in Cloudflare R2 for 180 days.
+safety form.
+
+When `fields.voice` is `optional`, add `NSMicrophoneUsageDescription` and
+`NSSpeechRecognitionUsageDescription` to iOS `Info.plist`, and declare
+`android.permission.RECORD_AUDIO` in your Android app manifest. Add Apple
+**Audio Data** and Google Play **Voice or sound recordings** (optional,
+user-initiated, app functionality, not linked, no tracking). On-device
+transcription alone adds no store privacy label.
+
+State on your privacy page that Feedback Duck stores attached screenshots and
+voice notes in Cloudflare R2 for 180 days.
 
 ## Brand
 

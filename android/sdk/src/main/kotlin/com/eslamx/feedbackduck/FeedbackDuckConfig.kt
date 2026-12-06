@@ -23,12 +23,19 @@ enum class FeedbackDuckFieldMode {
     Required,
 }
 
-/** Visibility rules for the optional form fields. The message is always required. */
+/** Controls whether optional voice notes are off or optional. */
+enum class FeedbackDuckVoiceMode {
+    Off,
+    Optional,
+}
+
+/** Visibility rules for the optional form fields. */
 data class FeedbackDuckFields(
     val title: FeedbackDuckFieldMode = FeedbackDuckFieldMode.Optional,
     val email: FeedbackDuckFieldMode = FeedbackDuckFieldMode.Optional,
     val screenshot: FeedbackDuckFieldMode = FeedbackDuckFieldMode.Optional,
     val markup: Boolean = true,
+    val voice: FeedbackDuckVoiceMode = FeedbackDuckVoiceMode.Off,
 )
 
 /** The wire feedback kinds. The server still receives `bug`, `idea`, or `other`. */
@@ -184,13 +191,14 @@ data class FeedbackDuckConfig(
     internal val isPublic: Boolean
         get() = publicRepo != null
 
-    /** The field modes after the public-repo policy. Public repos hide email and screenshots. */
+    /** The field modes after the public-repo policy. Public repos hide email, screenshots, and voice. */
     internal val effectiveFields: FeedbackDuckFields
         get() = if (isPublic) {
             fields.copy(
                 email = FeedbackDuckFieldMode.Off,
                 screenshot = FeedbackDuckFieldMode.Off,
                 markup = false,
+                voice = FeedbackDuckVoiceMode.Off,
             )
         } else {
             fields

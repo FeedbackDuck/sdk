@@ -103,7 +103,8 @@ struct ScreenshotEditorAndPreviewTests {
         model.isScreenshotAttached = true
 
         #expect(await model.validateAndPreparePreview())
-        let sentBase64 = try #require(model.preparedReport?.screenshot)
+        let sentData = try #require(model.preparedReport?.screenshotData)
+        let sentBase64 = sentData.base64EncodedString()
         let preview = try #require(model.previewData)
         #expect(!preview.exactJSON.contains("screenshot"))
         #expect(!preview.exactJSON.contains(sentBase64))
@@ -116,7 +117,7 @@ struct ScreenshotEditorAndPreviewTests {
         #expect(model.hasScreenshotRow)
         #expect(model.isScreenshotAttached)
         #expect(model.screenshotMarks.isEmpty)
-        #expect(model.attachedScreenshotData == Data(base64Encoded: sentBase64))
+        #expect(model.attachedScreenshotData == sentData)
 
         model.openEditor()
         #expect(model.path == [.editor])

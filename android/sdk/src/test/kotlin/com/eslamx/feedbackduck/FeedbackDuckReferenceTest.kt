@@ -43,7 +43,7 @@ class FeedbackDuckReferenceTest {
     fun payloadCarriesEveryContractField() {
         val json = report(title = "Sync fails", email = "user@example.com").toJson()
         assertTrue(json.startsWith("{"))
-        assertTrue(json.contains("\"v\":1"))
+        assertTrue(json.contains("\"v\":2"))
         assertTrue(json.contains("\"appId\":\"demo-android\""))
         assertTrue(json.contains("\"type\":\"bug\""))
         assertTrue(json.contains("\"platform\":\"android\""))
@@ -178,7 +178,7 @@ class FeedbackDuckReferenceTest {
     fun sendMapsThrownExceptionsToRetry() = runBlocking {
         val failures = listOf(IOException("offline"), SecurityException("permission"), IllegalArgumentException("bad"))
         for (failure in failures) {
-            val result = FeedbackDuckClient(FeedbackTransport { _, _ -> throw failure }, endpoint = TEST_ENDPOINT).send(report())
+            val result = FeedbackDuckClient(FeedbackTransport { _ -> throw failure }, endpoint = TEST_ENDPOINT).send(report())
             assertEquals(FeedbackDuckResult.Retry(null), result)
         }
     }
@@ -187,11 +187,11 @@ class FeedbackDuckReferenceTest {
     fun sendRejectsAnOversizedBodyBeforeTheTransport() = runBlocking {
         var calls = 0
         val client = FeedbackDuckClient(
-            FeedbackTransport { _, _ ->
+            FeedbackTransport { _ ->
                 calls += 1
                 FeedbackHttpResponse(201, "{\"ok\":true}")
             },
-        endpoint = TEST_ENDPOINT,
+            endpoint = TEST_ENDPOINT,
         )
         val result = client.send(report(message = "\uD83D\uDE00".repeat(5000)))
         assertEquals(FeedbackDuckResult.TooLarge, result)
@@ -212,19 +212,24 @@ class FeedbackDuckReferenceTest {
     }
 
     @Test
-    fun previewExactTextOmitsIdentifiersAndScreenshotBase64() {
-        val dummyScreenshot = Base64.getEncoder().encodeToString(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()))
+    fun previewExactTextOmitsIdentifiersAndMediaBytes() {
+        val dummyScreenshotBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
+        val dummyScreenshotB64 = Base64.getEncoder().encodeToString(dummyScreenshotBytes)
         val preview = report(title = "Sync fails", email = "user@example.com")
-            .copy(screenshot = dummyScreenshot)
+            .copy(
+                screenshotBytes = dummyScreenshotBytes,
+                voiceNote = VoiceNote(byteArrayOf(1, 2, 3), durationMs = 2_000, dictated = false),
+            )
             .preview(isPublicRepo = false)
         assertTrue(preview.rows.any { it.field == FeedbackDuckPreviewField.EMAIL })
-        assertFalse(preview.rows.any { it.value.contains(dummyScreenshot) })
+        assertFalse(preview.rows.any { it.value.contains(dummyScreenshotB64) })
         assertTrue(preview.exactJson.contains("\"message\""))
         assertTrue(preview.exactJson.contains("user@example.com"))
         assertFalse(preview.exactJson.contains("installId"))
         assertFalse(preview.exactJson.contains("reportId"))
         assertFalse(preview.exactJson.contains("screenshot"))
-        assertFalse(preview.exactJson.contains(dummyScreenshot))
+        assertFalse(preview.exactJson.contains("voiceNote"))
+        assertFalse(preview.exactJson.contains(dummyScreenshotB64))
         assertTrue(preview.exactJson.contains("\n  \"appId\": "))
     }
 
@@ -302,7 +307,7 @@ class FeedbackDuckReferenceTest {
     @Test
     fun newerSchemaVersionReturnsUnknownIsNotQuarantinedAndRefusesWrites() {
         val (store, directory) = tempStore()
-        val futureJson = "{\"schemaVersion\":3,\"installId\":\"kM3nQ7pR2sT8vW1xY4zA6B\"}"
+        val futureJson = "{\"schemaVersion\":4,\"installId\":\"kM3nQ7pR2sT8vW1xY4zA6B\"}"
         val file = File(directory, FeedbackDuckDraftStore.DRAFT_FILE)
         file.writeText(futureJson, Charsets.UTF_8)
 
@@ -318,9 +323,11 @@ class FeedbackDuckReferenceTest {
     }
 
     @Test
-    fun draftV1MigratesAndReadsIntoV2WithOptionalScreenshot() {
+    fun draftV1AndV2MigrateIntoV3WithScreenshotAndVoiceNote() {
         val (store, directory) = tempStore()
         val v1Report = report(title = "From v1")
+        val file = File(directory, FeedbackDuckDraftStore.DRAFT_FILE)
+
         val v1Json = FeedbackJson.stringify(
             JsonValue.ObjectValue(
                 linkedMapOf(
@@ -337,55 +344,111 @@ class FeedbackDuckReferenceTest {
                 ),
             ),
         )
-        val file = File(directory, FeedbackDuckDraftStore.DRAFT_FILE)
         file.writeText(v1Json, Charsets.UTF_8)
 
         val loadedV1 = store.load() as FeedbackDuckDraftLoad.Found
         assertEquals(v1Report, loadedV1.draft.report)
-        assertNull(loadedV1.draft.report.screenshot)
+        assertNull(loadedV1.draft.report.screenshotBytes)
+        assertNull(loadedV1.draft.report.voiceNote)
 
-        val screenshotB64 = Base64.getEncoder().encodeToString(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()))
-        val v2Report = v1Report.copy(screenshot = screenshotB64)
-        assertEquals(SaveResult.Saved, store.save(FeedbackDuckDraft(report = v2Report, createdAtMillis = 2000L)))
+        // Legacy v2 file storing base64 screenshot inside draft.report
+        val screenshotRaw = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
+        val screenshotB64 = Base64.getEncoder().encodeToString(screenshotRaw)
+        val v2ReportMap = LinkedHashMap(FeedbackJson.reportValue(v1Report).values).apply {
+            this["v"] = JsonValue.IntValue(1L)
+            this["screenshot"] = JsonValue.TextValue(screenshotB64)
+        }
+        val v2Json = FeedbackJson.stringify(
+            JsonValue.ObjectValue(
+                linkedMapOf(
+                    "schemaVersion" to JsonValue.IntValue(2L),
+                    "installId" to JsonValue.TextValue(v1Report.installId),
+                    "draft" to JsonValue.ObjectValue(
+                        linkedMapOf(
+                            "createdAtMillis" to JsonValue.IntValue(1500L),
+                            "attemptCount" to JsonValue.IntValue(1L),
+                            "lastResultRetryable" to JsonValue.BoolValue(true),
+                            "report" to JsonValue.ObjectValue(v2ReportMap),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        file.writeText(v2Json, Charsets.UTF_8)
+        val loadedV2 = FeedbackDuckDraftStore(directory).load() as FeedbackDuckDraftLoad.Found
+        assertTrue(screenshotRaw.contentEquals(loadedV2.draft.report.screenshotBytes!!))
+
+        // Save v3 with screenshot + voiceNote
+        val voice = VoiceNote(
+            m4aBytes = byteArrayOf(0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70),
+            durationMs = 4200,
+            dictated = true,
+        )
+        val v3Report = v1Report.copy(
+            screenshotBytes = screenshotRaw,
+            voiceNote = voice,
+            dictated = true,
+        )
+        assertEquals(SaveResult.Saved, store.save(FeedbackDuckDraft(report = v3Report, createdAtMillis = 2000L)))
 
         val savedText = file.readText(Charsets.UTF_8)
-        assertTrue(savedText.contains("\"schemaVersion\":2"))
-        val loadedV2 = FeedbackDuckDraftStore(directory).load() as FeedbackDuckDraftLoad.Found
-        assertEquals(screenshotB64, loadedV2.draft.report.screenshot)
+        assertTrue(savedText.contains("\"schemaVersion\":3"))
+        val savedRoot = FeedbackJson.parseObject(savedText)!!
+        val savedDraftObj = FeedbackJson.objectField(savedRoot, "draft")!!
+        val savedReportObj = FeedbackJson.objectField(savedDraftObj, "report")!!
+        assertNull(FeedbackJson.objectField(savedReportObj, "screenshot"))
+
+        val loadedV3 = FeedbackDuckDraftStore(directory).load() as FeedbackDuckDraftLoad.Found
+        assertTrue(screenshotRaw.contentEquals(loadedV3.draft.report.screenshotBytes!!))
+        assertEquals(voice, loadedV3.draft.report.voiceNote)
+        assertEquals(true, loadedV3.draft.report.dictated)
     }
 
     @Test
-    fun requestJsonKeeps16384RuleWithoutScreenshotAndStripsOnPublicRepo() {
-        val dummyScreenshot = Base64.getEncoder().encodeToString(ByteArray(400_000) { 0x11 })
-        val validWithScreenshot = report(message = "a".repeat(5000)).copy(screenshot = dummyScreenshot)
-        assertNull(validWithScreenshot.validationProblem(isPublicRepo = false))
-        assertTrue(validWithScreenshot.bodySizeBytesWithoutScreenshot() <= FeedbackLimits.MAX_BODY_BYTES)
-        assertTrue(validWithScreenshot.bodySizeBytes() > FeedbackLimits.MAX_BODY_BYTES)
-        assertTrue(validWithScreenshot.toJson().contains("\"screenshot\":\""))
+    fun requestJsonKeeps16384RuleWithoutMediaAndStripsOnPublicRepo() {
+        val dummyScreenshot = ByteArray(400_000) { 0x11 }
+        val dummyVoice = VoiceNote(ByteArray(300_000) { 0x22 }, durationMs = 5_000, dictated = true)
+        val validWithMedia = report(message = "a".repeat(5000)).copy(
+            dictated = true,
+            screenshotBytes = dummyScreenshot,
+            voiceNote = dummyVoice,
+        )
+        assertNull(validWithMedia.validationProblem(isPublicRepo = false))
+        assertTrue(validWithMedia.bodySizeBytes() <= FeedbackLimits.MAX_BODY_BYTES)
+        assertFalse(validWithMedia.toJson().contains("\"screenshot\""))
+        assertTrue(validWithMedia.toJson().contains("\"dictated\":true"))
 
-        val publicReport = validWithScreenshot.forRepo(isPublicRepo = true)
-        assertNull(publicReport.screenshot)
+        val publicReport = validWithMedia.forRepo(isPublicRepo = true)
+        assertNull(publicReport.screenshotBytes)
+        assertNull(publicReport.voiceNote)
+        assertNull(publicReport.dictated)
         assertFalse(publicReport.toJson().contains("\"screenshot\""))
+        assertFalse(publicReport.toJson().contains("\"dictated\""))
     }
 
     @Test
-    fun clientUses30sTimeoutWithScreenshotAnd8sWithout() = runBlocking {
+    fun clientUses30sTimeoutWithMediaAnd8sWithout() = runBlocking {
         val recordedTimeouts = mutableListOf<Int>()
-        val transport = object : FeedbackTransport {
-            override suspend fun post(url: String, body: String): FeedbackHttpResponse =
-                post(url, body, UrlConnectionTransport.DEFAULT_TIMEOUT_MILLIS)
-
-            override suspend fun post(url: String, body: String, timeoutMillis: Int): FeedbackHttpResponse {
-                recordedTimeouts += timeoutMillis
-                return FeedbackHttpResponse(201, "{}")
-            }
+        val recordedUrls = mutableListOf<String>()
+        val transport = FeedbackTransport { request ->
+            recordedTimeouts += request.timeoutMillis
+            recordedUrls += request.url
+            FeedbackHttpResponse(201, "{}")
         }
         val client = FeedbackDuckClient(transport, endpoint = TEST_ENDPOINT)
         client.send(report())
-        val dummyScreenshot = Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3, 4))
-        client.send(report().copy(screenshot = dummyScreenshot))
+        client.send(report().copy(screenshotBytes = byteArrayOf(1, 2, 3, 4)))
+        client.send(report().copy(voiceNote = VoiceNote(byteArrayOf(5, 6, 7), durationMs = 1_500, dictated = false)))
 
-        assertEquals(listOf(8_000, 30_000), recordedTimeouts)
+        assertEquals(listOf(8_000, 30_000, 30_000), recordedTimeouts)
+        assertEquals(
+            listOf(
+                "https://feedback.example.com/v2/feedback",
+                "https://feedback.example.com/v2/feedback",
+                "https://feedback.example.com/v2/feedback",
+            ),
+            recordedUrls,
+        )
     }
 
     @Test

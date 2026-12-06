@@ -48,13 +48,14 @@ struct ReviewFixesTests {
         #expect(transport.recordedRequests().count == 2)
     }
 
-    @Test("Rejected field maps to field hint on Edit for title, email, and message only")
+    @Test("Rejected field maps to field hint on Edit for title, email, message, and audio")
     func rejectedFieldHintMapping() async {
         let store = FeedbackDuckDraftStore(files: FeedbackDuckMemoryStore())
         let transport = FakeTransport(responses: [
             FakeTransport.http(status: 400, body: #"{"error":"invalid:title"}"#),
             FakeTransport.http(status: 400, body: #"{"error":"invalid:email"}"#),
             FakeTransport.http(status: 400, body: #"{"error":"invalid:message"}"#),
+            FakeTransport.http(status: 400, body: #"{"error":"invalid:audio"}"#),
             // swiftlint:disable:next trailing_comma
             FakeTransport.http(status: 400, body: #"{"error":"invalid:unknownField"}"#),
         ])
@@ -75,14 +76,21 @@ struct ReviewFixesTests {
             let title: String?
             let email: String?
             let message: String?
+            let voice: String?
         }
 
         let expected: [ExpectedErrors] = [
-            ExpectedErrors(title: "Check this field.", email: nil, message: nil),
-            ExpectedErrors(title: nil, email: "Check the email address.", message: nil),
-            ExpectedErrors(title: nil, email: nil, message: "Check this field."),
+            ExpectedErrors(title: "Check this field.", email: nil, message: nil, voice: nil),
+            ExpectedErrors(title: nil, email: "Check the email address.", message: nil, voice: nil),
+            ExpectedErrors(title: nil, email: nil, message: "Check this field.", voice: nil),
+            ExpectedErrors(
+                title: nil,
+                email: nil,
+                message: nil,
+                voice: "Remove the voice note and try again."
+            ),
             // swiftlint:disable:next trailing_comma
-            ExpectedErrors(title: nil, email: nil, message: nil),
+            ExpectedErrors(title: nil, email: nil, message: nil, voice: nil),
         ]
         for item in expected {
             #expect(await model.validateAndPreparePreview())
@@ -91,6 +99,7 @@ struct ReviewFixesTests {
             #expect(model.titleError == item.title)
             #expect(model.emailError == item.email)
             #expect(model.messageError == item.message)
+            #expect(model.voiceError == item.voice)
         }
     }
 

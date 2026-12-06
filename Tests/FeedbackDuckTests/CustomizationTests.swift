@@ -83,6 +83,36 @@ struct CustomizationTests {
         #expect(await model.validateAndPreparePreview())
     }
 
+    @Test("Voice mode defaults to off, supports optional, and is forced off on public repos")
+    func voiceFieldMode() throws {
+        let defaultConfig = FeedbackDuckConfig(appId: "demo", appName: "Demo", endpoint: TestSupport.endpoint)
+        #expect(defaultConfig.fields.voice == .off)
+        #expect(defaultConfig.effectiveFields.voice == .off)
+
+        let optionalConfig = FeedbackDuckConfig(
+            appId: "demo",
+            appName: "Demo",
+            endpoint: TestSupport.endpoint,
+            fields: FeedbackDuckFields(voice: .optional)
+        )
+        #expect(optionalConfig.effectiveFields.voice == .optional)
+
+        let publicConfig = FeedbackDuckConfig(
+            appId: "demo",
+            appName: "Demo",
+            endpoint: TestSupport.endpoint,
+            publicRepo: FeedbackDuckPublicRepo(slug: "FeedbackDuck/demo"),
+            fields: FeedbackDuckFields(voice: .optional)
+        )
+        #expect(publicConfig.effectiveFields.voice == .off)
+
+        let publicModel = try makeModel(
+            isPublicRepo: true,
+            fields: FeedbackDuckFields(voice: .optional)
+        )
+        #expect(publicModel.fields.voice == .off)
+    }
+
     @Test("Required screenshot blocks Preview until attached")
     func requiredScreenshotGating() throws {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { context in
@@ -132,6 +162,7 @@ struct CustomizationTests {
     }
 
     private func makeModel(
+        isPublicRepo: Bool = false,
         fields: FeedbackDuckFields = .default,
         capturedScreenshot: UIImage? = nil,
         previewPlacement: FeedbackDuckPreviewPlacement = .inline
@@ -146,7 +177,7 @@ struct CustomizationTests {
         )
         return FeedbackDuckFormModel(
             appId: "demo",
-            isPublicRepo: false,
+            isPublicRepo: isPublicRepo,
             previewPlacement: previewPlacement,
             fields: fields,
             capturedScreenshot: capturedScreenshot,

@@ -32,47 +32,31 @@ private struct VectorsFile: Decodable {
 }
 
 private struct PrefilledIssueLabels: Decodable {
-    let field: String
-    let value: String
-    let osName: String
-    let appVersion: String
-    let language: String
+    let field, value, osName, appVersion, language: String
 
     private enum CodingKeys: String, CodingKey {
-        case field
-        case value
+        case field, value, appVersion, language
         case osName = "os"
-        case appVersion
-        case language
     }
 }
 
 private struct PrefilledIssueValues: Decodable {
-    let osName: String
-    let appVersion: String
-    let language: String
+    let osName, appVersion, language: String
 
     private enum CodingKeys: String, CodingKey {
+        case appVersion, language
         case osName = "os"
-        case appVersion
-        case language
     }
 }
 
 private struct PrefilledIssueExpect: Decodable {
-    let title: String?
-    let titleStartsWith: String?
-    let titleCodePoints: Int?
-    let urlStartsWith: String?
-    let urlBytesUnder: Int?
-    let bodyStartsWith: String?
+    let title, titleStartsWith, urlStartsWith, bodyStartsWith: String?
+    let titleCodePoints, urlBytesUnder: Int?
 }
 
 private struct PrefilledIssueVector: Decodable {
-    let name: String
-    let slug: String
+    let name, slug, typeLabel: String
     let title: VectorString?
-    let typeLabel: String
     let message: VectorString
     let labels: PrefilledIssueLabels
     let values: PrefilledIssueValues
@@ -91,6 +75,7 @@ private struct ValidationVectorInput: Decodable {
     let title: VectorString?
     let message: VectorString
     let email: VectorString?
+    let dictated: Bool?
 }
 
 private enum ExpectValue<T: Decodable>: Decodable {
@@ -109,17 +94,13 @@ private enum ExpectValue<T: Decodable>: Decodable {
 
 private struct ValidationVectorExpect: Decodable {
     let isValid: Bool
-    let message: ExpectValue<String>?
-    let title: ExpectValue<String>?
-    let email: ExpectValue<String>?
+    let message, title, email: ExpectValue<String>?
+    let dictated: ExpectValue<Bool>?
     let error: ExpectValue<String>?
 
     private enum CodingKeys: String, CodingKey {
         case isValid = "ok"
-        case message
-        case title
-        case email
-        case error
+        case message, title, email, dictated, error
     }
 
     init(from decoder: any Decoder) throws {
@@ -128,6 +109,7 @@ private struct ValidationVectorExpect: Decodable {
         message = try Self.decodeOptionalField(container: container, key: .message)
         title = try Self.decodeOptionalField(container: container, key: .title)
         email = try Self.decodeOptionalField(container: container, key: .email)
+        dictated = try Self.decodeOptionalField(container: container, key: .dictated)
         error = try Self.decodeOptionalField(container: container, key: .error)
     }
 
@@ -147,25 +129,20 @@ private struct ValidationVector: Decodable {
     let name: String
     let input: ValidationVectorInput
     let screenshotBytes: Int?
+    let audioBytes: Int?
+    let audioDurationMs: Int?
     let isPublicRepo: Bool
     let expect: ValidationVectorExpect
 }
 
 private struct StatusVectorExpect: Decodable {
     let kind: String
-    let reportId: ExpectValue<String>?
-    let issueUrl: ExpectValue<String>?
-    let field: ExpectValue<String>?
+    let reportId, issueUrl, field: ExpectValue<String>?
     let retryAfter: ExpectValue<Double>?
     let status: ExpectValue<Int>?
 
     private enum CodingKeys: String, CodingKey {
-        case kind
-        case reportId
-        case issueUrl
-        case field
-        case retryAfter
-        case status
+        case kind, reportId, issueUrl, field, retryAfter, status
     }
 
     init(from decoder: any Decoder) throws {
@@ -221,11 +198,19 @@ struct ContractVectorsTests {
     @Test("Validation vectors match contract")
     func validationVectors() throws {
         let vectors = try Self.loadVectors()
+        #expect(vectors.version == 2)
         #expect(!vectors.validation.isEmpty)
 
         for vector in vectors.validation {
             do {
                 let screenshotData = vector.screenshotBytes.map { Data(repeating: 0xAB, count: $0) }
+                let voiceNote = vector.audioBytes.map {
+                    VoiceNote(
+                        m4aData: Data(repeating: 0xCD, count: $0),
+                        durationMs: vector.audioDurationMs ?? 1000,
+                        dictated: vector.input.dictated ?? false
+                    )
+                }
                 let report = try FeedbackReport.make(
                     appId: vectors.fixed.appId,
                     type: vector.input.type,
@@ -233,7 +218,9 @@ struct ContractVectorsTests {
                     message: vector.input.message.value,
                     email: vector.input.email?.value,
                     isPublicRepo: vector.isPublicRepo,
+                    dictated: vector.input.dictated ?? false,
                     screenshotData: screenshotData,
+                    voiceNote: voiceNote,
                     diagnostics: vectors.fixed.diagnostics,
                     installId: vectors.fixed.installId,
                     reportId: vectors.fixed.reportId
@@ -242,6 +229,12 @@ struct ContractVectorsTests {
                 Self.expectString(report.message, matches: vector.expect.message, label: "Msg", vector: vector.name)
                 Self.expectString(report.title, matches: vector.expect.title, label: "Title", vector: vector.name)
                 Self.expectString(report.email, matches: vector.expect.email, label: "Email", vector: vector.name)
+                Self.expectValue(
+                    report.dictated,
+                    matches: vector.expect.dictated,
+                    label: "Dictated",
+                    vector: vector.name
+                )
                 if let expectedError = vector.expect.error, case let .value(name) = expectedError {
                     Issue.record("Expected error \(name) for vector \(vector.name)")
                 }
@@ -385,16 +378,22 @@ struct ContractVectorsTests {
         }
     }
 
+    private static let errorNames: [FeedbackDuckValidationError: String] = [
+        .appIdInvalid: "appIdInvalid",
+        .messageEmpty: "messageEmpty",
+        .messageTooLong: "messageTooLong",
+        .titleTooLong: "titleTooLong",
+        .emailInvalid: "emailInvalid",
+        .diagnosticsTooLong: "diagnosticsTooLong",
+        .bodyTooLarge: "bodyTooLarge",
+        .screenshotTooLarge: "screenshotTooLarge",
+        .audioTooLarge: "audioTooLarge",
+        .audioTooLong: "audioTooLong",
+        // swiftlint:disable:next trailing_comma
+        .audioInvalid: "audioInvalid",
+    ]
+
     private static func errorName(_ error: FeedbackDuckValidationError) -> String {
-        switch error {
-        case .appIdInvalid: "appIdInvalid"
-        case .messageEmpty: "messageEmpty"
-        case .messageTooLong: "messageTooLong"
-        case .titleTooLong: "titleTooLong"
-        case .emailInvalid: "emailInvalid"
-        case .diagnosticsTooLong: "diagnosticsTooLong"
-        case .bodyTooLarge: "bodyTooLarge"
-        case .screenshotTooLarge: "screenshotTooLarge"
-        }
+        errorNames[error] ?? ""
     }
 }

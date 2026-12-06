@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://feedbackduck.eslamx.com/contract/feedback.v2.schema.json",
+  "title": "Feedback Duck report part v2",
+  "description": "JSON schema for the 'report' multipart/form-data part sent to POST /v2/feedback. Optional binary parts in order: 'screenshot' (image/jpeg, max 460800 bytes) and 'audio' (audio/mp4, AAC-LC mono 24 kbps .m4a, max 524288 bytes, max 120 s). The server trims message before checking the 0 to 5000 character limit; message may be empty only when the 'audio' part is attached.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "appId", "reportId", "installId", "type", "message", "diagnostics"],
+  "properties": {
+    "v": {
+      "const": 2,
+      "description": "Contract version. Must be 2."
+    },
+    "appId": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9-]+$",
+      "description": "Public allowlist key from apps.json."
+    },
+    "reportId": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+      "description": "UUID v4. Generate one per report. The server pattern is case-insensitive."
+    },
+    "installId": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Random 16 bytes in base64url form (22 characters). It is a rate-limit key only. The server never writes it to the issue."
+    },
+    "type": {
+      "enum": ["bug", "idea", "other"],
+      "description": "Feedback type."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "Optional. The server builds a title from message when this is absent."
+    },
+    "message": {
+      "type": "string",
+      "minLength": 0,
+      "maxLength": 5000,
+      "description": "Trimmed message text. May be empty only when the 'audio' multipart part is attached."
+    },
+    "email": {
+      "type": "string",
+      "maxLength": 254,
+      "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+      "description": "Optional contact address. Kept only for private repos."
+    },
+    "dictated": {
+      "type": "boolean",
+      "description": "Optional flag set to true when the message text came from on-device dictation. Kept only for private repos."
+    },
+    "diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "osVersion", "appVersion", "build", "locale"],
+      "properties": {
+        "platform": {
+          "enum": ["ios", "android", "web", "macos", "windows", "linux", "cli"]
+        },
+        "osVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "appVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "build": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "locale": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 35
+        }
+      }
+    }
+  }
+}

@@ -103,6 +103,7 @@ final class FeedbackDuckFormModel {
     var messageError: String?
     var emailError: String?
     var screenshotError: String?
+    var voiceError: String?
     var editorError: String?
     var bodySizeError: String?
 
@@ -112,6 +113,16 @@ final class FeedbackDuckFormModel {
             bodySizeError = nil
         }
     }
+
+    var voiceNote: VoiceNote? {
+        didSet {
+            voiceError = nil
+            messageError = nil
+            bodySizeError = nil
+        }
+    }
+
+    var dictated = false
 
     var screenshotMarks: [ScreenshotMark] = []
     var capturedScreenshot: UIImage?
@@ -176,6 +187,7 @@ final class FeedbackDuckFormModel {
             resolvedFields.email = .off
             resolvedFields.screenshot = .off
             resolvedFields.markup = false
+            resolvedFields.voice = .off
         }
         self.fields = resolvedFields
         let resolvedTypes = FeedbackDuckTypeOption.normalized(types)
@@ -262,7 +274,9 @@ final class FeedbackDuckFormModel {
     }
 
     var canPreview: Bool {
-        guard !FeedbackDuckText.trim(message).isEmpty, !isEncodingScreenshot else { return false }
+        let hasMessage = !FeedbackDuckText.trim(message).isEmpty
+        let hasVoice = !isPublicRepo && voiceNote != nil
+        guard hasMessage || hasVoice, !isEncodingScreenshot else { return false }
         if fields.title == .required, FeedbackDuckText.trim(title).isEmpty {
             return false
         }
@@ -386,7 +400,9 @@ final class FeedbackDuckFormModel {
                 message: message,
                 email: fields.email == .off ? nil : email,
                 isPublicRepo: isPublicRepo,
+                dictated: dictated,
                 screenshotData: screenshotData,
+                voiceNote: isPublicRepo ? nil : voiceNote,
                 diagnostics: diagnostics,
                 installId: installId
             )
@@ -527,6 +543,7 @@ extension FeedbackDuckFormModel {
         messageError = nil
         emailError = nil
         screenshotError = nil
+        voiceError = nil
         bodySizeError = nil
     }
 
@@ -541,6 +558,8 @@ extension FeedbackDuckFormModel {
             emailError = hint
         case .screenshotTooLarge:
             screenshotError = hint
+        case .audioTooLarge, .audioTooLong, .audioInvalid:
+            voiceError = hint
         case .bodyTooLarge, .appIdInvalid, .diagnosticsTooLong:
             bodySizeError = hint
         }

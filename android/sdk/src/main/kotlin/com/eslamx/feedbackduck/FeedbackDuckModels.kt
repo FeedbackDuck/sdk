@@ -1,7 +1,5 @@
 package com.eslamx.feedbackduck
 
-import java.util.Base64
-
 /** Wire values for the feedback type. The server rejects unknown values. */
 internal enum class FeedbackType(val wire: String) {
     BUG("bug"),
@@ -11,7 +9,7 @@ internal enum class FeedbackType(val wire: String) {
 
 /** Contract limits. The server enforces the same values. */
 internal object FeedbackLimits {
-    const val VERSION = 1
+    const val VERSION = 2
     const val MAX_APP_ID = 64
     const val MAX_MESSAGE = 5000
     const val MAX_TITLE = 120
@@ -21,6 +19,8 @@ internal object FeedbackLimits {
     const val MAX_BODY_BYTES = 16384
     const val MAX_SCREENSHOT_BYTES = 460_800
     const val MAX_SCREENSHOT_SIDE = 2048
+    const val MAX_AUDIO_BYTES = 524_288
+    const val MAX_AUDIO_DURATION_MS = 120_000
     const val CAPTURE_MAX_LONG_SIDE = 1600
     const val MAX_DRAFT_LABEL = 40
     const val PLATFORM_ANDROID = "android"
@@ -76,7 +76,29 @@ internal data class FeedbackDiagnostics(
     }
 }
 
-/** One feedback report. The wire form is [toJson]. */
+/** One recorded voice note attached to a report. */
+internal class VoiceNote(
+    val m4aBytes: ByteArray,
+    val durationMs: Int,
+    val dictated: Boolean,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is VoiceNote &&
+                m4aBytes.contentEquals(other.m4aBytes) &&
+                durationMs == other.durationMs &&
+                dictated == other.dictated
+            )
+
+    override fun hashCode(): Int {
+        var result = m4aBytes.contentHashCode()
+        result = 31 * result + durationMs
+        result = 31 * result + dictated.hashCode()
+        return result
+    }
+}
+
+/** One feedback report. The wire form is [toJson] (excludes [screenshotBytes] and [voiceNote]). */
 internal data class FeedbackReport(
     val appId: String,
     val reportId: String,
@@ -86,7 +108,9 @@ internal data class FeedbackReport(
     val title: String? = null,
     val email: String? = null,
     val diagnostics: FeedbackDiagnostics,
-    val screenshot: String? = null,
+    val dictated: Boolean? = null,
+    val screenshotBytes: ByteArray? = null,
+    val voiceNote: VoiceNote? = null,
 ) {
     /** Trim text and drop empty optional values. Call this before you save or send. */
     fun normalized(): FeedbackReport = copy(
@@ -94,23 +118,34 @@ internal data class FeedbackReport(
         title = title?.trimFeedbackEdges()?.takeIf { it.isNotEmpty() },
         email = email?.trimFeedbackEdges()?.takeIf { it.isNotEmpty() },
         diagnostics = diagnostics.clamped(),
-        screenshot = screenshot?.trimFeedbackEdges()?.takeIf { it.isNotEmpty() },
+        dictated = if (dictated == true || voiceNote?.dictated == true) true else null,
+        screenshotBytes = screenshotBytes?.takeIf { it.isNotEmpty() },
     )
 
     /** A copy without the contact address. Call this when the target repo is public. */
     fun withoutEmail(): FeedbackReport = copy(email = null)
 
-    /** Apply the repo policy. A public repo never receives an email address or screenshot. */
+    /** Apply the repo policy. A public repo strips email, dictated flag, screenshot, and voice note. */
     fun forRepo(isPublicRepo: Boolean): FeedbackReport =
-        if (isPublicRepo) copy(email = null, screenshot = null) else this
+        if (isPublicRepo) copy(email = null, dictated = null, screenshotBytes = null, voiceNote = null) else this
 
     /** Return the first problem, or null when the report is valid. */
     @Suppress("ReturnCount")
     fun validationProblem(isPublicRepo: Boolean = false): FeedbackProblem? {
         val clean = forRepo(isPublicRepo).normalized()
         if (!APP_ID_PATTERN.matches(clean.appId)) return FeedbackProblem.BAD_APP_ID
+        val screenshot = clean.screenshotBytes
+        if (screenshot != null && screenshot.size > FeedbackLimits.MAX_SCREENSHOT_BYTES) {
+            return FeedbackProblem.SCREENSHOT_TOO_LARGE
+        }
+        val voice = clean.voiceNote
+        if (voice != null) {
+            if (voice.m4aBytes.isEmpty() || voice.durationMs <= 0) return FeedbackProblem.AUDIO_INVALID
+            if (voice.m4aBytes.size > FeedbackLimits.MAX_AUDIO_BYTES) return FeedbackProblem.AUDIO_TOO_LARGE
+            if (voice.durationMs > FeedbackLimits.MAX_AUDIO_DURATION_MS) return FeedbackProblem.AUDIO_TOO_LONG
+        }
         val messageLength = FeedbackLimits.codePointCount(clean.message)
-        if (messageLength == 0) return FeedbackProblem.EMPTY_MESSAGE
+        if (messageLength == 0 && clean.voiceNote == null) return FeedbackProblem.EMPTY_MESSAGE
         if (messageLength > FeedbackLimits.MAX_MESSAGE) return FeedbackProblem.MESSAGE_TOO_LONG
         val title = clean.title
         if (title != null && FeedbackLimits.codePointCount(title) > FeedbackLimits.MAX_TITLE) {
@@ -123,28 +158,45 @@ internal data class FeedbackReport(
         ) {
             return FeedbackProblem.INVALID_EMAIL
         }
-        if (clean.bodySizeBytesWithoutScreenshot() > FeedbackLimits.MAX_BODY_BYTES) {
+        if (clean.bodySizeBytes() > FeedbackLimits.MAX_BODY_BYTES) {
             return FeedbackProblem.BODY_TOO_LARGE
-        }
-        val screenshotBase64 = clean.screenshot
-        if (screenshotBase64 != null) {
-            val decodedBytes = try {
-                Base64.getDecoder().decode(screenshotBase64)
-            } catch (_: IllegalArgumentException) {
-                return FeedbackProblem.SCREENSHOT_TOO_LARGE
-            }
-            if (decodedBytes.isEmpty() || decodedBytes.size > FeedbackLimits.MAX_SCREENSHOT_BYTES) {
-                return FeedbackProblem.SCREENSHOT_TOO_LARGE
-            }
         }
         return null
     }
 
-    /** Encoded JSON size in UTF-8 bytes without the screenshot field (16384-byte rule). */
-    fun bodySizeBytesWithoutScreenshot(): Int = copy(screenshot = null).toJson().toByteArray(Charsets.UTF_8).size
-
-    /** Encoded JSON size in UTF-8 bytes. */
+    /** Encoded JSON size in UTF-8 bytes (16384-byte rule covers wire JSON only). */
     fun bodySizeBytes(): Int = toJson().toByteArray(Charsets.UTF_8).size
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is FeedbackReport) return false
+        return appId == other.appId &&
+            reportId == other.reportId &&
+            installId == other.installId &&
+            type == other.type &&
+            message == other.message &&
+            title == other.title &&
+            email == other.email &&
+            diagnostics == other.diagnostics &&
+            dictated == other.dictated &&
+            screenshotBytes.contentEqualsNullable(other.screenshotBytes) &&
+            voiceNote == other.voiceNote
+    }
+
+    override fun hashCode(): Int {
+        var result = appId.hashCode()
+        result = 31 * result + reportId.hashCode()
+        result = 31 * result + installId.hashCode()
+        result = 31 * result + type.hashCode()
+        result = 31 * result + message.hashCode()
+        result = 31 * result + (title?.hashCode() ?: 0)
+        result = 31 * result + (email?.hashCode() ?: 0)
+        result = 31 * result + diagnostics.hashCode()
+        result = 31 * result + (dictated?.hashCode() ?: 0)
+        result = 31 * result + (screenshotBytes?.contentHashCode() ?: 0)
+        result = 31 * result + (voiceNote?.hashCode() ?: 0)
+        return result
+    }
 
     fun toJson(): String = FeedbackJson.encodeReport(normalized())
 
@@ -196,6 +248,15 @@ internal enum class FeedbackProblem {
     INVALID_EMAIL,
     BODY_TOO_LARGE,
     SCREENSHOT_TOO_LARGE,
+    AUDIO_TOO_LARGE,
+    AUDIO_TOO_LONG,
+    AUDIO_INVALID,
+}
+
+private fun ByteArray?.contentEqualsNullable(other: ByteArray?): Boolean = when {
+    this == null && other == null -> true
+    this != null && other != null -> this.contentEquals(other)
+    else -> false
 }
 
 /** One field in the preview list. The app supplies the localized label for each value. */
@@ -305,10 +366,10 @@ internal sealed interface JsonValue {
 internal object FeedbackJson {
     fun encodeReport(report: FeedbackReport): String = stringify(reportValue(report))
 
-    /** The exact preview text. It keeps sorted keys and drops identifiers and screenshot base64. */
+    /** The exact preview text. It keeps sorted keys and drops identifiers. */
     fun previewText(report: FeedbackReport): String {
         val fields = reportValue(report).values
-            .filterKeys { it != "installId" && it != "reportId" && it != "screenshot" }
+            .filterKeys { it != "installId" && it != "reportId" }
             .toSortedMap()
         return prettyStringify(JsonValue.ObjectValue(fields))
     }
@@ -334,7 +395,9 @@ internal object FeedbackJson {
         )
         report.title?.let { fields["title"] = JsonValue.TextValue(it) }
         report.email?.let { fields["email"] = JsonValue.TextValue(it) }
-        report.screenshot?.let { fields["screenshot"] = JsonValue.TextValue(it) }
+        if (report.dictated == true) {
+            fields["dictated"] = JsonValue.BoolValue(true)
+        }
         return JsonValue.ObjectValue(fields)
     }
 

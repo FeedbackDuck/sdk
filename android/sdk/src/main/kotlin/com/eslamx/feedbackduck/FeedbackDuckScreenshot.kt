@@ -8,7 +8,6 @@ import android.graphics.Path
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import java.io.ByteArrayOutputStream
-import java.util.Base64
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -32,9 +31,8 @@ internal sealed interface ScreenshotMark {
     data class Hide(val left: Float, val top: Float, val right: Float, val bottom: Float) : ScreenshotMark
 }
 
-internal data class EncodedScreenshot(
+internal class EncodedScreenshot(
     val jpegBytes: ByteArray,
-    val base64: String,
     val previewBitmap: Bitmap?,
 )
 
@@ -299,10 +297,8 @@ internal object ScreenshotBitmapCodec {
                     if (jpegBytes.size in 1..maxBytes) {
                         val decodedPreview = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
                             ?: continue
-                        val base64 = Base64.getEncoder().encodeToString(jpegBytes)
                         return EncodedScreenshot(
                             jpegBytes = jpegBytes,
-                            base64 = base64,
                             previewBitmap = decodedPreview,
                         )
                     }

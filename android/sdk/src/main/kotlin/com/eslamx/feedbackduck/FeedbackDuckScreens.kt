@@ -1312,6 +1312,10 @@ private fun fieldErrorMessage(error: FeedbackFormFieldError?): String? = when (e
     FeedbackFormFieldError.SCREENSHOT_INVALID,
     FeedbackFormFieldError.SCREENSHOT_TOO_LARGE,
     -> stringResource(R.string.feedback_form_error_screenshot_invalid)
+    FeedbackFormFieldError.AUDIO_INVALID,
+    FeedbackFormFieldError.AUDIO_TOO_LARGE,
+    FeedbackFormFieldError.AUDIO_TOO_LONG,
+    -> stringResource(R.string.feedback_form_error_audio_invalid)
     FeedbackFormFieldError.REQUIRED -> stringResource(R.string.feedback_form_error_required)
     FeedbackFormFieldError.REJECTED -> stringResource(R.string.feedback_status_rejected_body)
 }

@@ -54,45 +54,122 @@ struct FeedbackDuckClient: Sendable {
         self.timeout = timeout
     }
 
-    /// The exact body that `send` puts on the wire. Tests assert on this value.
+    static func feedbackURL(from endpoint: URL) -> URL {
+        guard var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else {
+            return endpoint.appendingPathComponent("v2").appendingPathComponent("feedback")
+        }
+        var path = components.path
+        while path.hasSuffix("/") {
+            path.removeLast()
+        }
+        if !path.hasSuffix("/v2/feedback") {
+            path += "/v2/feedback"
+        }
+        components.path = path
+        return components.url ?? endpoint
+    }
+
+    /// The exact JSON `report` part that `send` puts inside the multipart body.
     func payload(for report: FeedbackReport) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return try encoder.encode(report)
     }
 
+    /// Encodes a report and its optional attachments as `multipart/form-data`.
+    func multipartBody(for report: FeedbackReport, boundary: String) throws -> Data {
+        let reportData = try payload(for: report)
+        var body = Data()
+        appendPart(
+            to: &body,
+            boundary: boundary,
+            name: "report",
+            filename: nil,
+            contentType: "application/json",
+            data: reportData
+        )
+        if let screenshotData = report.screenshotData {
+            appendPart(
+                to: &body,
+                boundary: boundary,
+                name: "screenshot",
+                filename: "screenshot.jpg",
+                contentType: "image/jpeg",
+                data: screenshotData
+            )
+        }
+        if let voiceNote = report.voiceNote {
+            appendPart(
+                to: &body,
+                boundary: boundary,
+                name: "audio",
+                filename: "voice.m4a",
+                contentType: "audio/mp4",
+                data: voiceNote.m4aData
+            )
+        }
+        body.append(Data("--\(boundary)--\r\n".utf8))
+        return body
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    private func appendPart(
+        to body: inout Data,
+        boundary: String,
+        name: String,
+        filename: String?,
+        contentType: String,
+        data: Data
+    ) {
+        var header = "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\""
+        if let filename {
+            header += "; filename=\"\(filename)\""
+        }
+        header += "\r\nContent-Type: \(contentType)\r\n\r\n"
+        body.append(Data(header.utf8))
+        body.append(data)
+        body.append(Data("\r\n".utf8))
+    }
+
     /// Sends one report. Returns a result for every status code. It never throws.
     /// The caller deletes the draft only when `result.isDelivered` is true.
     func send(_ report: FeedbackReport) async -> FeedbackDuckResult {
-        guard report.textEncodedSize() <= FeedbackDuckContract.maximumBodyBytes else {
+        guard report.encodedSize() <= FeedbackDuckContract.maximumBodyBytes else {
             return .tooLarge
         }
-        if let screenshot = report.screenshot {
-            guard
-                let decoded = Data(base64Encoded: screenshot),
-                !decoded.isEmpty,
-                decoded.count <= FeedbackDuckContract.maximumScreenshotBytes
-            else {
+        if let screenshotData = report.screenshotData {
+            guard !screenshotData.isEmpty, screenshotData.count <= FeedbackDuckContract.maximumScreenshotBytes else {
                 return .tooLarge
             }
         }
+        if let voiceNote = report.voiceNote {
+            guard voiceNote.m4aData.count <= FeedbackDuckContract.maximumAudioBytes else {
+                return .tooLarge
+            }
+            guard !voiceNote.m4aData.isEmpty,
+                  voiceNote.durationMs > 0,
+                  voiceNote.durationMs <= FeedbackDuckContract.maximumAudioDurationMs
+            else {
+                return .rejected(field: "audio")
+            }
+        }
 
+        let boundary = "FeedbackDuck-\(UUID().uuidString)"
         let body: Data
         do {
-            body = try payload(for: report)
+            body = try multipartBody(for: report, boundary: boundary)
         } catch {
             return .encodingFailed
         }
 
+        let hasMedia = report.screenshotData != nil || report.voiceNote != nil
         let requestTimeout = timeout ?? (
-            report.screenshot != nil
-                ? FeedbackDuckContract.screenshotTimeout
-                : FeedbackDuckContract.defaultTimeout
+            hasMedia ? FeedbackDuckContract.mediaTimeout : FeedbackDuckContract.defaultTimeout
         )
-        var request = URLRequest(url: endpoint, timeoutInterval: requestTimeout)
+        var request = URLRequest(url: Self.feedbackURL(from: endpoint), timeoutInterval: requestTimeout)
         request.httpMethod = "POST"
         request.httpBody = body
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("feedback-duck/\(FeedbackDuckContract.version)", forHTTPHeaderField: "User-Agent")
 

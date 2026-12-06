@@ -20,24 +20,35 @@ public enum FeedbackDuckFieldMode: String, Sendable, Equatable, CaseIterable {
     case required
 }
 
-/// Visibility rules for the optional form fields. The message is always required.
+/// Controls whether the optional voice note mic button is shown.
+public enum FeedbackDuckVoiceMode: String, Sendable, Equatable, CaseIterable {
+    /// Voice recording is hidden.
+    case off
+    /// The mic button is shown next to the message field.
+    case optional
+}
+
+/// Visibility rules for the optional form fields. The message is required unless a voice note is attached.
 public struct FeedbackDuckFields: Sendable, Equatable {
     public var title: FeedbackDuckFieldMode
     public var email: FeedbackDuckFieldMode
     public var screenshot: FeedbackDuckFieldMode
     /// When false, the screenshot row has no Mark up button.
     public var markup: Bool
+    public var voice: FeedbackDuckVoiceMode
 
     public init(
         title: FeedbackDuckFieldMode = .optional,
         email: FeedbackDuckFieldMode = .optional,
         screenshot: FeedbackDuckFieldMode = .optional,
-        markup: Bool = true
+        markup: Bool = true,
+        voice: FeedbackDuckVoiceMode = .off
     ) {
         self.title = title
         self.email = email
         self.screenshot = screenshot
         self.markup = markup
+        self.voice = voice
     }
 
     public static let `default` = FeedbackDuckFields()
@@ -292,13 +303,14 @@ extension FeedbackDuckConfig {
         publicRepo != nil
     }
 
-    /// The field modes after the public-repo policy. Public repos hide email and screenshots.
+    /// The field modes after the public-repo policy. Public repos hide email, screenshots, and voice.
     var effectiveFields: FeedbackDuckFields {
         var result = fields
         if isPublic {
             result.email = .off
             result.screenshot = .off
             result.markup = false
+            result.voice = .off
         }
         return result
     }

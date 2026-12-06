@@ -2,7 +2,6 @@ package com.eslamx.feedbackduck
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import java.util.Base64
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +35,9 @@ internal enum class FeedbackFormFieldError {
     MESSAGE_INVALID,
     SCREENSHOT_INVALID,
     SCREENSHOT_TOO_LARGE,
+    AUDIO_INVALID,
+    AUDIO_TOO_LARGE,
+    AUDIO_TOO_LONG,
     REQUIRED,
     REJECTED,
 }
@@ -67,6 +69,7 @@ internal data class FeedbackDuckUiState(
     val messageError: FeedbackFormFieldError? = null,
     val emailError: FeedbackFormFieldError? = null,
     val screenshotError: FeedbackFormFieldError? = null,
+    val voiceError: FeedbackFormFieldError? = null,
     val isPublicRepo: Boolean = false,
     val branding: Boolean = true,
     val previewPlacement: FeedbackDuckPreviewPlacement = FeedbackDuckPreviewPlacement.Inline,
@@ -77,6 +80,8 @@ internal data class FeedbackDuckUiState(
     val isSending: Boolean = false,
     val isDraftSaved: Boolean = true,
     val unsavedMessage: String? = null,
+    val voiceNote: VoiceNote? = null,
+    val dictated: Boolean = false,
     val hasScreenshotCapture: Boolean = false,
     val isScreenshotAttached: Boolean = false,
     val screenshotThumbnail: Bitmap? = null,
@@ -90,7 +95,8 @@ internal data class FeedbackDuckUiState(
 ) {
     val canPreview: Boolean
         get() {
-            if (message.trimFeedbackEdges().isEmpty()) return false
+            val hasVoice = !isPublicRepo && voiceNote != null
+            if (message.trimFeedbackEdges().isEmpty() && !hasVoice) return false
             if (fields.title == FeedbackDuckFieldMode.Required && title.trimFeedbackEdges().isEmpty()) {
                 return false
             }
@@ -222,13 +228,13 @@ internal class FeedbackDuckFormModel(
     private var editBaseBitmap: Bitmap? = null
 
     @Volatile
-    private var editBaseBitmapSource: String? = null
+    private var editBaseBitmapSourceBytes: ByteArray? = null
 
     @Volatile
     private var committedMarks: List<ScreenshotMark> = emptyList()
 
     @Volatile
-    private var attachedScreenshotBase64: String? = null
+    private var attachedScreenshotBytes: ByteArray? = null
 
     @Volatile
     private var attachedThumbnailBitmap: Bitmap? = null
@@ -314,7 +320,7 @@ internal class FeedbackDuckFormModel(
         val state = _uiState.value
         if (state.isSending || state.screen == FeedbackDuckScreen.Result) return false
         return originalCapture == null &&
-            attachedScreenshotBase64 == null &&
+            attachedScreenshotBytes == null &&
             !state.hasScreenshotCapture
     }
 
@@ -337,10 +343,35 @@ internal class FeedbackDuckFormModel(
         _uiState.update { it.copy(email = email, emailError = null) }
     }
 
+    fun onVoiceNoteChanged(voiceNote: VoiceNote?, dictated: Boolean = voiceNote?.dictated == true) {
+        if (fields.voice == FeedbackDuckVoiceMode.Off || isPublic) {
+            _uiState.update {
+                it.copy(
+                    voiceNote = null,
+                    dictated = false,
+                    voiceError = null,
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                voiceNote = voiceNote,
+                dictated = dictated || voiceNote?.dictated == true,
+                voiceError = null,
+                messageError = if (voiceNote != null && it.messageError == FeedbackFormFieldError.MESSAGE_EMPTY) {
+                    null
+                } else {
+                    it.messageError
+                },
+            )
+        }
+    }
+
     fun onScreenshotToggled(attached: Boolean) {
         if (!screenshotsEnabled) return
         if (!attached && originalCapture == null) {
-            attachedScreenshotBase64 = null
+            attachedScreenshotBytes = null
             attachedThumbnailBitmap = null
             committedMarks = emptyList()
             _uiState.update {
@@ -366,8 +397,11 @@ internal class FeedbackDuckFormModel(
 
     fun onOpenEditor() {
         if (!screenshotsEnabled || !fields.markup || _uiState.value.isSending) return
-        val currentBase64 = attachedScreenshotBase64
-        if (originalCapture != null || (editBaseBitmap != null && editBaseBitmapSource != currentBase64)) {
+        val currentBytes = attachedScreenshotBytes
+        val sourceChanged = editBaseBitmapSourceBytes == null ||
+            currentBytes == null ||
+            !editBaseBitmapSourceBytes!!.contentEquals(currentBytes)
+        if (originalCapture != null || (editBaseBitmap != null && sourceChanged)) {
             if (_uiState.value.editorSourceBitmap === editBaseBitmap) {
                 _uiState.update { it.copy(editorSourceBitmap = null) }
             }
@@ -375,16 +409,16 @@ internal class FeedbackDuckFormModel(
         }
         val source = originalCapture
             ?: editBaseBitmap
-            ?: decodeBase64Bitmap(currentBase64)
+            ?: decodeJpegBitmap(currentBytes)
         if (source == null) {
-            if (currentBase64 != null) {
+            if (currentBytes != null) {
                 _uiState.update { it.copy(screenshotError = FeedbackFormFieldError.SCREENSHOT_INVALID) }
             }
             return
         }
         if (originalCapture == null && editBaseBitmap == null) {
             editBaseBitmap = source
-            editBaseBitmapSource = currentBase64
+            editBaseBitmapSourceBytes = currentBytes
         }
         _uiState.update {
             it.copy(
@@ -467,7 +501,7 @@ internal class FeedbackDuckFormModel(
                     return@launch
                 }
                 committedMarks = marksSnapshot
-                attachedScreenshotBase64 = encoded.base64
+                attachedScreenshotBytes = encoded.jpegBytes
                 attachedThumbnailBitmap = encoded.previewBitmap
                 _uiState.update {
                     it.copy(
@@ -492,10 +526,10 @@ internal class FeedbackDuckFormModel(
         if (current.screen != FeedbackDuckScreen.Form) return@launch
         val diagnostics = diagnosticsProvider()
 
-        var screenshotBase64: String? = null
+        var screenshotBytes: ByteArray? = null
         var previewBitmap: Bitmap? = null
         if (screenshotsEnabled && current.isScreenshotAttached) {
-            if (attachedScreenshotBase64 == null) {
+            if (attachedScreenshotBytes == null) {
                 val source = originalCapture
                 if (source != null) {
                     val encoded = withContext(defaultDispatcher) {
@@ -505,15 +539,15 @@ internal class FeedbackDuckFormModel(
                         _uiState.update { it.copy(screenshotError = FeedbackFormFieldError.SCREENSHOT_INVALID) }
                         return@launch
                     }
-                    attachedScreenshotBase64 = encoded.base64
+                    attachedScreenshotBytes = encoded.jpegBytes
                     attachedThumbnailBitmap = encoded.previewBitmap
                 }
             } else if (attachedThumbnailBitmap == null) {
                 attachedThumbnailBitmap = withContext(defaultDispatcher) {
-                    decodeBase64Bitmap(attachedScreenshotBase64)
+                    decodeJpegBitmap(attachedScreenshotBytes)
                 }
             }
-            screenshotBase64 = attachedScreenshotBase64
+            screenshotBytes = attachedScreenshotBytes
             previewBitmap = attachedThumbnailBitmap ?: originalCapture
         }
 
@@ -530,7 +564,9 @@ internal class FeedbackDuckFormModel(
             title = if (fields.title == FeedbackDuckFieldMode.Off) null else current.title,
             email = if (fields.email == FeedbackDuckFieldMode.Off) null else current.email,
             diagnostics = diagnostics,
-            screenshot = screenshotBase64,
+            dictated = if (current.dictated || current.voiceNote?.dictated == true) true else null,
+            screenshotBytes = screenshotBytes,
+            voiceNote = if (fields.voice == FeedbackDuckVoiceMode.Off) null else current.voiceNote,
         )
         val problem = candidate.validationProblem(isPublic)
         if (problem != null) {
@@ -547,6 +583,7 @@ internal class FeedbackDuckFormModel(
                 messageError = null,
                 emailError = null,
                 screenshotError = null,
+                voiceError = null,
                 screenshotThumbnail = attachedThumbnailBitmap ?: originalCapture,
                 preview = FeedbackDuckPreviewUi(
                     type = clean.type,
@@ -557,7 +594,7 @@ internal class FeedbackDuckFormModel(
                     diagnostics = clean.diagnostics,
                     isPublicRepo = isPublic,
                     prefilledIssueUrl = prefilledIssueUrl(clean),
-                    screenshotBitmap = if (clean.screenshot != null) previewBitmap else null,
+                    screenshotBitmap = if (clean.screenshotBytes != null) previewBitmap else null,
                 ),
             )
         }
@@ -644,7 +681,7 @@ internal class FeedbackDuckFormModel(
                 val current = _uiState.value
                 val diagnostics = current.preview?.diagnostics ?: diagnosticsProvider()
                 val screenshotForReport = if (screenshotsEnabled && current.isScreenshotAttached) {
-                    if (attachedScreenshotBase64 == null) {
+                    if (attachedScreenshotBytes == null) {
                         val source = originalCapture
                         if (source != null) {
                             val encoded = withContext(defaultDispatcher) {
@@ -659,18 +696,24 @@ internal class FeedbackDuckFormModel(
                                 }
                                 return@launch
                             }
-                            attachedScreenshotBase64 = encoded.base64
+                            attachedScreenshotBytes = encoded.jpegBytes
                             attachedThumbnailBitmap = encoded.previewBitmap
                         }
                     } else if (attachedThumbnailBitmap == null) {
                         attachedThumbnailBitmap = withContext(defaultDispatcher) {
-                            decodeBase64Bitmap(attachedScreenshotBase64)
+                            decodeJpegBitmap(attachedScreenshotBytes)
                         }
                     }
-                    attachedScreenshotBase64
+                    attachedScreenshotBytes
                 } else {
                     null
                 }
+                val voiceForReport = if (fields.voice != FeedbackDuckVoiceMode.Off && !isPublic) {
+                    current.voiceNote
+                } else {
+                    null
+                }
+                val dictatedForReport = !isPublic && (current.dictated || voiceForReport?.dictated == true)
                 val (created, saveResult) = draftMutex.withLock {
                     val report = draftStore.newReport(
                         appId = config.appId,
@@ -680,7 +723,9 @@ internal class FeedbackDuckFormModel(
                         email = if (fields.email == FeedbackDuckFieldMode.Off) null else current.email,
                         diagnostics = diagnostics,
                         isPublicRepo = isPublic,
-                        screenshot = screenshotForReport,
+                        dictated = dictatedForReport,
+                        screenshotBytes = screenshotForReport,
+                        voiceNote = voiceForReport,
                     )
                     val draft = FeedbackDuckDraft(
                         report = report,
@@ -765,14 +810,12 @@ internal class FeedbackDuckFormModel(
                 }
 
                 activeReport = reportToSend
-                if (screenshotsEnabled && reportToSend.screenshot != null && attachedScreenshotBase64 == null) {
-                    attachedScreenshotBase64 = reportToSend.screenshot
+                val reportBytes = reportToSend.screenshotBytes
+                if (screenshotsEnabled && reportBytes != null && attachedScreenshotBytes == null) {
+                    attachedScreenshotBytes = reportBytes
                     if (attachedThumbnailBitmap == null) {
                         attachedThumbnailBitmap = withContext(defaultDispatcher) {
-                            runCatching {
-                                val bytes = Base64.getDecoder().decode(reportToSend.screenshot)
-                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                            }.getOrNull()
+                            decodeJpegBitmap(reportBytes)
                         }
                     }
                 }
@@ -821,6 +864,7 @@ internal class FeedbackDuckFormModel(
         var nextMessageError: FeedbackFormFieldError? = null
         var nextEmailError: FeedbackFormFieldError? = null
         var nextScreenshotError: FeedbackFormFieldError? = null
+        var nextVoiceError: FeedbackFormFieldError? = null
 
         when (result) {
             is FeedbackDuckResult.TooLarge -> nextMessageError = FeedbackFormFieldError.TOO_LARGE
@@ -829,17 +873,28 @@ internal class FeedbackDuckFormModel(
                 "email" -> nextEmailError = FeedbackFormFieldError.EMAIL_INVALID
                 "message" -> nextMessageError = FeedbackFormFieldError.MESSAGE_INVALID
                 "screenshot" -> nextScreenshotError = FeedbackFormFieldError.SCREENSHOT_INVALID
+                "audio" -> nextVoiceError = FeedbackFormFieldError.AUDIO_INVALID
                 else -> Unit
             }
             else -> Unit
         }
 
-        val attachedB64 = if (screenshotsEnabled) report?.screenshot ?: attachedScreenshotBase64 else null
-        if (screenshotsEnabled && attachedB64 != null) {
-            attachedScreenshotBase64 = attachedB64
+        val attachedBytes = if (screenshotsEnabled) report?.screenshotBytes ?: attachedScreenshotBytes else null
+        if (screenshotsEnabled && attachedBytes != null) {
+            attachedScreenshotBytes = attachedBytes
+        }
+        val restoredVoiceNote = if (fields.voice != FeedbackDuckVoiceMode.Off && !isPublic) {
+            report?.voiceNote ?: current.voiceNote
+        } else {
+            null
+        }
+        val restoredDictated = if (fields.voice != FeedbackDuckVoiceMode.Off && !isPublic) {
+            (report?.dictated == true) || current.dictated || restoredVoiceNote?.dictated == true
+        } else {
+            false
         }
         committedMarks = emptyList()
-        val hasAttachedOnEdit = screenshotsEnabled && attachedB64 != null
+        val hasAttachedOnEdit = screenshotsEnabled && attachedBytes != null
         _uiState.update { state ->
             state.copy(
                 screen = FeedbackDuckScreen.Form,
@@ -855,6 +910,9 @@ internal class FeedbackDuckFormModel(
                 messageError = nextMessageError,
                 emailError = nextEmailError,
                 screenshotError = nextScreenshotError,
+                voiceError = nextVoiceError,
+                voiceNote = restoredVoiceNote,
+                dictated = restoredDictated,
                 editorSourceBitmap = null,
                 editorError = null,
                 hasScreenshotCapture = hasAttachedOnEdit || originalCapture != null,
@@ -868,10 +926,10 @@ internal class FeedbackDuckFormModel(
             )
         }
         recycleEditBaseBitmapIfUnused()
-        if (hasAttachedOnEdit && attachedThumbnailBitmap == null) {
+        if (attachedBytes != null && screenshotsEnabled && attachedThumbnailBitmap == null) {
             scope.launch {
-                val decoded = withContext(defaultDispatcher) { decodeBase64Bitmap(attachedB64) }
-                if (decoded != null && attachedScreenshotBase64 == attachedB64 && attachedThumbnailBitmap == null) {
+                val decoded = withContext(defaultDispatcher) { decodeJpegBitmap(attachedBytes) }
+                if (decoded != null && attachedScreenshotBytes === attachedBytes && attachedThumbnailBitmap == null) {
                     attachedThumbnailBitmap = decoded
                     _uiState.update { state ->
                         if (state.isScreenshotAttached && state.screenshotThumbnail == null) {
@@ -885,10 +943,9 @@ internal class FeedbackDuckFormModel(
         }
     }
 
-    private fun decodeBase64Bitmap(base64: String?): Bitmap? {
-        val raw = base64 ?: return null
+    private fun decodeJpegBitmap(bytes: ByteArray?): Bitmap? {
+        if (bytes == null || bytes.isEmpty()) return null
         return runCatching {
-            val bytes = Base64.getDecoder().decode(raw)
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         }.getOrNull()
     }
@@ -901,7 +958,7 @@ internal class FeedbackDuckFormModel(
         }
         committedMarks = emptyList()
         if (outcome.result is FeedbackDuckResult.Delivered) {
-            attachedScreenshotBase64 = null
+            attachedScreenshotBytes = null
             attachedThumbnailBitmap = null
             onDelivered()
         }
@@ -911,6 +968,7 @@ internal class FeedbackDuckFormModel(
         } else {
             null
         }
+        val delivered = outcome.result is FeedbackDuckResult.Delivered
         _uiState.update { state ->
             val withDraft = applyDraftToState(state, outcome.loadedAfter, emptySet())
             withDraft.copy(
@@ -923,21 +981,12 @@ internal class FeedbackDuckFormModel(
                 editorSourceBitmap = null,
                 editorMarks = emptyList(),
                 editorError = null,
-                hasScreenshotCapture = if (outcome.result is FeedbackDuckResult.Delivered) {
-                    false
-                } else {
-                    state.hasScreenshotCapture
-                },
-                isScreenshotAttached = if (outcome.result is FeedbackDuckResult.Delivered) {
-                    false
-                } else {
-                    state.isScreenshotAttached
-                },
-                screenshotThumbnail = if (outcome.result is FeedbackDuckResult.Delivered) {
-                    null
-                } else {
-                    state.screenshotThumbnail
-                },
+                voiceNote = if (delivered) null else state.voiceNote,
+                dictated = if (delivered) false else state.dictated,
+                voiceError = if (delivered) null else state.voiceError,
+                hasScreenshotCapture = if (delivered) false else state.hasScreenshotCapture,
+                isScreenshotAttached = if (delivered) false else state.isScreenshotAttached,
+                screenshotThumbnail = if (delivered) null else state.screenshotThumbnail,
             )
         }
         recycleEditBaseBitmapIfUnused()
@@ -946,7 +995,7 @@ internal class FeedbackDuckFormModel(
     private fun recycleEditBaseBitmapIfUnused() {
         val candidate = editBaseBitmap ?: return
         editBaseBitmap = null
-        editBaseBitmapSource = null
+        editBaseBitmapSourceBytes = null
         if (candidate.isRecycled) return
         val state = _uiState.value
         val inUse = candidate === originalCapture ||
@@ -1007,6 +1056,12 @@ internal class FeedbackDuckFormModel(
                 FeedbackProblem.BODY_TOO_LARGE -> state.copy(messageError = FeedbackFormFieldError.TOO_LARGE)
                 FeedbackProblem.SCREENSHOT_TOO_LARGE ->
                     state.copy(screenshotError = FeedbackFormFieldError.SCREENSHOT_TOO_LARGE)
+                FeedbackProblem.AUDIO_TOO_LARGE ->
+                    state.copy(voiceError = FeedbackFormFieldError.AUDIO_TOO_LARGE)
+                FeedbackProblem.AUDIO_TOO_LONG ->
+                    state.copy(voiceError = FeedbackFormFieldError.AUDIO_TOO_LONG)
+                FeedbackProblem.AUDIO_INVALID ->
+                    state.copy(voiceError = FeedbackFormFieldError.AUDIO_INVALID)
                 FeedbackProblem.BAD_APP_ID -> state.copy(messageError = FeedbackFormFieldError.REJECTED)
             }
         }

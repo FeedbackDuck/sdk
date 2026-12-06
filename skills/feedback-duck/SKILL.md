@@ -48,14 +48,14 @@ Search the code for `import FeedbackDuck`, `FeedbackDuck.configure`, `.feedbackD
 
 ### Worker endpoint
 
-Ask the user: "Do you already have a deployed Feedback Duck Worker? If yes, send the endpoint URL (https://<your-domain>/v1/feedback) and the appId for this app."
+Ask the user: "Do you already have a deployed Feedback Duck Worker? If yes, send the base URL (https://<your-domain>) and the appId for this app."
 
 - **Yes:** check that the appId is in that Worker's `apps.json` (ask the user). Then skip Part A. Go to Part B or Part C.
 - **No:** do Part A first.
 
 ## Rules
 
-- **Do not pin versions from memory.** Find the latest SDK tag with `git ls-remote --tags https://github.com/FeedbackDuck/sdk`. Use that tag in place of `v2.1.0` (and the version without "v" in place of `2.1.0`) in the snippets below.
+- **Do not pin versions from memory.** Find the latest SDK tag with `git ls-remote --tags https://github.com/FeedbackDuck/sdk`. Use that tag in place of `v3.0.0` (and the version without "v" in place of `3.0.0`) in the snippets below.
 - **Never read or print secrets.** Do not open, print, or copy `.env`, `.dev.vars`, the `.pem` key file, or any token. Pipe the key file straight into `wrangler secret put`.
 - **Never commit secrets.** Do not commit `.env`, `.dev.vars`, or any `.pem` file.
 - **Keep the Worker fork private.** `apps.json` lists the user's repositories.
@@ -177,7 +177,7 @@ STOP and ask the user: confirm that the key is in the password manager. Then del
 ### A8. Smoke test
 
 ```bash
-ENDPOINT=https://<your-domain>/v1/feedback APP_ID=<app-id> ./scripts/smoke.sh
+ENDPOINT=https://<your-domain> APP_ID=<app-id> ./scripts/smoke.sh
 ```
 
 Expect `status: 201` and `smoke passed`. A new issue appears in the target repository.
@@ -216,11 +216,11 @@ targets:
 Call `FeedbackDuck.configure` once at launch, for example in the `App` initializer. Add `.feedbackDuck()` to the root view. The modifier installs the floating bubble, the shake trigger, and the presenter.
 
 ```swift
-// Package URL: https://github.com/FeedbackDuck/sdk (2.1.0)
+// Package URL: https://github.com/FeedbackDuck/sdk (3.0.0)
 import FeedbackDuck
 
 let endpoint = URL(
-  string: "https://feedback.example.com/v1/feedback"
+  string: "https://feedback.example.com"
 )!
 
 let config = FeedbackDuckConfig(
@@ -245,7 +245,7 @@ Use the latest tag from the Rules section:
 
 ```bash
 git submodule add https://github.com/FeedbackDuck/sdk feedback-duck-sdk
-git -C feedback-duck-sdk checkout v2.1.0
+git -C feedback-duck-sdk checkout v3.0.0
 ```
 
 CI checkouts must fetch submodules (for GitHub Actions: `submodules: recursive` in `actions/checkout`).
@@ -258,7 +258,7 @@ includeBuild("feedback-duck-sdk/android")
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.eslamx.feedbackduck:sdk:2.1.0")
+    implementation("com.eslamx.feedbackduck:sdk:3.0.0")
 }
 ```
 
@@ -268,11 +268,11 @@ Call `FeedbackDuck.configure` in `Application.onCreate`. If the app has no `Appl
 
 ```kotlin
 // settings.gradle.kts: includeBuild("feedback-duck-sdk/android")
-// dependency: implementation("com.eslamx.feedbackduck:sdk:2.1.0")
+// dependency: implementation("com.eslamx.feedbackduck:sdk:3.0.0")
 val config = FeedbackDuckConfig(
   appId = "my-app-android",
   appName = "My App",
-  endpoint = "https://feedback.example.com/v1/feedback",
+  endpoint = "https://feedback.example.com",
 )
 FeedbackDuck.configure(context, config)
 
@@ -307,7 +307,7 @@ let config = FeedbackDuckConfig(
 val config = FeedbackDuckConfig(
   appId = "my-app-android",
   appName = "My App",
-  endpoint = "https://feedback.example.com/v1/feedback",
+  endpoint = "https://feedback.example.com",
   publicRepo = FeedbackDuckPublicRepo("my-org/my-app"),
   fields = FeedbackDuckFields(title = FeedbackDuckFieldMode.Required, email = FeedbackDuckFieldMode.Off),
   types = listOf(
@@ -325,9 +325,9 @@ val config = FeedbackDuckConfig(
 | --- | --- | --- | --- |
 | `appId` | String | `required` | Allowlist key in apps.json. Matches ^[a-z0-9-]+$ up to 64 characters. |
 | `appName` | String | `required` | Host app label displayed in form copy and retry messages. |
-| `endpoint` | URL / String | `required` | Your Worker /v1/feedback endpoint. Must use https with a host, no user info, and no whitespace. |
+| `endpoint` | URL / String | `required` | Your base Worker URL. Must use https with a host, no user info, and no whitespace. Posts go to `/v2/feedback`. |
 | `publicRepo` | FeedbackDuckPublicRepo? | `nil` | `{ slug: "owner/name" }`. Public repos hide email, show the public warning, and allow the prefilled GitHub link. |
-| `fields` | FeedbackDuckFields | optional, markup on | Sets `title`, `email`, and `screenshot` to off, optional, or required. `markup` toggles the screenshot editor. |
+| `fields` | FeedbackDuckFields | optional, markup on, voice off | Sets `title`, `email`, and `screenshot` to off, optional, or required, and `voice` to off or optional. `markup` toggles the screenshot editor. |
 | `types` | List of FeedbackDuckTypeOption | Bug, Idea, Other | Ordered type picker. Each entry sets kind, optional label, and optional icon. One type hides the picker. |
 | `sounds` | FeedbackDuckSounds | on, bundled | Open and sent quacks. Set a source to nil/null to disable one sound. |
 | `strings` | Map | empty | Overrides any SDK string key. Same keys on iOS and Android. |
@@ -350,14 +350,15 @@ val config = FeedbackDuckConfig(
 Tell the user to do these steps. You cannot do them.
 
 - When `fields.screenshot` is `optional` or `required` (the default), add **Photos** (optional, user-initiated) to the App Store privacy form and to the Google Play Data safety form.
-- State on the app privacy page that Feedback Duck stores attached screenshots in Cloudflare R2 for 180 days.
+- When `fields.voice` is `optional`, add `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` to iOS `Info.plist`, and add `android.permission.RECORD_AUDIO` to Android `AndroidManifest.xml`. Also add Apple **Audio Data** and Google Play **Voice or sound recordings** (optional, user-initiated, app functionality, not linked, no tracking).
+- State on the app privacy page that Feedback Duck stores attached screenshots and voice notes in Cloudflare R2 for 180 days.
 
 ## Fallback links
 
 - Docs: https://feedbackduck.eslamx.com/docs/ (Markdown: https://feedbackduck.eslamx.com/docs.md)
 - Index for agents: https://feedbackduck.eslamx.com/llms.txt
 - Full text for agents: https://feedbackduck.eslamx.com/llms-full.txt
-- Contract schema: https://feedbackduck.eslamx.com/contract/feedback.v1.schema.json
+- Contract schema: https://feedbackduck.eslamx.com/contract/feedback.v2.schema.json
 
 ## Report
 
@@ -366,7 +367,7 @@ End with this summary. Fill every line.
 ```text
 Feedback Duck: <done | blocked>
 Platform: <iOS | Android | both>
-Endpoint: https://<your-domain>/v1/feedback
+Endpoint: https://<your-domain>
 appId: <app-id>
 Target repository: <owner>/<repo>
 Changed files:

@@ -210,6 +210,17 @@
         }
       }
     },
+    "feedback.form.error.audio_invalid" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove the voice note and try again."
+          }
+        }
+      }
+    },
     "feedback.form.error.email_invalid" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -419,6 +430,72 @@
         }
       }
     },
+    "feedback.form.voice.attach" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attach my voice note"
+          }
+        }
+      }
+    },
+    "feedback.form.voice.delete" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete"
+          }
+        }
+      }
+    },
+    "feedback.form.voice.mic" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Record voice note"
+          }
+        }
+      }
+    },
+    "feedback.form.voice.permission_denied" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Microphone access is off. You can still type your note."
+          }
+        }
+      }
+    },
+    "feedback.form.voice.stop" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop recording"
+          }
+        }
+      }
+    },
+    "feedback.form.voice.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voice note"
+          }
+        }
+      }
+    },
     "feedback.issue.field" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -580,6 +657,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Preview"
+          }
+        }
+      }
+    },
+    "feedback.preview.voice_note" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The voice note is kept for 180 days."
           }
         }
       }

@@ -22,17 +22,31 @@ struct EndpointValidationTests {
     }
 
     @Test("Endpoint validation rejects user info, whitespace, and hostless URLs and accepts uppercase and IP hosts")
-    func endpointValidationRejectsInvalidURLs() {
+    func endpointValidationRejectsInvalidURLs() throws {
         #expect(!FeedbackDuckConfig.isValidEndpoint(""))
-        #expect(!FeedbackDuckConfig.isValidEndpoint("http://example.com/v1/feedback"))
-        #expect(!FeedbackDuckConfig.isValidEndpoint("https://user:pass@host.example.com/v1"))
+        #expect(!FeedbackDuckConfig.isValidEndpoint("http://example.com/v2/feedback"))
+        #expect(!FeedbackDuckConfig.isValidEndpoint("https://user:pass@host.example.com/v2"))
         #expect(!FeedbackDuckConfig.isValidEndpoint(" https://example.com"))
         #expect(!FeedbackDuckConfig.isValidEndpoint("https://example.com "))
         #expect(!FeedbackDuckConfig.isValidEndpoint("https://example.com/a b"))
         #expect(!FeedbackDuckConfig.isValidEndpoint("https:///path"))
         #expect(FeedbackDuckConfig.isValidEndpoint("HTTPS://example.com"))
-        #expect(FeedbackDuckConfig.isValidEndpoint("https://127.0.0.1:8080/v1"))
-        #expect(FeedbackDuckConfig.isValidEndpoint("https://feedback.example.com/v1/feedback"))
+        #expect(FeedbackDuckConfig.isValidEndpoint("https://127.0.0.1:8080/v2"))
+        #expect(FeedbackDuckConfig.isValidEndpoint("https://feedback.example.com/v2/feedback"))
+        let slashURL = try #require(URL(string: "https://feedback.example.com/"))
+        let exactURL = try #require(URL(string: "https://feedback.example.com/v2/feedback"))
+        #expect(
+            FeedbackDuckClient.feedbackURL(from: TestSupport.endpoint).absoluteString
+                == "https://feedback.example.com/v2/feedback"
+        )
+        #expect(
+            FeedbackDuckClient.feedbackURL(from: slashURL).absoluteString
+                == "https://feedback.example.com/v2/feedback"
+        )
+        #expect(
+            FeedbackDuckClient.feedbackURL(from: exactURL).absoluteString
+                == "https://feedback.example.com/v2/feedback"
+        )
     }
 
     @Test("Invalid endpoint never reaches the transport and leaves no runtime")

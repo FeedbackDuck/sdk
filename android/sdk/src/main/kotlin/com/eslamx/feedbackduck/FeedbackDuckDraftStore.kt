@@ -89,7 +89,9 @@ internal class FeedbackDuckDraftStore(
         email: String?,
         diagnostics: FeedbackDiagnostics,
         isPublicRepo: Boolean = false,
-        screenshot: String? = null,
+        dictated: Boolean = false,
+        screenshotBytes: ByteArray? = null,
+        voiceNote: VoiceNote? = null,
     ): FeedbackReport = FeedbackReport(
         appId = appId,
         reportId = UUID.randomUUID().toString().lowercase(),
@@ -99,7 +101,9 @@ internal class FeedbackDuckDraftStore(
         title = title,
         email = email,
         diagnostics = diagnostics,
-        screenshot = screenshot,
+        dictated = if (dictated || voiceNote?.dictated == true) true else null,
+        screenshotBytes = screenshotBytes,
+        voiceNote = voiceNote,
     ).normalized().forRepo(isPublicRepo)
 
     /** Read the pending draft. Quarantine the file only after a parse failure. */
@@ -311,19 +315,31 @@ internal class FeedbackDuckDraftStore(
         return FeedbackJson.stringify(JsonValue.ObjectValue(root))
     }
 
-    private fun encodeDraftFields(draft: FeedbackDuckDraft): JsonValue.ObjectValue =
-        JsonValue.ObjectValue(
-            linkedMapOf(
-                "createdAtMillis" to JsonValue.IntValue(draft.createdAtMillis),
-                "attemptCount" to JsonValue.IntValue(draft.attemptCount.toLong()),
-                "lastResultRetryable" to JsonValue.BoolValue(draft.lastResultRetryable),
-                "report" to FeedbackJson.reportValue(draft.report),
-            ),
+    private fun encodeDraftFields(draft: FeedbackDuckDraft): JsonValue.ObjectValue {
+        val fields = linkedMapOf<String, JsonValue>(
+            "createdAtMillis" to JsonValue.IntValue(draft.createdAtMillis),
+            "attemptCount" to JsonValue.IntValue(draft.attemptCount.toLong()),
+            "lastResultRetryable" to JsonValue.BoolValue(draft.lastResultRetryable),
+            "report" to FeedbackJson.reportValue(draft.report),
         )
+        draft.report.screenshotBytes?.let { bytes ->
+            fields["screenshot"] = JsonValue.TextValue(Base64.getEncoder().encodeToString(bytes))
+        }
+        draft.report.voiceNote?.let { note ->
+            fields["voiceNote"] = JsonValue.ObjectValue(
+                linkedMapOf(
+                    "audio" to JsonValue.TextValue(Base64.getEncoder().encodeToString(note.m4aBytes)),
+                    "durationMs" to JsonValue.IntValue(note.durationMs.toLong()),
+                    "dictated" to JsonValue.BoolValue(note.dictated),
+                ),
+            )
+        }
+        return JsonValue.ObjectValue(fields)
+    }
 
     @Suppress("ReturnCount")
     private fun decodeDraftFields(root: JsonValue?): FeedbackDuckDraft? {
-        val report = decodeReport(FeedbackJson.objectField(root, "report")) ?: return null
+        val report = decodeReport(FeedbackJson.objectField(root, "report"), root) ?: return null
         return FeedbackDuckDraft(
             report = report,
             createdAtMillis = FeedbackJson.intField(root, "createdAtMillis") ?: clock(),
@@ -333,11 +349,15 @@ internal class FeedbackDuckDraftStore(
     }
 
     @Suppress("ReturnCount")
-    private fun decodeReport(value: JsonValue?): FeedbackReport? {
+    private fun decodeReport(value: JsonValue?, draftRoot: JsonValue?): FeedbackReport? {
         val type = FeedbackJson.textField(value, "type")
             ?.let { wire -> FeedbackType.entries.firstOrNull { it.wire == wire } }
             ?: return null
         val diagnostics = FeedbackJson.objectField(value, "diagnostics") ?: return null
+        val screenshotBase64 = FeedbackJson.textField(draftRoot, "screenshot")
+            ?: FeedbackJson.textField(value, "screenshot")
+        val screenshotBytes = screenshotBase64?.let { decodeBase64(it) }
+        val voiceNote = decodeVoiceNote(FeedbackJson.objectField(draftRoot, "voiceNote"))
         return FeedbackReport(
             appId = FeedbackJson.textField(value, "appId") ?: return null,
             reportId = FeedbackJson.textField(value, "reportId") ?: return null,
@@ -353,8 +373,24 @@ internal class FeedbackDuckDraftStore(
                 locale = FeedbackJson.textField(diagnostics, "locale") ?: return null,
                 platform = FeedbackJson.textField(diagnostics, "platform") ?: FeedbackLimits.PLATFORM_ANDROID,
             ),
-            screenshot = FeedbackJson.textField(value, "screenshot"),
+            dictated = FeedbackJson.boolField(value, "dictated")?.takeIf { it },
+            screenshotBytes = screenshotBytes,
+            voiceNote = voiceNote,
         )
+    }
+
+    private fun decodeVoiceNote(value: JsonValue?): VoiceNote? {
+        val encoded = FeedbackJson.textField(value, "audio") ?: return null
+        val bytes = decodeBase64(encoded) ?: return null
+        val durationMs = FeedbackJson.intField(value, "durationMs")?.toInt() ?: return null
+        val dictated = FeedbackJson.boolField(value, "dictated") ?: false
+        return VoiceNote(m4aBytes = bytes, durationMs = durationMs, dictated = dictated)
+    }
+
+    private fun decodeBase64(value: String): ByteArray? = try {
+        Base64.getDecoder().decode(value)
+    } catch (_: IllegalArgumentException) {
+        null
     }
 
     private fun newInstallId(): String {
@@ -395,7 +431,7 @@ internal class FeedbackDuckDraftStore(
     companion object {
         const val DRAFT_FILE = "feedback-duck-draft.json"
         const val INSTALL_ID_FILE = "feedback-duck-install-id.txt"
-        private const val SCHEMA_VERSION = 2L
+        private const val SCHEMA_VERSION = 3L
         private const val INSTALL_ID_BYTES = 16
         private val INSTALL_ID_PATTERN = Regex("^[A-Za-z0-9_-]{16,64}$")
     }

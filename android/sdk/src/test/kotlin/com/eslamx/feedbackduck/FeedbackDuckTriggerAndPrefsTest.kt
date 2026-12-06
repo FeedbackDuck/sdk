@@ -78,7 +78,7 @@ class FeedbackDuckTriggerAndPrefsTest {
                 bubble = FeedbackDuckTrigger.Off,
                 shake = FeedbackDuckTrigger.Off,
             ),
-            transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+            transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
         )
         job.join()
@@ -106,7 +106,7 @@ class FeedbackDuckTriggerAndPrefsTest {
         FeedbackDuck.configureInternal(
             context = context,
             config = firstConfig,
-            transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+            transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
         ).join()
 
@@ -123,7 +123,7 @@ class FeedbackDuckTriggerAndPrefsTest {
         FeedbackDuck.configureInternal(
             context = context,
             config = firstConfig,
-            transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+            transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
         ).join()
 
@@ -170,7 +170,7 @@ class FeedbackDuckTriggerAndPrefsTest {
         FeedbackDuck.configureInternal(
             context = context,
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "test-app", appName = "Test App"),
-            transport = FeedbackTransport { _, _ ->
+            transport = FeedbackTransport {
                 calls += 1
                 FeedbackHttpResponse(201, "{\"reportId\":\"${report.reportId}\"}")
             },
@@ -206,7 +206,7 @@ class FeedbackDuckTriggerAndPrefsTest {
         FeedbackDuck.configureInternal(
             context = context,
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "test-app", appName = "Test App"),
-            transport = FeedbackTransport { _, _ ->
+            transport = FeedbackTransport {
                 calls += 1
                 FeedbackHttpResponse(201, "{}")
             },
@@ -226,7 +226,7 @@ class FeedbackDuckTriggerAndPrefsTest {
         FeedbackDuck.configureInternal(
             context = context,
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "test-app", appName = "Test App"),
-            transport = FeedbackTransport { _, _ ->
+            transport = FeedbackTransport {
                 calls += 1
                 started.complete(Unit)
                 release.await()
@@ -273,7 +273,7 @@ class FeedbackDuckTriggerAndPrefsTest {
         FeedbackDuck.configureInternal(
             context = context,
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "test-app", appName = "Test App"),
-            transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+            transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
         ).join()
 
@@ -330,7 +330,7 @@ class FeedbackDuckTriggerAndPrefsTest {
                 bubble = FeedbackDuckTrigger.On,
                 branding = false,
             ),
-            transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+            transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
         ).join()
 
@@ -367,7 +367,7 @@ class FeedbackDuckTriggerAndPrefsTest {
         )) {
             FeedbackDuck.resetForTesting()
             var calls = 0
-            val transport = FeedbackTransport { _, _ ->
+            val transport = FeedbackTransport {
                 calls += 1
                 FeedbackHttpResponse(201, "{}")
             }
@@ -412,7 +412,7 @@ class FeedbackDuckTriggerAndPrefsTest {
         )
 
         var calls = 0
-        val transport = FeedbackTransport { _, _ ->
+        val transport = FeedbackTransport {
             calls += 1
             FeedbackHttpResponse(500, "{}")
         }

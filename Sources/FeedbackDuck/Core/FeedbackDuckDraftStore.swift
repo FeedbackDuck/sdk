@@ -119,11 +119,20 @@ enum FeedbackDuckStoreError: Error, Equatable, Sendable {
     case unreadableFile
 }
 
+/// Base64-encoded voice note persisted alongside a pending draft.
+struct FeedbackDuckStoredVoiceNote: Codable, Sendable, Equatable {
+    let audio: String
+    let durationMs: Int
+    let dictated: Bool
+}
+
 /// On-disk state. `schemaVersion` guards future changes.
 struct FeedbackDuckStoredState: Codable, Sendable, Equatable {
     var schemaVersion: Int
     var installId: String
     var draft: FeedbackReport?
+    var draftScreenshot: String?
+    var draftVoiceNote: FeedbackDuckStoredVoiceNote?
     /// The stored draft was last `retry`. Nil for old files and for a new draft.
     var draftWasRetryable: Bool?
 
@@ -131,13 +140,15 @@ struct FeedbackDuckStoredState: Codable, Sendable, Equatable {
         schemaVersion: FeedbackDuckDraftStore.schemaVersion,
         installId: "",
         draft: nil,
+        draftScreenshot: nil,
+        draftVoiceNote: nil,
         draftWasRetryable: nil
     )
 }
 
 /// Holds at most one pending report and the install ID.
 actor FeedbackDuckDraftStore {
-    static let schemaVersion = 2
+    static let schemaVersion = 3
 
     private let files: any FeedbackDuckFileStore
     private var cached: FeedbackDuckStoredState?
@@ -195,6 +206,14 @@ actor FeedbackDuckDraftStore {
         var next = try writableState()
         next.installId = currentInstallId()
         next.draft = report
+        next.draftScreenshot = report.screenshotData?.base64EncodedString()
+        next.draftVoiceNote = report.voiceNote.map {
+            FeedbackDuckStoredVoiceNote(
+                audio: $0.m4aData.base64EncodedString(),
+                durationMs: $0.durationMs,
+                dictated: $0.dictated
+            )
+        }
         next.draftWasRetryable = false
         try persist(next)
     }
@@ -214,6 +233,8 @@ actor FeedbackDuckDraftStore {
         guard let draft = current.draft, draft.reportId == reportId else { return }
         var next = current
         next.draft = nil
+        next.draftScreenshot = nil
+        next.draftVoiceNote = nil
         next.draftWasRetryable = nil
         try persist(next)
     }
@@ -222,6 +243,8 @@ actor FeedbackDuckDraftStore {
     func discardDraft() throws {
         var next = try writableState()
         next.draft = nil
+        next.draftScreenshot = nil
+        next.draftVoiceNote = nil
         next.draftWasRetryable = nil
         try persist(next)
     }
@@ -252,6 +275,14 @@ actor FeedbackDuckDraftStore {
 
     private struct SchemaHeader: Decodable {
         let schemaVersion: Int
+    }
+
+    private struct LegacyState: Decodable {
+        let draft: LegacyDraft?
+    }
+
+    private struct LegacyDraft: Decodable {
+        let screenshot: String?
     }
 
     /// Returns the cached state. A read error returns empty state without caching.
@@ -292,13 +323,35 @@ actor FeedbackDuckDraftStore {
         guard
             header.schemaVersion >= 1,
             header.schemaVersion <= Self.schemaVersion,
-            let decoded = try? JSONDecoder().decode(FeedbackDuckStoredState.self, from: data),
+            var decoded = try? JSONDecoder().decode(FeedbackDuckStoredState.self, from: data),
             Self.isInstallIDValid(decoded.installId) || decoded.installId.isEmpty
         else {
             try? files.quarantine()
             return .empty
         }
+        Self.hydrateAttachments(state: &decoded, rawData: data, schemaVersion: header.schemaVersion)
         return decoded
+    }
+
+    private static func hydrateAttachments(
+        state: inout FeedbackDuckStoredState,
+        rawData: Data,
+        schemaVersion: Int
+    ) {
+        guard var draft = state.draft else { return }
+        if let encoded = state.draftScreenshot, let data = Data(base64Encoded: encoded) {
+            draft.screenshotData = data
+        } else if schemaVersion <= 2 {
+            let legacy = try? JSONDecoder().decode(LegacyState.self, from: rawData)
+            if let encoded = legacy?.draft?.screenshot, let data = Data(base64Encoded: encoded) {
+                draft.screenshotData = data
+                state.draftScreenshot = encoded
+            }
+        }
+        if let note = state.draftVoiceNote, let data = Data(base64Encoded: note.audio) {
+            draft.voiceNote = VoiceNote(m4aData: data, durationMs: note.durationMs, dictated: note.dictated)
+        }
+        state.draft = draft
     }
 
     private func persist(_ state: FeedbackDuckStoredState) throws {

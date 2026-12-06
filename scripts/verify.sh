@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-python3 -c "import json; json.load(open('contract/vectors.json')); json.load(open('contract/feedback.v1.schema.json'))"
+python3 -c "import json; json.load(open('contract/vectors.json')); json.load(open('contract/feedback.v1.schema.json')); json.load(open('contract/feedback.v2.schema.json'))"
 echo "[verify] contract JSON parses"
 
 if [[ "${SKIP_IOS:-false}" != "true" ]]; then

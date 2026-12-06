@@ -77,7 +77,7 @@ struct ScreenshotFlowTests {
         model.message = "Look at this screen"
         model.isScreenshotAttached = true
         #expect(await model.validateAndPreparePreview())
-        #expect(model.preparedReport?.screenshot != nil)
+        #expect(model.preparedReport?.screenshotData != nil)
 
         await model.sendPreparedReport()
         #expect(model.resultKind == .rejected)
@@ -93,7 +93,7 @@ struct ScreenshotFlowTests {
         model.isScreenshotAttached = false
         #expect(model.screenshotError == nil)
         #expect(await model.validateAndPreparePreview())
-        #expect(model.preparedReport?.screenshot == nil)
+        #expect(model.preparedReport?.screenshotData == nil)
 
         await model.sendPreparedReport()
         #expect(model.resultKind == .delivered)
@@ -126,23 +126,23 @@ struct ScreenshotFlowTests {
         model.message = "Network blip"
         model.isScreenshotAttached = true
         #expect(await model.validateAndPreparePreview())
-        let expectedScreenshot = try #require(model.preparedReport?.screenshot)
+        let expectedScreenshot = try #require(model.preparedReport?.screenshotData)
 
         await model.sendPreparedReport()
         #expect(model.resultKind == .retry)
 
         let savedDraft = try #require(await store.pendingDraft())
-        #expect(savedDraft.screenshot == expectedScreenshot)
+        #expect(savedDraft.screenshotData == expectedScreenshot)
 
         await model.handleResultSecondary()
         #expect(model.resultKind == .delivered)
 
         let requests = transport.recordedRequests()
         #expect(requests.count == 2)
-        let firstSent = try JSONDecoder().decode(FeedbackReport.self, from: #require(requests[0].body))
-        let secondSent = try JSONDecoder().decode(FeedbackReport.self, from: #require(requests[1].body))
-        #expect(firstSent.screenshot == expectedScreenshot)
-        #expect(secondSent.screenshot == expectedScreenshot)
+        let firstParts = try TestSupport.parseMultipart(contentType: requests[0].contentType, body: requests[0].body)
+        let secondParts = try TestSupport.parseMultipart(contentType: requests[1].contentType, body: requests[1].body)
+        #expect(firstParts.first(where: { $0.name == "screenshot" })?.data == expectedScreenshot)
+        #expect(secondParts.first(where: { $0.name == "screenshot" })?.data == expectedScreenshot)
     }
 
     @Test("Public repo and screenshots=false hide the screenshot row")

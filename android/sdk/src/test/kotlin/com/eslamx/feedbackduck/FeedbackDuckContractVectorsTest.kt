@@ -1,11 +1,13 @@
 package com.eslamx.feedbackduck
 
 import java.io.File
-import java.util.Base64
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FeedbackDuckContractVectorsTest {
@@ -63,9 +65,18 @@ class FeedbackDuckContractVectorsTest {
             val isPublicRepo = item.getBoolean("isPublicRepo")
             val expect = item.getJSONObject("expect")
 
-            val screenshotBase64 = if (item.has("screenshotBytes") && !item.isNull("screenshotBytes")) {
-                val byteCount = item.getInt("screenshotBytes")
-                Base64.getEncoder().encodeToString(ByteArray(byteCount) { 0x42 })
+            val screenshotBytes = if (item.has("screenshotBytes") && !item.isNull("screenshotBytes")) {
+                ByteArray(item.getInt("screenshotBytes")) { 0x42 }
+            } else {
+                null
+            }
+            val dictatedInput = input.optBoolean("dictated", false)
+            val voiceNote = if (item.has("audioBytes") && !item.isNull("audioBytes")) {
+                VoiceNote(
+                    m4aBytes = ByteArray(item.getInt("audioBytes")) { 0x24 },
+                    durationMs = item.optInt("audioDurationMs", 1000),
+                    dictated = dictatedInput,
+                )
             } else {
                 null
             }
@@ -80,7 +91,9 @@ class FeedbackDuckContractVectorsTest {
                 title = expandString(input, "title"),
                 email = expandString(input, "email"),
                 diagnostics = diagnostics,
-                screenshot = screenshotBase64,
+                dictated = if (dictatedInput) true else null,
+                screenshotBytes = screenshotBytes,
+                voiceNote = voiceNote,
             )
 
             val problem = report.validationProblem(isPublicRepo = isPublicRepo)
@@ -100,6 +113,10 @@ class FeedbackDuckContractVectorsTest {
                             val expectedEmail = if (expect.isNull("email")) null else expect.getString("email")
                             assertEquals("Vector '$name' email", expectedEmail, normalized.email)
                         }
+                        "dictated" -> {
+                            val expectedDictated = if (expect.isNull("dictated")) null else expect.getBoolean("dictated")
+                            assertEquals("Vector '$name' dictated", expectedDictated, normalized.dictated)
+                        }
                         else -> error("Unhandled validation expect key '$key' in vector '$name'")
                     }
                 }
@@ -116,6 +133,9 @@ class FeedbackDuckContractVectorsTest {
                                 "emailInvalid" -> FeedbackProblem.INVALID_EMAIL
                                 "bodyTooLarge" -> FeedbackProblem.BODY_TOO_LARGE
                                 "screenshotTooLarge" -> FeedbackProblem.SCREENSHOT_TOO_LARGE
+                                "audioTooLarge" -> FeedbackProblem.AUDIO_TOO_LARGE
+                                "audioTooLong" -> FeedbackProblem.AUDIO_TOO_LONG
+                                "audioInvalid" -> FeedbackProblem.AUDIO_INVALID
                                 else -> error("Unknown expected error in '$name': ${expect.getString("error")}")
                             }
                             assertEquals("Vector '$name' error", expectedError, problem)
@@ -196,6 +216,109 @@ class FeedbackDuckContractVectorsTest {
             }
             if (kind == "delivered" && !expect.has("reportId")) {
                 assertEquals("Vector '$name' default reportId", fallbackReportId, (actual as FeedbackDuckResult.Delivered).reportId)
+            }
+        }
+    }
+
+    @Test
+    fun allMultipartVectorsPass() = runBlocking {
+        val fixed = vectors.getJSONObject("fixed")
+        val appId = fixed.getString("appId")
+        val installId = fixed.getString("installId")
+        val reportId = fixed.getString("reportId")
+        val diagnostics = fixedDiagnostics()
+        val cases = vectors.getJSONArray("multipart")
+        assertTrue(cases.length() > 0)
+
+        for (i in 0 until cases.length()) {
+            val item = cases.getJSONObject(i)
+            val name = item.getString("name")
+            val input = item.getJSONObject("input")
+            val isPublicRepo = item.getBoolean("isPublicRepo")
+            val dictatedInput = input.optBoolean("dictated", false)
+            val screenshotBytes = if (item.has("screenshotBytes") && !item.isNull("screenshotBytes")) {
+                ByteArray(item.getInt("screenshotBytes")) { 0xAB.toByte() }
+            } else {
+                null
+            }
+            val voiceNote = if (item.has("audioBytes") && !item.isNull("audioBytes")) {
+                VoiceNote(
+                    m4aBytes = ByteArray(item.getInt("audioBytes")) { 0xCD.toByte() },
+                    durationMs = item.optInt("audioDurationMs", 1000),
+                    dictated = dictatedInput,
+                )
+            } else {
+                null
+            }
+            val type = FeedbackType.entries.first { it.wire == input.getString("type") }
+            val report = FeedbackReport(
+                appId = appId,
+                reportId = reportId,
+                installId = installId,
+                type = type,
+                message = expandString(input, "message").orEmpty(),
+                title = expandString(input, "title"),
+                email = expandString(input, "email"),
+                diagnostics = diagnostics,
+                dictated = if (dictatedInput) true else null,
+                screenshotBytes = screenshotBytes,
+                voiceNote = voiceNote,
+            )
+
+            var capturedRequest: FeedbackHttpRequest? = null
+            val client = FeedbackDuckClient(
+                transport = FeedbackTransport { request ->
+                    capturedRequest = request
+                    FeedbackHttpResponse(201, "{}")
+                },
+                isPublicRepo = isPublicRepo,
+                endpoint = TEST_ENDPOINT,
+            )
+            assertTrue("Vector '$name' failed to deliver", client.send(report) is FeedbackDuckResult.Delivered)
+
+            val request = capturedRequest!!
+            val expect = item.getJSONObject("expect")
+            assertTrue("Vector '$name' endpoint", request.url.endsWith(expect.getString("endpointPath")))
+
+            val actualParts = parseMultipart(request)
+            val expectedParts = expect.getJSONArray("parts")
+            assertEquals("Vector '$name' part count", expectedParts.length(), actualParts.size)
+            for (partIndex in 0 until expectedParts.length()) {
+                val expectedPart = expectedParts.getJSONObject(partIndex)
+                val actualPart = actualParts[partIndex]
+                assertEquals("Vector '$name' part[$partIndex] name", expectedPart.getString("name"), actualPart.name)
+                assertEquals(
+                    "Vector '$name' part[$partIndex] contentType",
+                    expectedPart.getString("contentType"),
+                    actualPart.contentType,
+                )
+                val expectedFilename = if (expectedPart.isNull("filename")) null else expectedPart.getString("filename")
+                assertEquals("Vector '$name' part[$partIndex] filename", expectedFilename, actualPart.filename)
+            }
+
+            val reportJson = JSONObject(actualParts[0].data.toString(Charsets.UTF_8))
+            assertEquals("Vector '$name' v", expect.getInt("reportV"), reportJson.getInt("v"))
+            assertEquals(
+                "Vector '$name' screenshot field",
+                expect.getBoolean("reportHasScreenshot"),
+                reportJson.has("screenshot"),
+            )
+            if (expect.isNull("reportDictated")) {
+                assertFalse("Vector '$name' dictated absent", reportJson.has("dictated"))
+            } else {
+                assertEquals(
+                    "Vector '$name' dictated",
+                    expect.getBoolean("reportDictated"),
+                    reportJson.getBoolean("dictated"),
+                )
+            }
+            if (screenshotBytes != null) {
+                val shotPart = actualParts.first { it.name == "screenshot" }
+                assertTrue("Vector '$name' screenshot bytes", screenshotBytes.contentEquals(shotPart.data))
+            }
+            if (voiceNote != null) {
+                val audioPart = actualParts.first { it.name == "audio" }
+                assertTrue("Vector '$name' audio bytes", voiceNote.m4aBytes.contentEquals(audioPart.data))
             }
         }
     }

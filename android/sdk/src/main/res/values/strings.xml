@@ -76,5 +76,13 @@
     <string name="feedback_editor_canvas">Screenshot. Drag to mark it.</string>
     <string name="feedback_preview_screenshot">Screenshot</string>
     <string name="feedback_preview_private_screenshot">Only the %1$s team sees this. The screenshot is kept for 180 days.</string>
+    <string name="feedback_preview_voice_note">The voice note is kept for 180 days.</string>
+    <string name="feedback_form_voice_mic">Record voice note</string>
+    <string name="feedback_form_voice_stop">Stop recording</string>
+    <string name="feedback_form_voice_permission_denied">Microphone access is off. You can still type your note.</string>
+    <string name="feedback_form_voice_attach">Attach my voice note</string>
+    <string name="feedback_form_voice_title">Voice note</string>
+    <string name="feedback_form_voice_delete">Delete</string>
+    <string name="feedback_form_error_audio_invalid">Remove the voice note and try again.</string>
     <string name="feedback_footer_brand">Sent with Feedback Duck</string>
 </resources>

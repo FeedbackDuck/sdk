@@ -34,11 +34,30 @@ class CustomizationTest {
         assertTrue(publicRepo.hasPublicRepoSlug)
         assertEquals(FeedbackDuckFieldMode.Off, publicRepo.effectiveFields.screenshot)
         assertEquals(FeedbackDuckFieldMode.Off, publicRepo.effectiveFields.email)
+        assertEquals(FeedbackDuckVoiceMode.Off, publicRepo.effectiveFields.voice)
         assertFalse(publicRepo.effectiveFields.markup)
+
+        val publicWithVoice = FeedbackDuckConfig(
+            appId = "demo",
+            appName = "Demo",
+            endpoint = TEST_ENDPOINT,
+            fields = FeedbackDuckFields(voice = FeedbackDuckVoiceMode.Optional),
+            publicRepo = FeedbackDuckPublicRepo("FeedbackDuck/demo"),
+        )
+        assertEquals(FeedbackDuckVoiceMode.Off, publicWithVoice.effectiveFields.voice)
 
         val defaults = FeedbackDuckConfig(appId = "demo", appName = "Demo", endpoint = TEST_ENDPOINT)
         assertEquals(FeedbackDuckFieldMode.Optional, defaults.effectiveFields.screenshot)
+        assertEquals(FeedbackDuckVoiceMode.Off, defaults.effectiveFields.voice)
         assertFalse(defaults.isPublic)
+
+        val voiceEnabled = FeedbackDuckConfig(
+            appId = "demo",
+            appName = "Demo",
+            endpoint = TEST_ENDPOINT,
+            fields = FeedbackDuckFields(voice = FeedbackDuckVoiceMode.Optional),
+        )
+        assertEquals(FeedbackDuckVoiceMode.Optional, voiceEnabled.effectiveFields.voice)
     }
 
     @Test
@@ -121,6 +140,20 @@ class CustomizationTest {
             "Send a note to Demo",
             strings.getByResourceId(R.string.feedback_row_title),
         )
+        val voiceKeys = listOf(
+            "feedback.form.voice.mic",
+            "feedback.form.voice.stop",
+            "feedback.form.voice.permission_denied",
+            "feedback.form.voice.attach",
+            "feedback.form.voice.title",
+            "feedback.form.voice.delete",
+            "feedback.preview.voice_note",
+            "feedback.form.error.audio_invalid",
+        )
+        for (key in voiceKeys) {
+            val resolved = strings.get(key)
+            assertTrue("Missing resolution for $key", resolved.isNotBlank() && resolved != key)
+        }
     }
 
     @Test
@@ -242,7 +275,7 @@ class CustomizationTest {
     ): FeedbackDuckFormModel {
         val store = FeedbackDuckDraftStore(Files.createTempDirectory("feedback-duck-custom").toFile())
         val client = FeedbackDuckClient(
-            transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+            transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
             isPublicRepo = config.isPublic,
             endpoint = TEST_ENDPOINT,
         )

@@ -28,25 +28,27 @@ class FeedbackDuckFormModelTest {
 
     private fun newModel(
         isPublicRepo: Boolean = false,
+        voiceMode: FeedbackDuckVoiceMode = FeedbackDuckVoiceMode.Off,
         scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
         diagnosticsProvider: () -> FeedbackDiagnostics = { fixedDiagnostics },
         inFlightMutex: Mutex = Mutex(),
         inFlightIds: MutableSet<String> = mutableSetOf(),
         draftMutex: Mutex = Mutex(),
         storeOverride: FeedbackDuckDraftStore? = null,
-        handler: suspend (String, String) -> FeedbackHttpResponse = { _, _ -> FeedbackHttpResponse(201, "{}") },
+        handler: suspend (FeedbackHttpRequest) -> FeedbackHttpResponse = { FeedbackHttpResponse(201, "{}") },
     ): Pair<FeedbackDuckFormModel, FeedbackDuckDraftStore> {
         val store = storeOverride ?: FeedbackDuckDraftStore(Files.createTempDirectory("feedback-duck-form").toFile())
         val client = FeedbackDuckClient(
-            transport = FeedbackTransport { url, body -> handler(url, body) },
+            transport = FeedbackTransport { request -> handler(request) },
             isPublicRepo = isPublicRepo,
-        endpoint = TEST_ENDPOINT,
+            endpoint = TEST_ENDPOINT,
         )
         val model = FeedbackDuckFormModel(
             config = FeedbackDuckConfig(
                 endpoint = TEST_ENDPOINT,
                 appId = "demo-android",
                 appName = "Demo",
+                fields = FeedbackDuckFields(voice = voiceMode),
                 publicRepo = if (isPublicRepo) FeedbackDuckPublicRepo("a/b") else null,
             ),
             draftStore = store,
@@ -99,9 +101,9 @@ class FeedbackDuckFormModelTest {
     @Test
     fun deliveredSendSavesThenClearsMatchingDraft() = runBlocking {
         var sentBody = ""
-        val (model, store) = newModel { _, body ->
-            sentBody = body
-            val reportId = FeedbackJson.textField(body, "reportId")!!
+        val (model, store) = newModel { request ->
+            sentBody = reportJsonString(request)
+            val reportId = FeedbackJson.textField(sentBody, "reportId")!!
             FeedbackHttpResponse(201, "{\"reportId\":\"$reportId\"}")
         }
 
@@ -124,9 +126,9 @@ class FeedbackDuckFormModelTest {
     @Test
     fun retryResponseKeepsDraftAndSendNowClearsWhenRecovered() = runBlocking {
         var attempt = 0
-        val (model, store) = newModel { _, body ->
+        val (model, store) = newModel { request ->
             attempt += 1
-            val reportId = FeedbackJson.textField(body, "reportId")!!
+            val reportId = FeedbackJson.textField(reportJsonString(request), "reportId")!!
             if (attempt == 1) {
                 FeedbackHttpResponse(429, "", retryAfterSeconds = 30)
             } else {
@@ -160,8 +162,8 @@ class FeedbackDuckFormModelTest {
     @Test
     fun bodyReportIdIsIgnoredAndRequestReportIdClearsDraft() = runBlocking {
         var requestReportId = ""
-        val (model, store) = newModel { _, body ->
-            requestReportId = FeedbackJson.textField(body, "reportId")!!
+        val (model, store) = newModel { request ->
+            requestReportId = FeedbackJson.textField(reportJsonString(request), "reportId")!!
             FeedbackHttpResponse(201, "{\"reportId\":\"different-report-id\"}")
         }
 
@@ -177,7 +179,7 @@ class FeedbackDuckFormModelTest {
 
     @Test
     fun discardAndEditFromRejectedBehavePerContract() = runBlocking {
-        val (model, store) = newModel { _, _ ->
+        val (model, store) = newModel {
             FeedbackHttpResponse(400, "{\"error\":\"invalid:email\"}")
         }
 
@@ -205,7 +207,7 @@ class FeedbackDuckFormModelTest {
     @Test
     fun rejectedFieldMappingCoversTitleEmailMessageAndUnknownOrNull() = runBlocking {
         var errorPayload = "{\"error\":\"invalid:title\"}"
-        val (model, _) = newModel { _, _ -> FeedbackHttpResponse(400, errorPayload) }
+        val (model, _) = newModel { FeedbackHttpResponse(400, errorPayload) }
 
         model.onTitleChanged("Title")
         model.onMessageChanged("Message body")
@@ -278,13 +280,13 @@ class FeedbackDuckFormModelTest {
         val executor = FeedbackSendExecutor(
             draftStore = store,
             client = FeedbackDuckClient(
-                FeedbackTransport { _, _ ->
+                FeedbackTransport { _ ->
                     transportCalls += 1
                     started.complete(Unit)
                     release.await()
                     FeedbackHttpResponse(201, "{}")
                 },
-            endpoint = TEST_ENDPOINT,
+                endpoint = TEST_ENDPOINT,
             ),
             draftMutex = draftMutex,
             inFlightMutex = inFlightMutex,
@@ -297,7 +299,7 @@ class FeedbackDuckFormModelTest {
             inFlightIds = inFlightIds,
             draftMutex = draftMutex,
             storeOverride = store,
-        ) { _, _ ->
+        ) {
             transportCalls += 1
             FeedbackHttpResponse(201, "{}")
         }
@@ -345,12 +347,12 @@ class FeedbackDuckFormModelTest {
         val executor = FeedbackSendExecutor(
             draftStore = store,
             client = FeedbackDuckClient(
-                FeedbackTransport { _, _ ->
+                FeedbackTransport { _ ->
                     started.complete(Unit)
                     release.await()
                     FeedbackHttpResponse(500, "")
                 },
-            endpoint = TEST_ENDPOINT,
+                endpoint = TEST_ENDPOINT,
             ),
             draftMutex = Mutex(),
             inFlightMutex = Mutex(),
@@ -384,7 +386,7 @@ class FeedbackDuckFormModelTest {
         val (model, _) = newModel(
             scope = runtimeScope,
             storeOverride = store,
-        ) { _, _ ->
+        ) {
             started.complete(Unit)
             release.await()
             FeedbackHttpResponse(201, "{}")
@@ -421,7 +423,7 @@ class FeedbackDuckFormModelTest {
         val blockerFile = Files.createTempFile("feedback-duck-unwritable", ".tmp").toFile()
         val store = FeedbackDuckDraftStore(blockerFile)
         var calls = 0
-        val (model, _) = newModel(storeOverride = store) { _, _ ->
+        val (model, _) = newModel(storeOverride = store) {
             calls += 1
             if (calls == 1) FeedbackHttpResponse(503, "") else FeedbackHttpResponse(201, "{}")
         }
@@ -459,5 +461,42 @@ class FeedbackDuckFormModelTest {
         assertNotNull(diagThread)
         assertNotEquals(callerThread, diagThread)
         runtimeScope.cancel()
+    }
+
+    @Test
+    fun voiceNoteAllowsEmptyMessageAndMapsInvalidAudioRejection() = runBlocking {
+        val sentRequests = mutableListOf<FeedbackHttpRequest>()
+        var nextStatus = 400
+        var nextBody = "{\"error\":\"invalid:audio\"}"
+        val (model, store) = newModel(voiceMode = FeedbackDuckVoiceMode.Optional) { request ->
+            sentRequests += request
+            FeedbackHttpResponse(nextStatus, nextBody)
+        }
+
+        val voice = VoiceNote(byteArrayOf(1, 2, 3, 4), durationMs = 3_200, dictated = true)
+        assertFalse(model.uiState.value.canPreview)
+        model.onVoiceNoteChanged(voice)
+        assertTrue(model.uiState.value.canPreview)
+
+        model.onPreviewTapped().join()
+        assertEquals(FeedbackDuckScreen.Preview, model.uiState.value.screen)
+        model.onSendTapped().join()
+        assertEquals(FeedbackDuckResult.Rejected(400, "audio"), model.uiState.value.result)
+        assertEquals(1, sentRequests.size)
+        val firstParts = parseMultipart(sentRequests[0])
+        assertEquals(listOf("report", "audio"), firstParts.map { it.name })
+        assertTrue(reportJsonObject(sentRequests[0]).getBoolean("dictated"))
+
+        model.onEditFromResult()
+        assertEquals(FeedbackFormFieldError.AUDIO_INVALID, model.uiState.value.voiceError)
+        assertEquals(voice, model.uiState.value.voiceNote)
+
+        nextStatus = 201
+        nextBody = "{}"
+        model.onPreviewTapped().join()
+        model.onSendTapped().join()
+        assertTrue(model.uiState.value.result is FeedbackDuckResult.Delivered)
+        assertNull(model.uiState.value.voiceNote)
+        assertEquals(FeedbackDuckDraftLoad.Missing, store.load())
     }
 }

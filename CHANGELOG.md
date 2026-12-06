@@ -2,6 +2,36 @@
 
 All notable changes to the Feedback Duck SDK.
 
+## 3.0.0 - 2026-12-06
+
+Adds v2 multipart submission, voice configuration, and attachment separation. This is a clean breaking release with no deprecated aliases.
+
+### Breaking changes
+
+| Concept | v2.x | v3.0.0 |
+| :--- | :--- | :--- |
+| `FeedbackDuckConfig.endpoint` | Full path `https://<domain>/v1/feedback` | Base Worker URL `https://<domain>` (posts to `/v2/feedback`) |
+| Request wire format | `POST` `application/json` with `"v": 1` | `POST` `multipart/form-data` with `report` (`"v": 2`), `screenshot`, `audio` |
+| Screenshot wire field | Top-level base64 string inside JSON | Raw `image/jpeg` part `screenshot`, removed from JSON |
+| Voice input config | Not present | `fields.voice` (`off` default, or `optional`) |
+| Dictation flag in `report` | Not present | Optional `"dictated": true` boolean in `report` JSON |
+| Empty message rule | Always rejected | Allowed only when `audio` is attached |
+| Android `FeedbackTransport` | `post(url: String, body: String, ...)` | Multipart byte payload (`FeedbackHttpRequest`) |
+| Draft file `schemaVersion` | `2` (legacy `screenshot` in report) | `3` (stores attachments outside `report`; reads v1, v2, v3) |
+
+### Added
+
+- `FeedbackDuckConfig.fields.voice` (`off` default, or `optional`), forced `off` on public repos.
+- `VoiceNote` attachment support (`audio/mp4`, AAC-LC `.m4a` mono 24 kbps, max 524288 bytes, max 120 s).
+- Multipart client with random `FeedbackDuck-<UUID>` boundary and 30 s timeout when `screenshot` or `audio` is attached.
+- Eight voice string keys and English defaults on iOS (`Localizable.xcstrings`) and Android (`strings.xml`).
+- `contract/feedback.v2.schema.json` and shared `multipart` and voice test vectors in `contract/vectors.json`.
+
+### Changed
+
+- `docs/API.md` specifies the v3 contract, multipart wire format, voice behavior spec, and `v2 -> v3` migration guide.
+- Local draft persistence uses `schemaVersion: 3`, keeps `report` clean, and reads legacy v1 and v2 drafts.
+
 ## 2.1.0 - 2026-12-06
 
 ### Changed

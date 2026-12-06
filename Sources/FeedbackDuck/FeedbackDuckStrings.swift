@@ -82,6 +82,8 @@ struct FeedbackDuckStrings: Sendable {
             string(for: "feedback.form.error.too_large")
         case .screenshotTooLarge:
             string(for: "feedback.form.error.screenshot_invalid")
+        case .audioTooLarge, .audioTooLong, .audioInvalid:
+            string(for: "feedback.form.error.audio_invalid")
         case .appIdInvalid, .diagnosticsTooLong:
             string(for: "feedback.status.unexpected.body")
         }
@@ -103,6 +105,12 @@ struct FeedbackDuckStrings: Sendable {
         "feedback.form.screenshot": "Attach screenshot",
         "feedback.form.screenshot.detail": "Of the screen you were on. You can hide private parts.",
         "feedback.form.screenshot.markup": "Mark up",
+        "feedback.form.voice.mic": "Record voice note",
+        "feedback.form.voice.stop": "Stop recording",
+        "feedback.form.voice.permission_denied": "Microphone access is off. You can still type your note.",
+        "feedback.form.voice.attach": "Attach my voice note",
+        "feedback.form.voice.title": "Voice note",
+        "feedback.form.voice.delete": "Delete",
         "feedback.form.preview": "Preview",
         "feedback.form.error.message_empty": "Write a few words first.",
         "feedback.form.error.message_invalid": "Check this field.",
@@ -111,6 +119,7 @@ struct FeedbackDuckStrings: Sendable {
         "feedback.form.error.title_too_long": "Make the title shorter. The limit is 120 characters.",
         "feedback.form.error.email_invalid": "Check the email address.",
         "feedback.form.error.screenshot_invalid": "Remove the screenshot and try again.",
+        "feedback.form.error.audio_invalid": "Remove the voice note and try again.",
         "feedback.form.error.required": "This field is required.",
         "feedback.form.error.too_large": "Your note is too long. Make it shorter.",
         "feedback.form.title_required": "Title",
@@ -133,6 +142,7 @@ struct FeedbackDuckStrings: Sendable {
         "feedback.preview.private": "Only the {app} team sees this. No photos, files, or other app data are sent.",
         "feedback.preview.private_screenshot":
             "Only the {app} team sees this. The screenshot is kept for 180 days.",
+        "feedback.preview.voice_note": "The voice note is kept for 180 days.",
         "feedback.preview.public": "This will be posted publicly on GitHub. Do not include private data.",
         "feedback.preview.github_link": "Post with my GitHub account",
         "feedback.preview.github_note": "The screenshot is not included.",

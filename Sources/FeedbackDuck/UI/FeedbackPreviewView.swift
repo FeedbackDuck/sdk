@@ -19,7 +19,7 @@ struct FeedbackPreviewView: View {
                         if let screenshotImage = Self.screenshotImage(from: report) {
                             screenshotPanel(screenshotImage)
                         }
-                        privacyNote(hasScreenshot: report.screenshot != nil)
+                        privacyNote(hasScreenshot: report.screenshotData != nil)
                         if let issueURL = model.prefilledIssueURL {
                             githubLink(issueURL)
                         }
@@ -213,11 +213,7 @@ struct FeedbackPreviewView: View {
     }
 
     private static func screenshotImage(from report: FeedbackReport) -> UIImage? {
-        guard
-            let base64 = report.screenshot,
-            let data = Data(base64Encoded: base64)
-        else { return nil }
-        return UIImage(data: data)
+        report.screenshotData.flatMap(UIImage.init(data:))
     }
 
     private var footerBar: some View {

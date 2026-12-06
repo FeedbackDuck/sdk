@@ -7,6 +7,7 @@ final class FakeTransport: FeedbackDuckTransport, @unchecked Sendable {
     struct RecordedRequest: Sendable {
         let url: URL?
         let method: String?
+        let contentType: String?
         let body: Data?
         let timeoutInterval: TimeInterval
     }
@@ -51,6 +52,7 @@ final class FakeTransport: FeedbackDuckTransport, @unchecked Sendable {
                 RecordedRequest(
                     url: request.url,
                     method: request.httpMethod,
+                    contentType: request.value(forHTTPHeaderField: "Content-Type"),
                     body: request.httpBody,
                     timeoutInterval: request.timeoutInterval
                 )
@@ -183,8 +185,16 @@ struct FormModelAndRuntimeTests {
 
         let requests = transport.recordedRequests()
         #expect(requests.count == 2)
-        let sentFirst = try JSONDecoder().decode(FeedbackReport.self, from: #require(requests[0].body))
-        let sentSecond = try JSONDecoder().decode(FeedbackReport.self, from: #require(requests[1].body))
+        let sentFirst = try TestSupport.decodeReportPart(
+            contentType: requests[0].contentType,
+            body: requests[0].body
+        )
+        let sentSecond = try TestSupport.decodeReportPart(
+            contentType: requests[1].contentType,
+            body: requests[1].body
+        )
+        #expect(requests[0].url?.path == "/v2/feedback")
+        #expect(sentFirst.v == 2)
         #expect(sentFirst.reportId == expectedReportId)
         #expect(sentSecond.reportId == expectedReportId)
     }

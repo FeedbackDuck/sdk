@@ -1,11 +1,11 @@
 import Foundation
 
-// Wire contract for `POST /v1/feedback` (contract v1).
+// Wire contract for `POST /v2/feedback` (contract v2).
 // Frozen values. Do not add fields: the server rejects unknown keys.
 
 /// Contract constants shared by the client, the draft store, and the tests.
 enum FeedbackDuckContract {
-    static let version = 1
+    static let version = 2
     static let maximumAppIdLength = 64
     static let maximumMessageLength = 5000
     static let maximumTitleLength = 120
@@ -15,9 +15,11 @@ enum FeedbackDuckContract {
     static let maximumBodyBytes = 16 * 1024
     static let maximumScreenshotBytes = 460_800
     static let maximumScreenshotSidePx = 2048
+    static let maximumAudioBytes = 524_288
+    static let maximumAudioDurationMs = 120_000
     static let defaultRetryAfter: TimeInterval = 60
     static let defaultTimeout: TimeInterval = 8
-    static let screenshotTimeout: TimeInterval = 30
+    static let mediaTimeout: TimeInterval = 30
     static let draftLabelLimit = 40
     static let unknownValue = "unknown"
 
@@ -85,7 +87,14 @@ struct FeedbackDiagnostics: Codable, Sendable, Equatable {
     let locale: String
 }
 
-/// One feedback report. Property names match the wire keys exactly.
+/// One recorded voice note attached to a report.
+struct VoiceNote: Sendable, Equatable {
+    let m4aData: Data
+    let durationMs: Int
+    let dictated: Bool
+}
+
+/// One feedback report. Wire JSON excludes `screenshotData` and `voiceNote`.
 struct FeedbackReport: Codable, Sendable, Equatable {
     // swiftlint:disable:next identifier_name
     let v: Int
@@ -96,7 +105,9 @@ struct FeedbackReport: Codable, Sendable, Equatable {
     var title: String?
     let message: String
     var email: String?
-    var screenshot: String?
+    var dictated: Bool?
+    var screenshotData: Data?
+    var voiceNote: VoiceNote?
     let diagnostics: FeedbackDiagnostics
 
     init(
@@ -109,7 +120,9 @@ struct FeedbackReport: Codable, Sendable, Equatable {
         title: String?,
         message: String,
         email: String?,
-        screenshot: String? = nil,
+        dictated: Bool? = nil,
+        screenshotData: Data? = nil,
+        voiceNote: VoiceNote? = nil,
         diagnostics: FeedbackDiagnostics
     ) {
         self.v = v
@@ -120,35 +133,32 @@ struct FeedbackReport: Codable, Sendable, Equatable {
         self.title = title
         self.message = message
         self.email = email
-        self.screenshot = screenshot
+        self.dictated = dictated
+        self.screenshotData = screenshotData
+        self.voiceNote = voiceNote
         self.diagnostics = diagnostics
     }
 
     private enum CodingKeys: String, CodingKey {
         // swiftlint:disable:next identifier_name
-        case v
-        case appId
-        case reportId
-        case installId
-        case type
-        case title
-        case message
-        case email
-        case screenshot
-        case diagnostics
+        case v, appId, reportId, installId, type, title, message, email, dictated, diagnostics
     }
 
-    /// Returns a copy with no contact address. Call this when the target repo is public.
+    /// Returns a copy with no contact address.
     func withoutEmail() -> FeedbackReport {
         var copy = self
         copy.email = nil
         return copy
     }
 
-    /// Returns a copy with no screenshot. Used for public repos and the 16 KB text body cap.
-    func withoutScreenshot() -> FeedbackReport {
+    /// Returns a copy stripped of private data when targeting a public repo.
+    func forRepo(isPublicRepo: Bool) -> FeedbackReport {
+        guard isPublicRepo else { return self }
         var copy = self
-        copy.screenshot = nil
+        copy.email = nil
+        copy.dictated = nil
+        copy.screenshotData = nil
+        copy.voiceNote = nil
         return copy
     }
 
@@ -167,12 +177,14 @@ enum FeedbackDuckValidationError: Error, Equatable, Sendable {
     case diagnosticsTooLong
     case bodyTooLarge
     case screenshotTooLarge
+    case audioTooLarge
+    case audioTooLong
+    case audioInvalid
 }
 
 extension FeedbackReport {
     // swiftlint:disable function_parameter_count
-    /// Builds a report and checks every limit from contract v1.
-    /// The server trims the message first, so this builder trims too.
+    /// Builds a report and checks every limit from contract v2.
     static func make(
         appId: String,
         type: FeedbackType,
@@ -180,51 +192,30 @@ extension FeedbackReport {
         message: String,
         email: String?,
         isPublicRepo: Bool = false,
+        dictated: Bool = false,
         screenshotData: Data? = nil,
+        voiceNote: VoiceNote? = nil,
         diagnostics: FeedbackDiagnostics,
         installId: String,
         reportId: String = UUID().uuidString.lowercased()
     ) throws -> FeedbackReport {
         // swiftlint:enable function_parameter_count
         guard isAppIdValid(appId) else { throw FeedbackDuckValidationError.appIdInvalid }
-
+        let finalScreenshot = try validatedScreenshot(screenshotData, isPublicRepo: isPublicRepo)
+        let finalVoice = try validatedVoiceNote(voiceNote, isPublicRepo: isPublicRepo)
         let finalMessage = FeedbackDuckText.trim(message)
-        guard !finalMessage.isEmpty else { throw FeedbackDuckValidationError.messageEmpty }
+        guard !finalMessage.isEmpty || finalVoice != nil else { throw FeedbackDuckValidationError.messageEmpty }
         guard FeedbackDuckText.length(of: finalMessage) <= FeedbackDuckContract.maximumMessageLength else {
             throw FeedbackDuckValidationError.messageTooLong
         }
-
         let trimmedTitle = title.map(FeedbackDuckText.trim)
         let finalTitle = (trimmedTitle?.isEmpty == false) ? trimmedTitle : nil
         if let finalTitle, FeedbackDuckText.length(of: finalTitle) > FeedbackDuckContract.maximumTitleLength {
             throw FeedbackDuckValidationError.titleTooLong
         }
-
-        let finalEmail: String?
-        let finalScreenshot: String?
-        if isPublicRepo {
-            finalEmail = nil
-            finalScreenshot = nil
-        } else {
-            let trimmedEmail = email.map(FeedbackDuckText.trim)
-            let candidate = (trimmedEmail?.isEmpty == false) ? trimmedEmail : nil
-            if let candidate, !isEmailValid(candidate) {
-                throw FeedbackDuckValidationError.emailInvalid
-            }
-            finalEmail = candidate
-
-            if let screenshotData, !screenshotData.isEmpty {
-                guard screenshotData.count <= FeedbackDuckContract.maximumScreenshotBytes else {
-                    throw FeedbackDuckValidationError.screenshotTooLarge
-                }
-                finalScreenshot = screenshotData.base64EncodedString()
-            } else {
-                finalScreenshot = nil
-            }
-        }
-
+        let finalEmail = try validatedEmail(email, isPublicRepo: isPublicRepo)
         guard isDiagnosticsValid(diagnostics) else { throw FeedbackDuckValidationError.diagnosticsTooLong }
-
+        let finalDictated: Bool? = (!isPublicRepo && (dictated || finalVoice?.dictated == true)) ? true : nil
         let report = FeedbackReport(
             appId: appId,
             reportId: reportId,
@@ -233,19 +224,52 @@ extension FeedbackReport {
             title: finalTitle,
             message: finalMessage,
             email: finalEmail,
-            screenshot: finalScreenshot,
+            dictated: finalDictated,
+            screenshotData: finalScreenshot,
+            voiceNote: finalVoice,
             diagnostics: diagnostics
         )
-        guard report.textEncodedSize() <= FeedbackDuckContract.maximumBodyBytes else {
+        guard report.encodedSize() <= FeedbackDuckContract.maximumBodyBytes else {
             throw FeedbackDuckValidationError.bodyTooLarge
         }
         return report
     }
 
-    /// Encoded JSON body size in bytes without the optional screenshot key.
-    /// The server enforces the 16 KB cap on the text body alone.
+    private static func validatedEmail(_ email: String?, isPublicRepo: Bool) throws -> String? {
+        guard !isPublicRepo else { return nil }
+        let trimmed = email.map(FeedbackDuckText.trim)
+        let candidate = (trimmed?.isEmpty == false) ? trimmed : nil
+        if let candidate, !isEmailValid(candidate) {
+            throw FeedbackDuckValidationError.emailInvalid
+        }
+        return candidate
+    }
+
+    private static func validatedScreenshot(_ data: Data?, isPublicRepo: Bool) throws -> Data? {
+        guard !isPublicRepo, let data, !data.isEmpty else { return nil }
+        guard data.count <= FeedbackDuckContract.maximumScreenshotBytes else {
+            throw FeedbackDuckValidationError.screenshotTooLarge
+        }
+        return data
+    }
+
+    private static func validatedVoiceNote(_ voiceNote: VoiceNote?, isPublicRepo: Bool) throws -> VoiceNote? {
+        guard !isPublicRepo, let voiceNote else { return nil }
+        guard !voiceNote.m4aData.isEmpty, voiceNote.durationMs > 0 else {
+            throw FeedbackDuckValidationError.audioInvalid
+        }
+        guard voiceNote.m4aData.count <= FeedbackDuckContract.maximumAudioBytes else {
+            throw FeedbackDuckValidationError.audioTooLarge
+        }
+        guard voiceNote.durationMs <= FeedbackDuckContract.maximumAudioDurationMs else {
+            throw FeedbackDuckValidationError.audioTooLong
+        }
+        return voiceNote
+    }
+
+    /// Encoded JSON body size in bytes.
     func textEncodedSize() -> Int {
-        screenshot == nil ? encodedSize() : withoutScreenshot().encodedSize()
+        encodedSize()
     }
 
     /// Encoded JSON body size in bytes.
@@ -282,80 +306,6 @@ extension FeedbackReport {
         }
         return !diagnostics.locale.isEmpty
             && FeedbackDuckText.length(of: diagnostics.locale) <= FeedbackDuckContract.maximumLocaleLength
-    }
-}
-
-/// One field of the preview list.
-enum FeedbackDuckPreviewField: String, Sendable, CaseIterable {
-    case type
-    case title
-    case message
-    case email
-    case platform
-    case osVersion
-    case appVersion
-    case build
-    case locale
-}
-
-struct FeedbackDuckPreviewRow: Sendable, Equatable {
-    let field: FeedbackDuckPreviewField
-    let value: String
-}
-
-/// Data for the preview screen. The preview never shows `installId`.
-struct FeedbackDuckPreview: Sendable, Equatable {
-    let rows: [FeedbackDuckPreviewRow]
-    /// The exact body with `installId` and `reportId` removed.
-    let exactJSON: String
-}
-
-extension FeedbackReport {
-    /// Builds the preview rows and the exact payload text.
-    /// The app hides the email row when `isPublicRepo` is true.
-    func preview(isPublicRepo: Bool) -> FeedbackDuckPreview {
-        var rows: [FeedbackDuckPreviewRow] = [
-            // swiftlint:disable:next trailing_comma
-            FeedbackDuckPreviewRow(field: .type, value: type.rawValue),
-        ]
-        if let title {
-            rows.append(FeedbackDuckPreviewRow(field: .title, value: title))
-        }
-        rows.append(FeedbackDuckPreviewRow(field: .message, value: message))
-        if let email, !isPublicRepo {
-            rows.append(FeedbackDuckPreviewRow(field: .email, value: email))
-        }
-        rows.append(contentsOf: [
-            FeedbackDuckPreviewRow(field: .platform, value: diagnostics.platform),
-            FeedbackDuckPreviewRow(field: .osVersion, value: diagnostics.osVersion),
-            FeedbackDuckPreviewRow(field: .appVersion, value: diagnostics.appVersion),
-            FeedbackDuckPreviewRow(field: .build, value: diagnostics.build),
-            // swiftlint:disable:next trailing_comma
-            FeedbackDuckPreviewRow(field: .locale, value: diagnostics.locale),
-        ])
-        return FeedbackDuckPreview(rows: rows, exactJSON: Self.exactJSON(for: self))
-    }
-
-    static func exactJSON(for report: FeedbackReport) -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard
-            let data = try? encoder.encode(report.withoutScreenshot()),
-            let json = try? JSONSerialization.jsonObject(with: data),
-            var object = json as? [String: Any]
-        else {
-            return ""
-        }
-        object.removeValue(forKey: "installId")
-        object.removeValue(forKey: "reportId")
-        object.removeValue(forKey: "screenshot")
-        guard
-            let pretty = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
-            let text = String(data: pretty, encoding: .utf8)
-        else {
-            return ""
-        }
-        return text
     }
 }
 

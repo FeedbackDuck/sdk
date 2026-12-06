@@ -34,7 +34,7 @@ final class FeedbackDuckSendManager {
         }
         inFlightReportIds.insert(reportId)
 
-        let outgoing = isPublicRepo ? report.withoutEmail().withoutScreenshot() : report
+        let outgoing = report.forRepo(isPublicRepo: isPublicRepo)
         let task = Task<FeedbackDuckSendOutcome, Never> { @MainActor [weak self] in
             defer {
                 self?.inFlightReportIds.remove(reportId)

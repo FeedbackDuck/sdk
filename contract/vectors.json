@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "notes": "Shared test vectors for the iOS and Android SDK. A string field may be a plain string or {\"repeat\": s, \"count\": n} which means s repeated n times. Lengths are Unicode code points. installId and reportId are fixed so encoded sizes match. A validation entry may carry screenshotBytes: n, which attaches a dummy screenshot of n decoded bytes. The 16384-byte body rule never counts the screenshot.",
+  "version": 2,
+  "notes": "Shared test vectors for the iOS and Android SDK. A string field may be a plain string or {\"repeat\": s, \"count\": n} which means s repeated n times. Lengths are Unicode code points. installId and reportId are fixed so encoded sizes match. Validation entries may carry screenshotBytes: n, audioBytes: n, and audioDurationMs: n. The 16384-byte body rule counts the report JSON part alone. Multipart entries verify part order, content types, and filenames for POST /v2/feedback.",
   "fixed": {
     "appId": "feedback-duck-smoke",
     "installId": "AAAAAAAAAAAAAAAAAAAAAA",
@@ -8,14 +8,19 @@
     "diagnostics": { "platform": "ios", "osVersion": "26.2", "appVersion": "1.5.1", "build": "15", "locale": "en-US" }
   },
   "validation": [
-    { "name": "plain message", "input": { "type": "bug", "message": "It stops." }, "isPublicRepo": false, "expect": { "ok": true, "message": "It stops.", "title": null, "email": null } },
+    { "name": "plain message", "input": { "type": "bug", "message": "It stops." }, "isPublicRepo": false, "expect": { "ok": true, "message": "It stops.", "title": null, "email": null, "dictated": null } },
     { "name": "trim message and title", "input": { "type": "idea", "title": "  Dark mode \n", "message": "\n\t Add it  " }, "isPublicRepo": false, "expect": { "ok": true, "message": "Add it", "title": "Dark mode", "email": null } },
     { "name": "trim BOM", "input": { "type": "other", "message": "﻿Hello﻿" }, "isPublicRepo": false, "expect": { "ok": true, "message": "Hello", "title": null, "email": null } },
     { "name": "blank title is omitted", "input": { "type": "bug", "title": "   ", "message": "x" }, "isPublicRepo": false, "expect": { "ok": true, "message": "x", "title": null, "email": null } },
     { "name": "blank email is omitted", "input": { "type": "bug", "message": "x", "email": "  " }, "isPublicRepo": false, "expect": { "ok": true, "message": "x", "title": null, "email": null } },
     { "name": "email kept on private repo", "input": { "type": "bug", "message": "x", "email": " a.b+c@example.co " }, "isPublicRepo": false, "expect": { "ok": true, "message": "x", "title": null, "email": "a.b+c@example.co" } },
     { "name": "email stripped on public repo", "input": { "type": "bug", "message": "x", "email": "a@example.com" }, "isPublicRepo": true, "expect": { "ok": true, "message": "x", "title": null, "email": null } },
-    { "name": "empty message", "input": { "type": "bug", "message": " \n\t " }, "isPublicRepo": false, "expect": { "ok": false, "error": "messageEmpty" } },
+    { "name": "empty message without audio", "input": { "type": "bug", "message": " \n\t " }, "isPublicRepo": false, "expect": { "ok": false, "error": "messageEmpty" } },
+    { "name": "empty message with audio", "input": { "type": "bug", "message": " \n\t " }, "audioBytes": 1024, "audioDurationMs": 5000, "isPublicRepo": false, "expect": { "ok": true, "message": "", "dictated": null } },
+    { "name": "empty message with dictated audio", "input": { "type": "bug", "message": "", "dictated": true }, "audioBytes": 1024, "audioDurationMs": 5000, "isPublicRepo": false, "expect": { "ok": true, "message": "", "dictated": true } },
+    { "name": "empty message with audio stripped on public repo", "input": { "type": "bug", "message": "" }, "audioBytes": 1024, "audioDurationMs": 5000, "isPublicRepo": true, "expect": { "ok": false, "error": "messageEmpty" } },
+    { "name": "dictated text without audio", "input": { "type": "bug", "message": "Spoken note", "dictated": true }, "isPublicRepo": false, "expect": { "ok": true, "message": "Spoken note", "dictated": true } },
+    { "name": "dictated flag stripped on public repo", "input": { "type": "bug", "message": "Spoken note", "dictated": true }, "isPublicRepo": true, "expect": { "ok": true, "message": "Spoken note", "dictated": null } },
     { "name": "message at limit", "input": { "type": "bug", "message": { "repeat": "a", "count": 5000 } }, "isPublicRepo": false, "expect": { "ok": true } },
     { "name": "message over limit", "input": { "type": "bug", "message": { "repeat": "a", "count": 5001 } }, "isPublicRepo": false, "expect": { "ok": false, "error": "messageTooLong" } },
     { "name": "emoji count as code points", "input": { "type": "bug", "message": { "repeat": "😀", "count": 5000 } }, "isPublicRepo": false, "expect": { "ok": false, "error": "bodyTooLarge" } },
@@ -27,7 +32,78 @@
     { "name": "body too large with escapes", "input": { "type": "bug", "message": { "repeat": "a\u0001", "count": 2500 } }, "isPublicRepo": false, "expect": { "ok": false, "error": "bodyTooLarge" } },
     { "name": "screenshot at limit", "input": { "type": "bug", "message": "x" }, "screenshotBytes": 460800, "isPublicRepo": false, "expect": { "ok": true } },
     { "name": "screenshot over limit", "input": { "type": "bug", "message": "x" }, "screenshotBytes": 460801, "isPublicRepo": false, "expect": { "ok": false, "error": "screenshotTooLarge" } },
-    { "name": "screenshot does not count toward the text body cap", "input": { "type": "bug", "message": { "repeat": "a", "count": 5000 } }, "screenshotBytes": 400000, "isPublicRepo": false, "expect": { "ok": true } }
+    { "name": "audio at limit", "input": { "type": "bug", "message": "x" }, "audioBytes": 524288, "audioDurationMs": 120000, "isPublicRepo": false, "expect": { "ok": true } },
+    { "name": "audio over size limit", "input": { "type": "bug", "message": "x" }, "audioBytes": 524289, "audioDurationMs": 5000, "isPublicRepo": false, "expect": { "ok": false, "error": "audioTooLarge" } },
+    { "name": "audio over duration limit", "input": { "type": "bug", "message": "x" }, "audioBytes": 1024, "audioDurationMs": 120001, "isPublicRepo": false, "expect": { "ok": false, "error": "audioTooLong" } },
+    { "name": "screenshot and audio do not count toward the text body cap", "input": { "type": "bug", "message": { "repeat": "a", "count": 5000 } }, "screenshotBytes": 400000, "audioBytes": 500000, "audioDurationMs": 60000, "isPublicRepo": false, "expect": { "ok": true } }
+  ],
+  "multipart": [
+    {
+      "name": "report only",
+      "input": { "type": "bug", "message": "Text only" },
+      "isPublicRepo": false,
+      "expect": {
+        "endpointPath": "/v2/feedback",
+        "parts": [
+          { "name": "report", "contentType": "application/json", "filename": null }
+        ],
+        "reportV": 2,
+        "reportHasScreenshot": false,
+        "reportDictated": null
+      }
+    },
+    {
+      "name": "report with screenshot",
+      "input": { "type": "bug", "message": "With shot" },
+      "screenshotBytes": 64,
+      "isPublicRepo": false,
+      "expect": {
+        "endpointPath": "/v2/feedback",
+        "parts": [
+          { "name": "report", "contentType": "application/json", "filename": null },
+          { "name": "screenshot", "contentType": "image/jpeg", "filename": "screenshot.jpg" }
+        ],
+        "reportV": 2,
+        "reportHasScreenshot": false,
+        "reportDictated": null
+      }
+    },
+    {
+      "name": "report with audio and empty message",
+      "input": { "type": "idea", "message": "", "dictated": true },
+      "audioBytes": 128,
+      "audioDurationMs": 3200,
+      "isPublicRepo": false,
+      "expect": {
+        "endpointPath": "/v2/feedback",
+        "parts": [
+          { "name": "report", "contentType": "application/json", "filename": null },
+          { "name": "audio", "contentType": "audio/mp4", "filename": "voice.m4a" }
+        ],
+        "reportV": 2,
+        "reportHasScreenshot": false,
+        "reportDictated": true
+      }
+    },
+    {
+      "name": "report with screenshot and audio",
+      "input": { "type": "other", "message": "Both media", "dictated": true },
+      "screenshotBytes": 64,
+      "audioBytes": 128,
+      "audioDurationMs": 4500,
+      "isPublicRepo": false,
+      "expect": {
+        "endpointPath": "/v2/feedback",
+        "parts": [
+          { "name": "report", "contentType": "application/json", "filename": null },
+          { "name": "screenshot", "contentType": "image/jpeg", "filename": "screenshot.jpg" },
+          { "name": "audio", "contentType": "audio/mp4", "filename": "voice.m4a" }
+        ],
+        "reportV": 2,
+        "reportHasScreenshot": false,
+        "reportDictated": true
+      }
+    }
   ],
   "status": [
     { "name": "201 private", "status": 201, "body": "{\"reportId\":\"3f6c2a9e-8d1b-4c7a-9e2f-1a2b3c4d5e6f\"}", "expect": { "kind": "delivered", "issueUrl": null } },
@@ -51,7 +127,8 @@
     { "name": "302", "status": 302, "body": "", "expect": { "kind": "unexpected", "status": 302 } },
     { "name": "201 body reportId ignored", "status": 201, "body": "{\"reportId\":\"00000000-0000-4000-8000-000000000000\"}", "expect": { "kind": "delivered", "issueUrl": null, "reportId": "3f6c2a9e-8d1b-4c7a-9e2f-1a2b3c4d5e6f" } },
     { "name": "301", "status": 301, "body": "", "expect": { "kind": "unexpected", "status": 301 } },
-    { "name": "400 invalid screenshot", "status": 400, "body": "{\"error\":\"invalid:screenshot\"}", "expect": { "kind": "rejected", "field": "screenshot" } }
+    { "name": "400 invalid screenshot", "status": 400, "body": "{\"error\":\"invalid:screenshot\"}", "expect": { "kind": "rejected", "field": "screenshot" } },
+    { "name": "400 invalid audio", "status": 400, "body": "{\"error\":\"invalid:audio\"}", "expect": { "kind": "rejected", "field": "audio" } }
   ],
   "prefilledIssue": [
     {

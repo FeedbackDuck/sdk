@@ -57,9 +57,10 @@ struct ScreenshotEncoderTests {
         #expect(outsidePixel.red > 235 && outsidePixel.green > 235 && outsidePixel.blue > 235)
     }
 
-    @Test("Request JSON enforces 16384-byte cap without screenshot and uses 30s timeout with screenshot")
+    @Test("Request JSON enforces 16384-byte cap on report JSON and uses 30s timeout with media")
     func requestBodyCapAndTimeout() async throws {
         let transport = FakeTransport(responses: [
+            FakeTransport.http(status: 201, body: "{}"),
             FakeTransport.http(status: 201, body: "{}"),
             // swiftlint:disable:next trailing_comma
             FakeTransport.http(status: 201, body: "{}"),
@@ -78,9 +79,20 @@ struct ScreenshotEncoderTests {
             diagnostics: Self.fixedDiagnostics,
             installId: "AAAAAAAAAAAAAAAAAAAAAA"
         )
-        #expect(validReport.textEncodedSize() <= FeedbackDuckContract.maximumBodyBytes)
-        #expect(validReport.encodedSize() > FeedbackDuckContract.maximumBodyBytes)
+        #expect(validReport.encodedSize() <= FeedbackDuckContract.maximumBodyBytes)
         #expect(await client.send(validReport).isDelivered)
+
+        let voiceReport = try FeedbackReport.make(
+            appId: "demo-ios",
+            type: .bug,
+            title: nil,
+            message: "",
+            email: nil,
+            voiceNote: VoiceNote(m4aData: Data(repeating: 0xCD, count: 1024), durationMs: 3000, dictated: false),
+            diagnostics: Self.fixedDiagnostics,
+            installId: "AAAAAAAAAAAAAAAAAAAAAA"
+        )
+        #expect(await client.send(voiceReport).isDelivered)
 
         let plainReport = try FeedbackReport.make(
             appId: "demo-ios",
@@ -95,10 +107,15 @@ struct ScreenshotEncoderTests {
         #expect(await client.send(plainReport).isDelivered)
 
         let requests = transport.recordedRequests()
-        #expect(requests.count == 2)
+        #expect(requests.count == 3)
         #expect(requests[0].timeoutInterval == 30)
-        #expect(requests[1].timeoutInterval == 8)
+        #expect(requests[1].timeoutInterval == 30)
+        #expect(requests[2].timeoutInterval == 8)
+    }
 
+    @Test("Oversized report JSON returns tooLarge even with media attached")
+    func oversizedTextBodyReturnsTooLarge() async {
+        let client = FeedbackDuckClient(transport: FakeTransport(responses: []), endpoint: TestSupport.endpoint)
         let oversizedText = FeedbackReport(
             appId: "demo-ios",
             reportId: "3f6c2a9e-8d1b-4c7a-9e2f-1a2b3c4d5e6f",
@@ -107,7 +124,7 @@ struct ScreenshotEncoderTests {
             title: nil,
             message: String(repeating: "😀", count: 5000),
             email: nil,
-            screenshot: Data([1, 2, 3]).base64EncodedString(),
+            screenshotData: Data([1, 2, 3]),
             diagnostics: Self.fixedDiagnostics
         )
         #expect(await client.send(oversizedText) == .tooLarge)

@@ -17,7 +17,6 @@ import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.nio.file.Files
 import java.time.Duration
-import java.util.Base64
 import java.util.Random
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -174,7 +173,7 @@ class FeedbackDuckScreenshotTest {
         val model = FeedbackDuckFormModel(
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
             draftStore = store,
-            client = FeedbackDuckClient(FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") }, endpoint = TEST_ENDPOINT),
+            client = FeedbackDuckClient(FeedbackTransport { FeedbackHttpResponse(201, "{}") }, endpoint = TEST_ENDPOINT),
             diagnosticsProvider = { fixedDiagnostics },
             scope = scope,
             defaultDispatcher = Dispatchers.Unconfined,
@@ -206,7 +205,7 @@ class FeedbackDuckScreenshotTest {
         val model = FeedbackDuckFormModel(
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
             draftStore = store,
-            client = FeedbackDuckClient(FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") }, endpoint = TEST_ENDPOINT),
+            client = FeedbackDuckClient(FeedbackTransport { FeedbackHttpResponse(201, "{}") }, endpoint = TEST_ENDPOINT),
             diagnosticsProvider = { fixedDiagnostics },
             scope = scope,
             defaultDispatcher = Dispatchers.IO,
@@ -412,7 +411,7 @@ class FeedbackDuckScreenshotTest {
         val model = FeedbackDuckFormModel(
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
             draftStore = store,
-            client = FeedbackDuckClient(FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") }, endpoint = TEST_ENDPOINT),
+            client = FeedbackDuckClient(FeedbackTransport { FeedbackHttpResponse(201, "{}") }, endpoint = TEST_ENDPOINT),
             diagnosticsProvider = { fixedDiagnostics },
             scope = runtimeScope,
             defaultDispatcher = Dispatchers.Default.let { base ->
@@ -436,9 +435,9 @@ class FeedbackDuckScreenshotTest {
     }
 
     @Test
-    fun launchAutoRetryResendsStoredScreenshotFromV2Draft() = runBlocking {
+    fun launchAutoRetryResendsStoredScreenshotFromV3Draft() = runBlocking {
         val store = FeedbackDuckDraftStore(File(context.noBackupFilesDir, "feedback-duck"))
-        val dummyScreenshot = Base64.getEncoder().encodeToString(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()))
+        val dummyScreenshot = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
         val report = store.newReport(
             appId = "test-app",
             type = FeedbackType.BUG,
@@ -446,7 +445,7 @@ class FeedbackDuckScreenshotTest {
             title = null,
             email = null,
             diagnostics = fixedDiagnostics,
-            screenshot = dummyScreenshot,
+            screenshotBytes = dummyScreenshot,
         )
         store.save(
             FeedbackDuckDraft(
@@ -457,18 +456,21 @@ class FeedbackDuckScreenshotTest {
             ),
         )
 
-        var resentBody = ""
+        var resentRequest: FeedbackHttpRequest? = null
         FeedbackDuck.configureInternal(
             context = context,
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "test-app", appName = "Test App"),
-            transport = FeedbackTransport { _, body ->
-                resentBody = body
+            transport = FeedbackTransport { request ->
+                resentRequest = request
                 FeedbackHttpResponse(201, "{\"reportId\":\"${report.reportId}\"}")
             },
             ioDispatcher = Dispatchers.Unconfined,
         ).join()
 
-        assertEquals(dummyScreenshot, FeedbackJson.textField(resentBody, "screenshot"))
+        val parts = parseMultipart(resentRequest!!)
+        assertFalse(reportJsonObject(resentRequest!!).has("screenshot"))
+        val screenshotPart = parts.first { it.name == "screenshot" }
+        assertTrue(dummyScreenshot.contentEquals(screenshotPart.data))
         assertEquals(FeedbackDuckDraftLoad.Missing, store.load())
     }
 
@@ -509,7 +511,7 @@ class FeedbackDuckScreenshotTest {
     fun captureDisabledWhenConfigFalseOrPublicRepoOrFlagSecureWithLaidOutDecorViewAndDroppedOnClose() = runBlocking {
         val sample = Bitmap.createBitmap(200, 400, Bitmap.Config.ARGB_8888)
         val store = FeedbackDuckDraftStore(Files.createTempDirectory("fb-shot-cfg").toFile())
-        val client = FeedbackDuckClient(FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") }, endpoint = TEST_ENDPOINT)
+        val client = FeedbackDuckClient(FeedbackTransport { FeedbackHttpResponse(201, "{}") }, endpoint = TEST_ENDPOINT)
 
         val disabledModel = FeedbackDuckFormModel(
             config = FeedbackDuckConfig(
@@ -542,7 +544,7 @@ class FeedbackDuckScreenshotTest {
         FeedbackDuck.configureInternal(
             context = context,
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
-            transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+            transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
         ).join()
@@ -580,7 +582,7 @@ class FeedbackDuckScreenshotTest {
         FeedbackDuck.configureInternal(
             context = context,
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
-            transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+            transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
         ).join()
@@ -655,7 +657,7 @@ class FeedbackDuckScreenshotTest {
         FeedbackDuck.configureInternal(
             context = context,
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
-            transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+            transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
         ).join()
@@ -723,22 +725,22 @@ class FeedbackDuckScreenshotTest {
     @Test
     fun editorMarksPersistAcrossToggleAndCancelDiscardsVisitWhileRetryResendsScreenshot() = runBlocking {
         val store = FeedbackDuckDraftStore(Files.createTempDirectory("fb-shot-flow").toFile())
-        val sentBodies = mutableListOf<String>()
+        val sentRequests = mutableListOf<FeedbackHttpRequest>()
         var attempt = 0
         var clearedRuntimeCapture = false
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val client = FeedbackDuckClient(
-            FeedbackTransport { _, body ->
-                sentBodies += body
+            FeedbackTransport { request ->
+                sentRequests += request
                 attempt += 1
-                val reportId = FeedbackJson.textField(body, "reportId")!!
+                val reportId = reportJsonObject(request).getString("reportId")
                 when (attempt) {
                     1 -> FeedbackHttpResponse(500, "")
                     2 -> FeedbackHttpResponse(400, "{\"error\":\"invalid:screenshot\"}")
                     else -> FeedbackHttpResponse(201, "{\"reportId\":\"$reportId\"}")
                 }
             },
-        endpoint = TEST_ENDPOINT,
+            endpoint = TEST_ENDPOINT,
         )
         val capture = Bitmap.createBitmap(200, 400, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.WHITE)
@@ -800,15 +802,14 @@ class FeedbackDuckScreenshotTest {
         assertTrue(clearedRuntimeCapture)
         assertEquals(FeedbackDuckResult.Retry(null), model.uiState.value.result)
         val storedDraft = (store.load() as FeedbackDuckDraftLoad.Found).draft
-        assertNotNull(storedDraft.report.screenshot)
+        assertNotNull(storedDraft.report.screenshotBytes)
 
         // Attempt 2: Send now resends stored screenshot -> 400 invalid:screenshot.
         model.onSendWaitingDraftTapped().join()
         assertEquals(FeedbackDuckResult.Rejected(400, "screenshot"), model.uiState.value.result)
-        assertEquals(
-            FeedbackJson.textField(sentBodies[0], "screenshot"),
-            FeedbackJson.textField(sentBodies[1], "screenshot"),
-        )
+        val shotPart0 = parseMultipart(sentRequests[0]).first { it.name == "screenshot" }.data
+        val shotPart1 = parseMultipart(sentRequests[1]).first { it.name == "screenshot" }.data
+        assertTrue(shotPart0.contentEquals(shotPart1))
 
         // Edit after rejected(screenshot): row stays, switch ON, Mark up decodes sent JPEG with empty marks.
         model.onEditFromResult()
@@ -842,7 +843,7 @@ class FeedbackDuckScreenshotTest {
         assertNull(model.uiState.value.preview?.screenshotBitmap)
         model.onSendTapped().join()
         assertTrue(model.uiState.value.result is FeedbackDuckResult.Delivered)
-        assertNull(FeedbackJson.textField(sentBodies[2], "screenshot"))
+        assertTrue(parseMultipart(sentRequests[2]).none { it.name == "screenshot" })
         assertEquals(FeedbackDuckDraftLoad.Missing, store.load())
         scope.cancel()
     }
@@ -852,7 +853,7 @@ class FeedbackDuckScreenshotTest {
         FeedbackDuck.configureInternal(
             context = context,
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
-            transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+            transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
         ).join()
@@ -939,7 +940,7 @@ class FeedbackDuckScreenshotTest {
         FeedbackDuck.configureInternal(
             context = context,
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
-            transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+            transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
         ).join()
@@ -972,8 +973,8 @@ class FeedbackDuckScreenshotTest {
         runBlocking {
             val store = FeedbackDuckDraftStore(Files.createTempDirectory("fb-shot-recycle").toFile())
             val client = FeedbackDuckClient(
-                FeedbackTransport { _, _ -> FeedbackHttpResponse(500, "") },
-            endpoint = TEST_ENDPOINT,
+                FeedbackTransport { FeedbackHttpResponse(500, "") },
+                endpoint = TEST_ENDPOINT,
             )
             val capture = Bitmap.createBitmap(120, 240, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
@@ -1027,7 +1028,7 @@ class FeedbackDuckScreenshotTest {
             FeedbackDuck.configureInternal(
                 context = context,
                 config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
-                transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+                transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
                 ioDispatcher = Dispatchers.Unconfined,
                 defaultDispatcher = Dispatchers.Default,
             ).join()
@@ -1045,7 +1046,7 @@ class FeedbackDuckScreenshotTest {
                 appName = "A",
                 fields = FeedbackDuckFields(screenshot = FeedbackDuckFieldMode.Off),
             ),
-                    transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+                    transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
                     ioDispatcher = Dispatchers.Unconfined,
                     defaultDispatcher = Dispatchers.Unconfined,
                 )
@@ -1064,7 +1065,7 @@ class FeedbackDuckScreenshotTest {
         FeedbackDuck.configureInternal(
             context = context,
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
-            transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+            transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
         ).join()
@@ -1137,7 +1138,7 @@ class FeedbackDuckScreenshotTest {
         FeedbackDuck.configureInternal(
             context = context,
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
-            transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+            transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
         ).join()
@@ -1185,7 +1186,7 @@ class FeedbackDuckScreenshotTest {
         FeedbackDuck.configureInternal(
             context = context,
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
-            transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+            transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
         ).join()
@@ -1274,7 +1275,7 @@ class FeedbackDuckScreenshotTest {
         FeedbackDuck.configureInternal(
             context = context,
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "a", appName = "A"),
-            transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+            transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
         ).join()

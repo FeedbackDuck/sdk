@@ -65,8 +65,7 @@ extension FeedbackDuckFormModel {
     func restoreScreenshotForEdit(from report: FeedbackReport) {
         guard
             screenshotsEnabled,
-            let base64 = report.screenshot,
-            let data = Data(base64Encoded: base64),
+            let data = report.screenshotData,
             let image = UIImage(data: data)
         else {
             capturedScreenshot = nil
@@ -91,6 +90,8 @@ extension FeedbackDuckFormModel {
             title = fields.title == .off ? "" : (report.title ?? "")
             message = report.message
             email = (isPublicRepo || fields.email == .off) ? "" : (report.email ?? "")
+            voiceNote = isPublicRepo ? nil : report.voiceNote
+            dictated = !isPublicRepo && (report.dictated == true || report.voiceNote?.dictated == true)
             restoreScreenshotForEdit(from: report)
         }
         clearAllErrors()
@@ -116,6 +117,8 @@ extension FeedbackDuckFormModel {
             messageError = strings.string(for: "feedback.form.error.message_invalid")
         case "screenshot":
             screenshotError = strings.string(for: "feedback.form.error.screenshot_invalid")
+        case "audio":
+            voiceError = strings.string(for: "feedback.form.error.audio_invalid")
         default:
             break
         }
@@ -129,6 +132,9 @@ extension FeedbackDuckFormModel {
         isScreenshotAttached = false
         screenshotError = nil
         editorError = nil
+        voiceNote = nil
+        dictated = false
+        voiceError = nil
         clearCapturedScreenshot()
     }
 }

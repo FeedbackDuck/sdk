@@ -28,7 +28,7 @@ class CustomizationReviewTest {
                 bubble = FeedbackDuckTrigger.Off,
                 shake = FeedbackDuckTrigger.Off,
             ),
-            transport = FeedbackTransport { _, _ -> FeedbackHttpResponse(201, "{}") },
+            transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
             ioDispatcher = Dispatchers.Unconfined,
             defaultDispatcher = Dispatchers.Unconfined,
             soundPlayer = soundPlayer,

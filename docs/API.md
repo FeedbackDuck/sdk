@@ -1,8 +1,8 @@
 # Feedback Duck SDK — API Contract (iOS + Android)
 
-- **Version:** 2.1.0
+- **Version:** 3.0.0
 - **Status:** Locked before parallel work (`qa.parity-contract-before-parallel-workers`)
-- **Wire and behavior rules:** contract v1 (`contract/feedback.v1.schema.json`). This file adds the public API, the UI, and the triggers.
+- **Wire and behavior rules:** contract v2 (`contract/feedback.v2.schema.json`). This file adds the public API, the UI, and the triggers.
 - **Shared test vectors:** `contract/vectors.json`. Both platforms load this file in unit tests. A vector that fails on one platform is a parity bug.
 
 Both platforms use the same names. Swift uses `camelCase` cases. Kotlin uses `sealed`/`enum` with the same names.
@@ -29,7 +29,7 @@ Setters: `setBubbleEnabled(Bool)`, `setShakeEnabled(Bool)`. Each setter persists
 | :--- | :--- | :--- | :--- |
 | `appId` | String | required | Must match `^[a-z0-9-]+$`, max 64 |
 | `appName` | String | required | Shown in copy, for example "Only the Demo team sees this." |
-| `endpoint` | URL / String | required | The Worker URL from the host app. Must be `https`, with a non-empty host, no user info, and no whitespace. |
+| `endpoint` | URL / String | required | Base Worker URL from the host app. The SDK posts to `<endpoint>/v2/feedback`. Must use `https`, with a non-empty host, no user info, and no whitespace. |
 | `publicRepo` | `FeedbackDuckPublicRepo?` | `nil` | `{ slug: "owner/name" }`. A non-nil value means a public repo and enables the own-account link. |
 | `fields` | `FeedbackDuckFields` | `.default` | Section 2.1 |
 | `types` | `[FeedbackDuckTypeOption]` | Bug, Idea, Other | Section 2.2 |
@@ -51,10 +51,11 @@ Beta build: iOS `AppTransaction.shared` verified with `environment` `.sandbox` (
 
 ### 2.1 Fields
 
-`FeedbackDuckFields` has `title`, `email`, `screenshot`, and `markup`.
+`FeedbackDuckFields` has `title`, `email`, `screenshot`, `markup`, and `voice`.
 `title`, `email`, and `screenshot` use `FeedbackDuckFieldMode`: `off`,
-`optional`, or `required`. The defaults are `optional` and `markup: true`.
-`message` is always required.
+`optional`, or `required`. `voice` uses `FeedbackDuckVoiceMode`: `off` or
+`optional`. The defaults are `optional`, `markup: true`, and `voice: off`.
+`message` is required unless a voice note is attached.
 
 - `off` hides the field and omits its value from the report.
 - `optional` shows the field and allows an empty value.
@@ -62,7 +63,8 @@ Beta build: iOS `AppTransaction.shared` verified with `environment` `.sandbox` (
   SDK shows `feedback.form.error.required` when the user tries to continue.
 - A required screenshot blocks Preview until the user turns the attach switch
   on. If no capture exists, the check does nothing.
-- A public repo forces `email` and `screenshot` to `off` and `markup` to false.
+- A public repo forces `email`, `screenshot`, and `voice` to `off` and
+  `markup` to `false`.
 
 
 ### 2.2 Types
@@ -112,10 +114,10 @@ key. `{app}` becomes `appName`.
 
 A public repo is `publicRepo != nil`.
 
-- The Form hides the email field.
+- The Form hides the email field and the voice mic button.
 - The Preview shows `feedback.preview.public`: "This will be posted publicly
   on GitHub. Do not include private data."
-- The report strips email and screenshot, as in contract v1.
+- The report strips `email`, `screenshot`, `audio`, and `dictated`, per contract v2.
 
 The slug must match `owner/name`, with ASCII letters, digits, `.`, `_`, or `-`
 in each part and no `.` or `..` part. An invalid slug shows no own-account link.
@@ -206,6 +208,13 @@ to underscores.
 | `feedback.form.email` | Email (optional) |
 | `feedback.form.email_required` | Email |
 | `feedback.form.email.placeholder` | For a reply |
+| `feedback.form.voice.mic` | Record voice note |
+| `feedback.form.voice.stop` | Stop recording |
+| `feedback.form.voice.permission_denied` | Microphone access is off. You can still type your note. |
+| `feedback.form.voice.attach` | Attach my voice note |
+| `feedback.form.voice.title` | Voice note |
+| `feedback.form.voice.delete` | Delete |
+| `feedback.form.error.audio_invalid` | Remove the voice note and try again. |
 | `feedback.form.preview` | Preview |
 | `feedback.form.error.message_empty` | Write a few words first. |
 | `feedback.form.error.message_too_long` | Make it shorter. The limit is 5000 characters. |
@@ -220,6 +229,7 @@ to underscores.
 | `feedback.preview.app_version` | App version |
 | `feedback.preview.language` | Language |
 | `feedback.preview.private` | Only the {app} team sees this. No photos, files, or other app data are sent. |
+| `feedback.preview.voice_note` | The voice note is kept for 180 days. |
 | `feedback.preview.public` | This will be posted publicly on GitHub. Do not include private data. |
 | `feedback.preview.github_link` | Post with my GitHub account |
 | `feedback.preview.github_note` | The screenshot is not included. |
@@ -265,7 +275,7 @@ Package.swift                 iOS package, product "FeedbackDuck"
 Sources/FeedbackDuck/         Core (models, client, store, diagnostics, beta gate) + UI + triggers
 Tests/FeedbackDuckTests/      Swift Testing, loads contract/vectors.json
 android/                      Gradle build, module :sdk (namespace com.eslamx.feedbackduck)
-contract/                     feedback.v1.schema.json + vectors.json
+contract/                     feedback.v2.schema.json + vectors.json
 scripts/verify.sh             Runs both platforms
 scripts/vendor-into.sh        Copies a tagged snapshot into an app repo
 ```
@@ -300,10 +310,14 @@ Visual spec approved for the screenshots feature. These rules win over earlier s
 ### 9.1 Config and wire
 - Config field `fields.screenshot: FeedbackDuckFieldMode`, default `optional`.
   `.off` or a public repo turns the feature off: no capture, no row.
-- Request: optional top-level `screenshot` = standard base64 (RFC 4648, `=` padding, no line breaks) of one JPEG. Send the key only when the user attached a screenshot.
-- Limits: decoded JPEG 1 to 460800 bytes, each side 1 to 2048 px. The 16384-byte body rule applies to the JSON body WITHOUT the `screenshot` key (the old text rules stay exactly the same). A JPEG over 460800 bytes → validation error `screenshotTooLarge` (the encoder in 9.4 prevents it).
-- Request timeout: 30 s when the body has a screenshot, else the old 8 s.
-- `rejected(field: "screenshot")` (server `invalid:screenshot`) → after Edit the form shows `feedback.form.error.screenshot_invalid` under the screenshot row (extends rule 8.8).
+- Wire endpoint: `POST <endpoint>/v2/feedback` as `multipart/form-data`.
+- Part 1 `report`: JSON (`Content-Type: application/json`) with `"v": 2`, all text fields (without `screenshot`), and optional `"dictated": true`.
+- Part 2 `screenshot` (optional): raw JPEG binary (`Content-Type: image/jpeg`, filename `screenshot.jpg`). Send this part only when the user attached a screenshot on a private repo.
+- Part 3 `audio` (optional): raw AAC-LC `.m4a` binary (`Content-Type: audio/mp4`, filename `voice.m4a`). Send this part only when the user attached a voice note on a private repo.
+- Limits: decoded JPEG 1 to 460800 bytes, each side 1 to 2048 px. Audio 1 to 524288 bytes, duration 1 to 120 s (120000 ms), mono AAC-LC 24 kbps. The 16384-byte body rule applies to the `report` JSON part alone. A JPEG over 460800 bytes gives `screenshotTooLarge`. Audio over 524288 bytes gives `audioTooLarge`.
+- `message` may be empty only when the `audio` part is attached.
+- Request timeout: 30 s when `screenshot` or `audio` is attached, else 8 s.
+- `rejected(field: "screenshot")` (server `invalid:screenshot`) shows `feedback.form.error.screenshot_invalid` under the screenshot row after Edit. `rejected(field: "audio")` (server `invalid:audio`) shows `feedback.form.error.audio_invalid` after Edit (extends rule 8.8).
 
 ### 9.2 Capture
 - Capture at the trigger (bubble tap, shake, `present()`), BEFORE the SDK UI shows. The bubble must never be in the image: hide it, let one frame render, then capture.
@@ -333,9 +347,9 @@ Visual spec approved for the screenshots feature. These rules win over earlier s
 - The note line uses `feedback.preview.private_screenshot` instead of `feedback.preview.private` when a screenshot is attached.
 
 ### 9.6 Draft
-- `schemaVersion` 2 adds optional `screenshot` (base64 of the final JPEG) to the ONE draft file. The store reads version 1 and 2. Rule 8.6 stays: a newer version → refuse writes.
-- Send, Send now, and launch retry send the stored screenshot again. Clearing the draft removes it.
-- If the save with the screenshot fails, rule 8.5 applies.
+- `schemaVersion` 3 stores the clean wire `report` plus optional `screenshot` (JPEG base64) and `voiceNote` (`audio` `.m4a` base64, `durationMs`, `dictated`) inside the ONE draft file. The store reads version 1, 2, and 3. Rule 8.6 stays: a newer version refuses writes.
+- Send, Send now, and launch retry send the stored attachments again. Clearing the draft removes them.
+- If the save with attachments fails, rule 8.5 applies.
 
 ### 9.7 Privacy
 - iOS `PrivacyInfo.xcprivacy` adds `NSPrivacyCollectedDataTypePhotosorVideos` (linked `false`, tracking `false`, purpose `NSPrivacyCollectedDataTypePurposeAppFunctionality`).
@@ -406,3 +420,53 @@ These rules win over the speech-bubble icon rule in section 3.
 - **Optical centering:** Shift the 512x512 mark by physical `(-0.7, +0.55)` pt/dp so the visible bounds (`x` 56..476, `y` 54..443) sit optically centered in both LTR and RTL.
 - **Accessibility:** Mark the duck graphic as decorative for screen readers (`accessibilityHidden(true)` on iOS, `contentDescription = null` on Android). Keep the bubble label "Send feedback", button trait/role, test ID `feedback.bubble`, and minimum target 48 pt/dp.
 - **Config independence:** `branding: false` hides only the form footer line (section 9.10). It does not hide the bubble mark.
+
+## 10. Voice Notes
+
+Behavior spec for voice recording and on-device dictation.
+
+### 10.1 Wire and config
+- Endpoint is `POST <endpoint>/v2/feedback` as `multipart/form-data`.
+- Part order: `report` (`application/json`), optional `screenshot` (`image/jpeg`), optional `audio` (`audio/mp4`).
+- `report` JSON sets `"v": 2`, removes `screenshot`, and adds optional `"dictated": true`.
+- `audio` carries raw `.m4a` bytes (AAC-LC, mono, 24 kbps, max 524288 bytes, max 120 s).
+- `message` may be empty only when `audio` is attached. Server responses are unchanged.
+- New config option `fields.voice`: `off | optional`, default `off`. Same name on iOS and Android.
+
+### 10.2 UI behavior spec (later UI slices)
+- **a. Mic button visibility:** Show a mic button next to the message field only when `fields.voice == optional` and `publicRepo` is unset.
+- **b. Permissions:** Tapping the mic requests microphone permission on first use only. On iOS, it also requests speech permission. If permission is denied, show `feedback.form.voice.permission_denied` inline. Typing still works.
+- **c. Recording and live transcription:** During recording, the mic becomes a stop button with a live `M:SS` timer. Recording stops automatically at `2:00` with a soft haptic. Live partial transcripts appear in the message field when on-device transcription is available. iOS 26+ uses `SpeechAnalyzer` and `SpeechTranscriber`. Android API 33+ uses on-device `SpeechRecognizer` fed from an `AudioRecord` stream via `EXTRA_AUDIO_SOURCE`. Otherwise, record audio only.
+- **d. Single capture guarantee:** One recording produces both the transcript and the AAC `.m4a` file. Transcription never leaves the device.
+- **e. Post-recording toggle:** After stop, show an `"Attach my voice note"` toggle, default `off`. When text comes from dictation, set `"dictated": true` in `report`.
+- **f. Preview and retention:** The voice row shows play/pause, duration, delete, and the note `"The voice note is kept for 180 days."` Send is allowed with an empty message only when a voice note is attached.
+- **g. Host app requirements:** iOS host apps must add `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` to `Info.plist`. Android host apps must declare `android.permission.RECORD_AUDIO`. The Android SDK manifest must not declare `RECORD_AUDIO`. When voice notes can be sent, host apps must declare Apple `"Audio Data"` and Google Play `"Voice or sound recordings"` as optional, user-initiated, app functionality, not linked, and no tracking. On-device transcription alone adds no store privacy label.
+
+### 10.3 Voice string keys
+Same keys on both platforms (Android replaces `.` with `_`).
+
+| Key | Purpose | English default |
+| :--- | :--- | :--- |
+| `feedback.form.voice.mic` | Mic button accessibility label | `Record voice note` |
+| `feedback.form.voice.stop` | Stop recording accessibility label | `Stop recording` |
+| `feedback.form.voice.permission_denied` | Inline note when mic permission is denied | `Microphone access is off. You can still type your note.` |
+| `feedback.form.voice.attach` | Toggle to attach recorded audio | `Attach my voice note` |
+| `feedback.form.voice.title` | Voice note row title | `Voice note` |
+| `feedback.form.voice.delete` | Delete voice note action | `Delete` |
+| `feedback.preview.voice_note` | Retention note on preview | `The voice note is kept for 180 days.` |
+| `feedback.form.error.audio_invalid` | Error hint when audio fails or is rejected | `Remove the voice note and try again.` |
+
+## 11. Migrating from v2 to v3
+
+SDK v3.0.0 is a clean breaking release with no aliases or fallback shims.
+
+| Concept | v2.x | v3.0.0 |
+| :--- | :--- | :--- |
+| `FeedbackDuckConfig.endpoint` | Full path `https://<domain>/v1/feedback` | Base Worker URL `https://<domain>` (posts to `/v2/feedback`) |
+| Request wire format | `POST` `application/json` with `"v": 1` | `POST` `multipart/form-data` with `report` (`"v": 2`), `screenshot`, `audio` |
+| Screenshot wire field | Top-level base64 string inside JSON | Raw `image/jpeg` part `screenshot`, removed from JSON |
+| Voice input config | Not present | `fields.voice` (`off` default, or `optional`) |
+| Dictation flag in `report` | Not present | Optional `"dictated": true` boolean in `report` JSON |
+| Empty message rule | Always rejected | Allowed only when `audio` is attached |
+| Android `FeedbackTransport` | `post(url: String, body: String, ...)` | Multipart byte payload and `Content-Type` header |
+| Draft file `schemaVersion` | `2` (legacy `screenshot` in report) | `3` (stores attachments outside `report`; reads v1, v2, v3) |
