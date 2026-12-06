@@ -91,6 +91,38 @@ internal class VoiceRecordingSession(
     }
 }
 
+/**
+ * Keeps the first stop reason. A user stop and the 120 s auto-stop can race,
+ * and the first reason wins. Every method is safe on any thread.
+ */
+internal class VoiceStopLatch {
+    private val lock = Any()
+    private var reason: VoiceStopReason = VoiceStopReason.User
+    private var latched: Boolean = false
+
+    /** Clear the latch for a new recording. */
+    fun reset() {
+        synchronized(lock) {
+            reason = VoiceStopReason.User
+            latched = false
+        }
+    }
+
+    /**
+     * Take the stop reason. Returns the accepted reason, or null when another
+     * caller already took it.
+     */
+    fun request(candidate: VoiceStopReason): VoiceStopReason? = synchronized(lock) {
+        if (latched) return null
+        latched = true
+        reason = candidate
+        candidate
+    }
+
+    /** The stop reason. [VoiceStopReason.User] until a caller takes one. */
+    fun current(): VoiceStopReason = synchronized(lock) { reason }
+}
+
 /** Text merge rules for live dictation. The typed text never disappears. */
 internal object VoiceTranscript {
     /**
@@ -103,6 +135,31 @@ internal object VoiceTranscript {
         if (baseText.trimFeedbackEdges().isEmpty()) return clean
         if (baseText.last().isWhitespace()) return baseText + clean
         return "$baseText $clean"
+    }
+
+    /**
+     * Remove the last dictated text from [text] and keep the text the user owns.
+     * The user may type during recording, so the dictation is not always the
+     * tail of the text. The next transcript replaces the dictation only.
+     */
+    fun rebase(text: String, dictated: String): String {
+        if (dictated.isBlank()) return text
+        val index = text.lastIndexOf(dictated)
+        if (index < 0) return text
+        val before = text.substring(0, index)
+        val after = text.substring(index + dictated.length)
+        return joinNatural(before, after)
+    }
+
+    private fun joinNatural(before: String, after: String): String {
+        val head = before.trimEnd()
+        val tail = after.trimStart()
+        return when {
+            head.isEmpty() -> tail
+            tail.isEmpty() -> head
+            !tail.first().isLetterOrDigit() -> head + tail
+            else -> "$head $tail"
+        }
     }
 }
 

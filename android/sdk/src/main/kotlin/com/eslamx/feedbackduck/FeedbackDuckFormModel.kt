@@ -207,6 +207,7 @@ internal class FeedbackDuckFormModel(
     private val onClearCapture: () -> Unit = {},
     private val onDelivered: () -> Unit = {},
     private val hostDeclaresRecordAudio: Boolean = false,
+    private val recordAudioPermission: (() -> Boolean)? = null,
     private val voiceEngineFactory: ((VoiceRecorderListener) -> VoiceRecordingEngine)? = null,
     initialCapture: Bitmap? = null,
     private val screenshotEncoder: (Bitmap, List<ScreenshotMark>) -> EncodedScreenshot? = { bitmap, marks ->
@@ -231,8 +232,9 @@ internal class FeedbackDuckFormModel(
     )
     private val captureLock = Any()
 
-    private var messageBeforeVoiceRecording: String = ""
-    private var voiceTranscriptSeen: Boolean = false
+    // Voice dictation state. Every writer runs on the main thread.
+    private var voiceBaseText: String = ""
+    private var voiceDictatedText: String = ""
     private var voiceLastMergedMessage: String? = null
     private var voiceStopRequested: Boolean = false
     private var voiceDiscardNextResult: Boolean = false
@@ -422,6 +424,10 @@ internal class FeedbackDuckFormModel(
     }
 
     fun onMessageChanged(message: String) {
+        if (_uiState.value.isRecordingVoice) {
+            // A user edit during recording. Keep the typed text and drop the dictation.
+            voiceBaseText = VoiceTranscript.rebase(message, voiceDictatedText)
+        }
         _uiState.update { it.copy(message = message, messageError = null) }
     }
 
@@ -476,10 +482,15 @@ internal class FeedbackDuckFormModel(
     fun beginVoiceRecording(): Boolean {
         if (!canRecordVoice) return false
         val current = _uiState.value
-        if (current.isRecordingVoice || current.isSending || current.voicePermissionDenied) return false
+        if (current.isRecordingVoice || current.isSending) return false
+        val granted = recordAudioPermission?.invoke() ?: !current.voicePermissionDenied
+        if (!granted) {
+            _uiState.update { it.copy(voicePermissionRequested = true, voicePermissionDenied = true) }
+            return false
+        }
         val engine = voiceEngine ?: voiceEngineFactory?.invoke(voiceListener)?.also { voiceEngine = it } ?: return false
-        messageBeforeVoiceRecording = current.message
-        voiceTranscriptSeen = false
+        voiceBaseText = current.message
+        voiceDictatedText = ""
         voiceLastMergedMessage = null
         voiceStopRequested = false
         if (!engine.start()) return false
@@ -488,6 +499,7 @@ internal class FeedbackDuckFormModel(
                 isRecordingVoice = true,
                 voiceRecordingElapsedMs = 0L,
                 voiceError = null,
+                voicePermissionDenied = false,
             )
         }
         return true
@@ -565,15 +577,12 @@ internal class FeedbackDuckFormModel(
         if (clean.isEmpty()) return
         val current = _uiState.value
         val base = when {
-            current.isRecordingVoice && voiceLastMergedMessage != null &&
-                current.message != voiceLastMergedMessage -> current.message
-            current.isRecordingVoice -> messageBeforeVoiceRecording
-            current.message == messageBeforeVoiceRecording -> messageBeforeVoiceRecording
-            voiceLastMergedMessage != null && current.message == voiceLastMergedMessage ->
-                messageBeforeVoiceRecording
+            current.isRecordingVoice -> voiceBaseText
+            voiceLastMergedMessage != null && current.message == voiceLastMergedMessage -> voiceBaseText
+            voiceLastMergedMessage == null && current.message == voiceBaseText -> voiceBaseText
             else -> return
         }
-        voiceTranscriptSeen = true
+        voiceDictatedText = clean
         val merged = VoiceTranscript.merge(base, clean)
         voiceLastMergedMessage = merged
         _uiState.update { state ->
@@ -598,7 +607,7 @@ internal class FeedbackDuckFormModel(
     }
 
     private fun applyVoiceStopped(result: VoiceRecordingResult, reason: VoiceStopReason) {
-        val dictated = voiceTranscriptSeen
+        val dictated = voiceLastMergedMessage != null
         val note = VoiceNote(result.m4aBytes, result.durationMs, dictated)
         _uiState.update { state ->
             state.copy(

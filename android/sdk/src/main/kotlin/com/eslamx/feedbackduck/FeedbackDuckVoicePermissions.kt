@@ -27,3 +27,12 @@ internal fun appDeclaresRecordAudio(context: Context): Boolean = try {
 } catch (_: PackageManager.NameNotFoundException) {
     false
 }
+
+/**
+ * True when the host app holds `RECORD_AUDIO` now.
+ *
+ * A user can grant the permission in Settings while the form stays open, so
+ * the model checks again on each mic tap.
+ */
+internal fun appHoldsRecordAudio(context: Context): Boolean =
+    context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED

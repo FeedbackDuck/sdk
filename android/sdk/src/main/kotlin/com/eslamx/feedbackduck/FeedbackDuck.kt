@@ -956,6 +956,7 @@ object FeedbackDuck {
                 currentRuntime.soundPlayer.playSent(currentRuntime.config.sounds)
             },
             hostDeclaresRecordAudio = currentRuntime.hostDeclaresRecordAudio,
+            recordAudioPermission = { appHoldsRecordAudio(currentRuntime.appContext) },
             voiceEngineFactory = voiceEngineFactory,
             initialCapture = initialCapture,
             sendExecutor = currentRuntime.sendExecutor,

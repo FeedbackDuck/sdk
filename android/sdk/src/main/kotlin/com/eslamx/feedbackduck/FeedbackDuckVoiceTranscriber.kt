@@ -114,6 +114,8 @@ internal class OnDeviceSpeechTranscriber(
         try {
             created.startListening(intent)
         } catch (_: RuntimeException) {
+            // The service never took the read end. Close it here.
+            closeQuietly(readEnd)
             releaseRecognizer()
             finishPipe()
             sink.onVoiceTranscriptUnavailable()

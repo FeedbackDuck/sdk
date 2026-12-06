@@ -369,11 +369,97 @@ class FeedbackDuckVoiceTest {
         assertNull(model.uiState.value.pendingVoiceNote)
     }
 
+    @Test
+    fun typedEditDuringRecordingReplacesOnlyTheDictation() {
+        val engine = FakeVoiceEngine()
+        val model = newModel(engine = engine)
+
+        model.onMessageChanged("Save is slow")
+        assertTrue(model.beginVoiceRecording())
+        engine.partial("when I tap save")
+        assertEquals("Save is slow when I tap save", model.uiState.value.message)
+
+        // The user adds punctuation at the end while the recording continues.
+        model.onMessageChanged("Save is slow when I tap save!")
+        engine.partial("when I tap save now")
+
+        assertEquals("Save is slow! when I tap save now", model.uiState.value.message)
+    }
+
+    @Test
+    fun userEditThatRemovesTheDictationKeepsTheTypedText() {
+        val engine = FakeVoiceEngine()
+        val model = newModel(engine = engine)
+
+        model.onMessageChanged("Save is slow")
+        model.beginVoiceRecording()
+        engine.partial("when I tap save")
+        model.onMessageChanged("Save is very slow")
+        engine.partial("when I tap save now")
+
+        assertEquals("Save is very slow when I tap save now", model.uiState.value.message)
+    }
+
+    @Test
+    fun firstStopReasonWinsTheRace() {
+        val latch = VoiceStopLatch()
+
+        assertEquals(VoiceStopReason.Auto, latch.request(VoiceStopReason.Auto))
+        assertNull(latch.request(VoiceStopReason.User))
+        assertEquals(VoiceStopReason.Auto, latch.current())
+
+        latch.reset()
+        assertEquals(VoiceStopReason.User, latch.request(VoiceStopReason.User))
+        assertNull(latch.request(VoiceStopReason.Auto))
+        assertEquals(VoiceStopReason.User, latch.current())
+    }
+
+    @Test
+    fun onlyOneConcurrentStopReasonIsAccepted() {
+        repeat(50) {
+            val latch = VoiceStopLatch()
+            val accepted = java.util.concurrent.atomic.AtomicInteger(0)
+            val barrier = java.util.concurrent.CyclicBarrier(2)
+            val first = Thread {
+                barrier.await()
+                if (latch.request(VoiceStopReason.Auto) != null) accepted.incrementAndGet()
+            }
+            val second = Thread {
+                barrier.await()
+                if (latch.request(VoiceStopReason.User) != null) accepted.incrementAndGet()
+            }
+            first.start()
+            second.start()
+            first.join()
+            second.join()
+
+            assertEquals(1, accepted.get())
+        }
+    }
+
+    @Test
+    fun aPermissionGrantedInSettingsStartsTheRecording() {
+        val engine = FakeVoiceEngine()
+        var granted = false
+        val model = newModel(engine = engine, recordAudioPermission = { granted })
+
+        model.onVoicePermissionResult(granted = false)
+        assertFalse(model.beginVoiceRecording())
+        assertTrue(model.uiState.value.voicePermissionDenied)
+        assertFalse(engine.started)
+
+        granted = true
+        assertTrue(model.beginVoiceRecording())
+        assertFalse(model.uiState.value.voicePermissionDenied)
+        assertTrue(model.uiState.value.isRecordingVoice)
+    }
+
     private fun newModel(
         engine: FakeVoiceEngine,
         voiceMode: FeedbackDuckVoiceMode = FeedbackDuckVoiceMode.Optional,
         isPublicRepo: Boolean = false,
         hostDeclaresRecordAudio: Boolean = true,
+        recordAudioPermission: (() -> Boolean)? = null,
     ): FeedbackDuckFormModel {
         val store = FeedbackDuckDraftStore(Files.createTempDirectory("feedback-duck-voice").toFile())
         val client = FeedbackDuckClient(
@@ -394,6 +480,7 @@ class FeedbackDuckVoiceTest {
             diagnosticsProvider = { fixedDiagnostics },
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
             hostDeclaresRecordAudio = hostDeclaresRecordAudio,
+            recordAudioPermission = recordAudioPermission,
             voiceEngineFactory = { listener -> engine.also { it.listener = listener } },
         )
     }

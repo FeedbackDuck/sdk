@@ -9,6 +9,8 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.media.MediaRecorder
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import java.io.File
 import java.io.IOException
@@ -17,14 +19,8 @@ import java.util.UUID
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.math.max
 import kotlin.math.min
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 
-/** Recorder events. Each one runs on the recording thread. */
+/** Recorder events. Each one runs on the main thread. */
 internal interface VoiceRecorderListener {
     fun onVoiceStarted()
 
@@ -79,7 +75,8 @@ internal class AndroidVoiceRecordingEngine(
     },
 ) : VoiceRecordingEngine {
     private val lock = Any()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val stopLatch = VoiceStopLatch()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
     private var audioRecord: AudioRecord? = null
@@ -91,20 +88,20 @@ internal class AndroidVoiceRecordingEngine(
     private var cancelRequested: Boolean = false
 
     @Volatile
-    private var stopReason: VoiceStopReason = VoiceStopReason.User
-
-    @Volatile
     private var isRunning: Boolean = false
 
-    private var job: Job? = null
+    @Volatile
+    private var released: Boolean = false
+
+    private var sessionThread: Thread? = null
 
     private val transcriptSink = object : VoiceTranscriptSink {
         override fun onVoicePartial(text: String) {
-            listener.onVoicePartial(text)
+            emit { it.onVoicePartial(text) }
         }
 
         override fun onVoiceFinal(text: String) {
-            listener.onVoiceFinal(text)
+            emit { it.onVoiceFinal(text) }
         }
 
         override fun onVoiceTranscriptUnavailable() {
@@ -113,22 +110,22 @@ internal class AndroidVoiceRecordingEngine(
     }
 
     override fun start(): Boolean = synchronized(lock) {
-        if (isRunning) return false
+        if (isRunning || released) return false
         isRunning = true
         stopRequested = false
         cancelRequested = false
-        stopReason = VoiceStopReason.User
+        stopLatch.reset()
         val session = VoiceRecordingSession(clock)
         session.start()
-        job = scope.launch { runSession(session) }
+        val thread = Thread({ runSession(session) }, RECORDING_THREAD_NAME).apply { isDaemon = true }
+        sessionThread = thread
+        thread.start()
         true
     }
 
     override fun stop(reason: VoiceStopReason) {
         if (!isRunning) return
-        stopReason = reason
-        stopRequested = true
-        runCatching { audioRecord?.stop() }
+        requestStop(reason)
     }
 
     override fun cancel() {
@@ -140,8 +137,35 @@ internal class AndroidVoiceRecordingEngine(
 
     override fun release() {
         cancel()
-        job = null
-        scope.cancel()
+        val thread = synchronized(lock) {
+            released = true
+            val current = sessionThread
+            sessionThread = null
+            current
+        }
+        if (thread != null && thread !== Thread.currentThread()) {
+            runCatching { thread.join(RELEASE_JOIN_TIMEOUT_MS) }
+        }
+    }
+
+    /** Keep the first stop reason. A user stop and the auto-stop can race. */
+    private fun requestStop(reason: VoiceStopReason) {
+        stopLatch.request(reason)
+        stopRequested = true
+        runCatching { audioRecord?.stop() }
+    }
+
+    /** Deliver one event on the main thread. No event can arrive after [release]. */
+    private fun emit(action: (VoiceRecorderListener) -> Unit) {
+        if (released) return
+        val deliver = {
+            if (!released) action(listener)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            deliver()
+        } else {
+            mainHandler.post(deliver)
+        }
     }
 
     private fun runSession(session: VoiceRecordingSession) {
@@ -163,7 +187,7 @@ internal class AndroidVoiceRecordingEngine(
             outputFile = File(context.cacheDir, "feedback-duck-voice-${UUID.randomUUID()}.m4a")
             encoder = AacM4aEncoder(outputFile)
             record.startRecording()
-            listener.onVoiceStarted()
+            emit { it.onVoiceStarted() }
 
             val buffer = ByteArray(READ_BUFFER_BYTES)
             var lastElapsedPost = 0L
@@ -178,11 +202,10 @@ internal class AndroidVoiceRecordingEngine(
                 val elapsed = session.elapsedMs()
                 if (elapsed - lastElapsedPost >= VoiceRecordingRules.ELAPSED_TICK_MS) {
                     lastElapsedPost = elapsed
-                    listener.onVoiceElapsed(min(elapsed, VoiceRecordingRules.AUTO_STOP_MS))
+                    emit { it.onVoiceElapsed(min(elapsed, VoiceRecordingRules.AUTO_STOP_MS)) }
                 }
                 if (session.isAutoStopDue()) {
-                    stopReason = VoiceStopReason.Auto
-                    stopRequested = true
+                    requestStop(VoiceStopReason.Auto)
                 }
             }
 
@@ -194,23 +217,25 @@ internal class AndroidVoiceRecordingEngine(
             transcriber?.finish()
             val byteCount = if (encoded) outputFile.length().toInt() else 0
             val cancelled = cancelRequested
-            val reason = stopReason
+            val reason = stopLatch.current()
             when {
-                cancelled -> listener.onVoiceDiscarded(reason)
+                cancelled -> emit { it.onVoiceDiscarded(reason) }
                 else -> when (VoiceRecordingRules.outcome(durationMs, byteCount)) {
                     VoiceRecordingOutcome.Keep -> {
                         val bytes = outputFile.readBytes()
-                        listener.onVoiceStopped(
-                            VoiceRecordingResult(
-                                m4aBytes = bytes,
-                                durationMs = VoiceRecordingRules.clampedDurationMillis(durationMs),
-                            ),
-                            reason,
-                        )
+                        emit {
+                            it.onVoiceStopped(
+                                VoiceRecordingResult(
+                                    m4aBytes = bytes,
+                                    durationMs = VoiceRecordingRules.clampedDurationMillis(durationMs),
+                                ),
+                                reason,
+                            )
+                        }
                     }
-                    VoiceRecordingOutcome.TooLarge -> listener.onVoiceFailed(FeedbackProblem.AUDIO_TOO_LARGE)
+                    VoiceRecordingOutcome.TooLarge -> emit { it.onVoiceFailed(FeedbackProblem.AUDIO_TOO_LARGE) }
                     VoiceRecordingOutcome.TooShort, VoiceRecordingOutcome.Empty ->
-                        listener.onVoiceDiscarded(reason)
+                        emit { it.onVoiceDiscarded(reason) }
                 }
             }
         } catch (_: SecurityException) {
@@ -229,7 +254,7 @@ internal class AndroidVoiceRecordingEngine(
             runCatching { encoder?.release() }
             if (failed) {
                 transcriber?.cancel()
-                listener.onVoiceFailed(FeedbackProblem.AUDIO_INVALID)
+                emit { it.onVoiceFailed(FeedbackProblem.AUDIO_INVALID) }
             } else if (cancelRequested) {
                 transcriber?.cancel()
             }
@@ -259,6 +284,8 @@ internal class AndroidVoiceRecordingEngine(
     private companion object {
         const val READ_BUFFER_BYTES = 3_200 // 100 ms of 16 kHz mono PCM 16-bit
         const val MAX_INPUT_SIZE = 65_536
+        const val RECORDING_THREAD_NAME = "feedback-duck-recorder"
+        const val RELEASE_JOIN_TIMEOUT_MS = 2_000L
     }
 
     /**
@@ -327,13 +354,18 @@ internal class AndroidVoiceRecordingEngine(
     }
 
     /** Synchronous AAC-LC encoder that writes one MPEG-4 file. */
-    private class AacM4aEncoder(outputFile: File) {
+    internal class AacM4aEncoder(private val outputFile: File) {
         private val codec: MediaCodec
         private val muxer: MediaMuxer
         private var trackIndex = -1
         private var muxerStarted = false
+        private var muxerStopped = false
         private var finished = false
         private var presentationUs = 0L
+
+        /** Test hook. The muxer must stop exactly once, and before the bytes are read. */
+        internal var muxerStopCount: Int = 0
+            private set
 
         init {
             val format = MediaFormat.createAudioFormat(
@@ -346,16 +378,18 @@ internal class AndroidVoiceRecordingEngine(
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, MAX_INPUT_SIZE)
             }
             val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-            val sink: MediaMuxer
+            var sink: MediaMuxer? = null
             try {
                 sink = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
                 encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 encoder.start()
             } catch (error: RuntimeException) {
                 runCatching { encoder.release() }
+                runCatching { sink?.release() }
                 throw error
             } catch (error: IOException) {
                 runCatching { encoder.release() }
+                runCatching { sink?.release() }
                 throw error
             }
             codec = encoder
@@ -364,16 +398,27 @@ internal class AndroidVoiceRecordingEngine(
 
         fun write(pcm: ByteArray, length: Int) {
             var offset = 0
+            val deadline = SystemClock.elapsedRealtime() + WRITE_TIMEOUT_MS
             while (offset < length) {
+                if (SystemClock.elapsedRealtime() >= deadline) return
                 val inputIndex = codec.dequeueInputBuffer(INPUT_TIMEOUT_US)
                 if (inputIndex < 0) {
                     drain()
                     continue
                 }
-                val input = codec.getInputBuffer(inputIndex) ?: continue
+                val input = codec.getInputBuffer(inputIndex)
+                if (input == null) {
+                    drain()
+                    continue
+                }
                 input.clear()
                 val chunk = min(input.remaining(), length - offset)
-                if (chunk <= 0) return
+                if (chunk <= 0) {
+                    // A zero-size input buffer cannot take data. Give it back and retry.
+                    codec.queueInputBuffer(inputIndex, 0, 0, presentationUs, 0)
+                    drain()
+                    continue
+                }
                 input.put(pcm, offset, chunk)
                 codec.queueInputBuffer(inputIndex, 0, chunk, presentationUs, 0)
                 presentationUs += chunk.toLong() * 1_000_000L /
@@ -383,24 +428,37 @@ internal class AndroidVoiceRecordingEngine(
             }
         }
 
+        /**
+         * Queue the end of stream and drain the codec. On success the muxer is
+         * stopped here, so the file holds its `moov` box before the caller reads
+         * the bytes. [release] is safe to call after this.
+         */
         fun finish(): Boolean {
-            val inputIndex = codec.dequeueInputBuffer(INPUT_TIMEOUT_US)
-            if (inputIndex >= 0) {
-                codec.queueInputBuffer(
-                    inputIndex,
-                    0,
-                    0,
-                    presentationUs,
-                    MediaCodec.BUFFER_FLAG_END_OF_STREAM,
-                )
-            }
             val deadline = SystemClock.elapsedRealtime() + FINISH_TIMEOUT_MS
+            var endQueued = false
+            while (!endQueued && SystemClock.elapsedRealtime() < deadline) {
+                val inputIndex = codec.dequeueInputBuffer(INPUT_TIMEOUT_US)
+                if (inputIndex >= 0) {
+                    codec.queueInputBuffer(
+                        inputIndex,
+                        0,
+                        0,
+                        presentationUs,
+                        MediaCodec.BUFFER_FLAG_END_OF_STREAM,
+                    )
+                    endQueued = true
+                } else {
+                    drain()
+                }
+            }
             while (!finished && SystemClock.elapsedRealtime() < deadline) {
                 val info = MediaCodec.BufferInfo()
                 val index = codec.dequeueOutputBuffer(info, DRAIN_TIMEOUT_US)
                 handleOutput(index, info)
             }
-            return finished && muxerStarted
+            val encoded = finished && muxerStarted
+            if (!encoded) return false
+            return stopMuxer()
         }
 
         private fun drain() {
@@ -442,12 +500,18 @@ internal class AndroidVoiceRecordingEngine(
             return true
         }
 
+        /** Stop the muxer once. The `moov` box is written here. */
+        private fun stopMuxer(): Boolean {
+            if (!muxerStarted || muxerStopped) return true
+            muxerStopped = true
+            muxerStopCount += 1
+            return runCatching { muxer.stop() }.isSuccess
+        }
+
         fun release() {
             runCatching { codec.stop() }
             runCatching { codec.release() }
-            if (muxerStarted) {
-                runCatching { muxer.stop() }
-            }
+            if (muxerStarted && !muxerStopped) stopMuxer()
             runCatching { muxer.release() }
         }
 
@@ -455,6 +519,7 @@ internal class AndroidVoiceRecordingEngine(
             const val INPUT_TIMEOUT_US = 10_000L
             const val DRAIN_TIMEOUT_US = 10_000L
             const val FINISH_TIMEOUT_MS = 2_000L
+            const val WRITE_TIMEOUT_MS = 2_000L
             const val BYTES_PER_SAMPLE = 2L
         }
     }
