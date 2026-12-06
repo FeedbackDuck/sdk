@@ -29,11 +29,12 @@ Setters: `setBubbleEnabled(Bool)`, `setShakeEnabled(Bool)`. Each setter persists
 Use these methods when the host app has no SwiftUI root or Compose root.
 
 - **iOS:** Call `@MainActor FeedbackDuck.attachOverlay()` once at launch or when a scene activates. Call `FeedbackDuck.detachOverlay()` to remove it.
-  - The SDK adds a passthrough `UIWindow` at `.alert - 1` on the active foreground `UIWindowScene`.
+  - The SDK adds a passthrough `UIWindow` at `.normal + 1` on the foreground-active key window scene. This level stays above Flutter, React Native, and UIKit app windows while host `UIAlertController` alerts and system alerts stay above the bubble. The bubble does not cover in-window modal sheets.
+  - The overlay follows one foreground-active key window scene at a time (single-scene assumption). Multi-window apps do not get duplicate bubbles across scenes.
   - Touches outside the bubble reach the app window. The overlay window never becomes key and never steals keyboard focus.
   - If called early, the overlay attaches when a scene activates. Calling attach twice does nothing.
-  - Shake reuses the swizzle-free `ShakeDetectorViewController` on the host key window root controller (plus `motionEnded` on the overlay window). It never steals focus when a host text input is first responder.
-- **Android:** Call `FeedbackDuck.attachOverlay(activity: Activity)` and `FeedbackDuck.detachOverlay(activity: Activity)`.
+  - On first `attachOverlay()`, the SDK exchanges `UIWindow.motionEnded(_:with:)` once on `UIWindow` (idempotent, always calls the original implementation). It also attaches `ShakeDetectorViewController` to the host root controller without stealing first responder, and reattaches when the host window or root controller changes. Shake ignores events while the keyboard is visible.
+- **Android:** Call `FeedbackDuck.attachOverlay(activity: Activity)` and `FeedbackDuck.detachOverlay(activity: Activity)` from any thread.
   - The SDK adds a passthrough `ComposeView` container to the activity decor view and ties shake detection to the activity lifecycle.
   - On plain `Activity` or `FlutterActivity` hosts without decor `ViewTree` owners, the SDK installs fallback lifecycle and saved-state owners on the overlay.
   - Touches outside the bubble pass through to underlying views. Calling attach twice for the same activity does nothing.
@@ -183,7 +184,7 @@ Bubble:
 - Hidden while the keyboard is visible, while the feedback UI is presented, and when `bubbleEnabled` is false.
 - Accessibility: label "Send feedback", button trait/role, test ID `feedback.bubble`. Minimum target 48.
 
-Shake: iOS `UIWindow` `motionEnded(.motionShake)` swizzle-free path (a hidden `UIViewControllerRepresentable` or window subclass hook that the modifier installs). Android `SensorManager` accelerometer, threshold 2.7 g, 2 peaks within 1 s, 1.5 s debounce, registered only while the host is resumed. Shake while presented does nothing.
+Shake: iOS `.feedbackDuck()` uses a swizzle-free `UIViewControllerRepresentable` (`ShakeDetectorViewController`). Host-less `attachOverlay()` exchanges `UIWindow.motionEnded(_:with:)` once on the first attach (always calls the original method) and ignores shakes while the keyboard is visible. Android uses `SensorManager` accelerometer (2.7 g threshold, 2 peaks within 1 s, 1.5 s debounce) registered only while the host is resumed and configured. Shake while presented does nothing.
 
 ## 4. Theme
 

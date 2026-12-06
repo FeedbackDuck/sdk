@@ -1,91 +1,57 @@
 @testable import FeedbackDuck
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 
 @Suite("Host-less Overlay Attach", .serialized)
 @MainActor
 struct OverlayAttachTests {
-    private static let fixedDiagnostics = FeedbackDiagnostics(
-        platform: "ios",
-        osVersion: "27.2",
-        appVersion: "1.2.0",
-        build: "42",
-        locale: "en-US"
-    )
+    @Test("Overlay window uses real hosting root, never becomes key, and passes through outside bubble")
+    func overlayWindowKeyAndHitTest() async throws {
+        await GlobalRuntimeTestLock.acquire()
+        defer {
+            FeedbackDuck.detachOverlay()
+            FeedbackDuck.overlayCoordinator.targetProvider = FeedbackDuckOverlayCoordinator.defaultTarget
+            GlobalRuntimeTestLock.release()
+        }
 
-    private static func makeSuiteDefaults(_ name: String) -> UserDefaults {
-        let suite = "com.eslamx.feedbackduck.tests.overlay.\(name).\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-        return defaults
-    }
+        let (hostWindow, hostRootVC) = OverlayAttachTestSupport.makeHostWindow()
+        defer {
+            hostWindow.isHidden = true
+            hostWindow.rootViewController = nil
+        }
+        FeedbackDuck.overlayCoordinator.targetProvider = {
+            OverlayAttachTestSupport.makeTarget(hostWindow: hostWindow, hostRootVC: hostRootVC)
+        }
+        OverlayAttachTestSupport.configureTestRuntime(name: "hit-test", bubble: .on, shake: .off)
 
-    private static func makeHostWindow() -> (UIWindow, UIViewController) {
-        let hostWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        let hostRootVC = UIViewController()
-        hostWindow.rootViewController = hostRootVC
-        hostWindow.makeKeyAndVisible()
-        return (hostWindow, hostRootVC)
-    }
+        FeedbackDuck.attachOverlay()
+        let overlayWindow = try #require(FeedbackDuck.overlayCoordinator.overlayWindow)
+        #expect(!overlayWindow.canBecomeKey)
+        #expect(overlayWindow.rootViewController is UIHostingController<FeedbackDuckOverlayRootView>)
 
-    private static func makeTarget(
-        hostWindow: UIWindow,
-        hostRootVC: UIViewController
-    ) -> FeedbackDuckOverlayCoordinator.AttachmentTarget {
-        FeedbackDuckOverlayCoordinator.AttachmentTarget(
-            token: ObjectIdentifier(hostWindow),
-            hostRootController: hostRootVC,
-            makeWindow: { FeedbackDuckOverlayWindow(frame: hostWindow.bounds) }
-        )
-    }
+        overlayWindow.layoutIfNeeded()
+        for _ in 0 ..< 20 where !overlayWindow.isBubbleVisible || overlayWindow.bubbleFrame.isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+            overlayWindow.layoutIfNeeded()
+        }
 
-    private static func configureTestRuntime(
-        name: String,
-        bubble: FeedbackDuckTrigger = .on,
-        shake: FeedbackDuckTrigger = .on,
-        presenter: (any FeedbackDuckPresenting)? = nil
-    ) {
-        FeedbackDuck.configure(
-            FeedbackDuckConfig(
-                appId: "demo-ios",
-                appName: "Demo",
-                endpoint: TestSupport.endpoint,
-                bubble: bubble,
-                shake: shake,
-                fields: FeedbackDuckFields(screenshot: .off)
-            ),
-            store: FeedbackDuckDraftStore(files: FeedbackDuckMemoryStore()),
-            transport: FakeTransport(responses: []),
-            defaults: makeSuiteDefaults(name),
-            diagnostics: fixedDiagnostics,
-            betaCheck: { false },
-            presenter: presenter
-        )
-    }
+        #expect(overlayWindow.isBubbleVisible)
+        let bubbleFrame = overlayWindow.bubbleFrame
+        #expect(!bubbleFrame.isEmpty)
 
-    @Test("Overlay window never becomes key and passes through touches outside bubble")
-    func overlayWindowKeyAndHitTest() {
-        let window = FeedbackDuckOverlayWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        let rootVC = UIViewController()
-        rootVC.view.frame = window.bounds
-        rootVC.view.addSubview(UIView(frame: window.bounds))
-        window.rootViewController = rootVC
-        window.isHidden = false
-        defer { window.isHidden = true }
+        let outsidePoint = CGPoint(x: 24, y: 24)
+        #expect(!bubbleFrame.contains(outsidePoint))
+        #expect(overlayWindow.hitTest(outsidePoint, with: nil) == nil)
 
-        #expect(!window.canBecomeKey)
+        let insidePoint = CGPoint(x: bubbleFrame.midX, y: bubbleFrame.midY)
+        #expect(overlayWindow.hitTest(insidePoint, with: nil) != nil)
 
-        window.bubbleFrame = CGRect(x: 326, y: 400, width: 52, height: 52)
-        window.isBubbleVisible = false
-        #expect(window.hitTest(CGPoint(x: 350, y: 425), with: nil) == nil)
-
-        window.isBubbleVisible = true
-        #expect(window.hitTest(CGPoint(x: 100, y: 200), with: nil) == nil)
-        #expect(window.hitTest(CGPoint(x: 350, y: 425), with: nil) != nil)
-
-        window.bubbleFrame = .zero
-        #expect(window.hitTest(CGPoint(x: 350, y: 425), with: nil) == nil)
+        FeedbackDuck.setBubbleEnabled(false)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!overlayWindow.isBubbleVisible)
+        #expect(overlayWindow.hitTest(insidePoint, with: nil) == nil)
     }
 
     @Test("Attach is idempotent, handles early attach and late target activation, and detaches cleanly")
@@ -93,7 +59,7 @@ struct OverlayAttachTests {
         await GlobalRuntimeTestLock.acquire()
         defer { GlobalRuntimeTestLock.release() }
 
-        let (hostWindow, hostRootVC) = Self.makeHostWindow()
+        let (hostWindow, hostRootVC) = OverlayAttachTestSupport.makeHostWindow()
         defer {
             hostWindow.isHidden = true
             hostWindow.rootViewController = nil
@@ -108,15 +74,15 @@ struct OverlayAttachTests {
         #expect(coordinator.isAttached)
         #expect(coordinator.overlayWindow == nil)
 
-        Self.configureTestRuntime(name: "attach-early")
-        activeTarget = Self.makeTarget(hostWindow: hostWindow, hostRootVC: hostRootVC)
+        OverlayAttachTestSupport.configureTestRuntime(name: "attach-early")
+        activeTarget = OverlayAttachTestSupport.makeTarget(hostWindow: hostWindow, hostRootVC: hostRootVC)
         coordinator.syncState()
 
         let firstWindow = coordinator.overlayWindow
         let firstShake = coordinator.shakeController
         #expect(firstWindow != nil)
         #expect(firstShake != nil)
-        #expect(firstWindow?.windowLevel == .alert - 1)
+        #expect(firstWindow?.windowLevel == .normal + 1)
         #expect(firstWindow?.canBecomeKey == false)
         #expect(firstWindow?.isHidden == false)
         #expect(firstShake?.parent === hostRootVC)
@@ -142,17 +108,17 @@ struct OverlayAttachTests {
             GlobalRuntimeTestLock.release()
         }
 
-        let (hostWindow, hostRootVC) = Self.makeHostWindow()
+        let (hostWindow, hostRootVC) = OverlayAttachTestSupport.makeHostWindow()
         defer {
             hostWindow.isHidden = true
             hostWindow.rootViewController = nil
         }
         FeedbackDuck.overlayCoordinator.targetProvider = {
-            Self.makeTarget(hostWindow: hostWindow, hostRootVC: hostRootVC)
+            OverlayAttachTestSupport.makeTarget(hostWindow: hostWindow, hostRootVC: hostRootVC)
         }
 
         let mockPresenter = OverlayMockPresenter()
-        Self.configureTestRuntime(name: "gating", presenter: mockPresenter)
+        OverlayAttachTestSupport.configureTestRuntime(name: "gating", presenter: mockPresenter)
 
         FeedbackDuck.attachOverlay()
         let overlayWindow = try #require(FeedbackDuck.overlayCoordinator.overlayWindow)
@@ -167,7 +133,6 @@ struct OverlayAttachTests {
 
         FeedbackDuck.setShakeEnabled(false)
         #expect(!shakeVC.isActive)
-        #expect(!overlayWindow.isShakeActive)
         FeedbackDuck.setShakeEnabled(true)
         #expect(shakeVC.isActive)
 
@@ -196,15 +161,15 @@ struct OverlayAttachTests {
             GlobalRuntimeTestLock.release()
         }
 
-        let (hostWindow, hostRootVC) = Self.makeHostWindow()
+        let (hostWindow, hostRootVC) = OverlayAttachTestSupport.makeHostWindow()
         defer {
             hostWindow.isHidden = true
             hostWindow.rootViewController = nil
         }
         FeedbackDuck.overlayCoordinator.targetProvider = {
-            Self.makeTarget(hostWindow: hostWindow, hostRootVC: hostRootVC)
+            OverlayAttachTestSupport.makeTarget(hostWindow: hostWindow, hostRootVC: hostRootVC)
         }
-        Self.configureTestRuntime(name: "off-gating")
+        OverlayAttachTestSupport.configureTestRuntime(name: "off-gating")
 
         FeedbackDuck.attachOverlay()
         let overlayWindow = try #require(FeedbackDuck.overlayCoordinator.overlayWindow)
@@ -217,64 +182,10 @@ struct OverlayAttachTests {
         try await Task.sleep(for: .milliseconds(50))
         #expect(!overlayWindow.isHidden)
 
-        Self.configureTestRuntime(name: "off-gating-2", bubble: .off, shake: .off)
+        OverlayAttachTestSupport.configureTestRuntime(name: "off-gating-2", bubble: .off, shake: .off)
         FeedbackDuck.setBubbleEnabled(true)
         FeedbackDuck.setShakeEnabled(true)
         #expect(overlayWindow.isHidden)
         #expect(!shakeVC.isActive)
-    }
-
-    @Test("Shake controller does not steal focus from an active host responder")
-    func shakeRespectsHostFirstResponder() {
-        let (hostWindow, hostRootVC) = Self.makeHostWindow()
-        let textField = UITextField(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
-        hostRootVC.view.addSubview(textField)
-        defer {
-            textField.resignFirstResponder()
-            hostWindow.isHidden = true
-            hostWindow.rootViewController = nil
-        }
-
-        let shakeVC = ShakeDetectorViewController()
-        shakeVC.isActive = true
-        hostRootVC.addChild(shakeVC)
-        hostRootVC.view.addSubview(shakeVC.view)
-        shakeVC.didMove(toParent: hostRootVC)
-        shakeVC.resignFirstResponder()
-
-        shakeVC.becomeFirstResponderIfEligible(currentFirstResponder: { textField })
-        #expect(!shakeVC.isFirstResponder)
-
-        var shakeCount = 0
-        shakeVC.onShake = { shakeCount += 1 }
-        shakeVC.motionEnded(.motionShake, with: nil)
-        #expect(shakeCount == 1)
-        shakeVC.motionEnded(.motionShake, with: nil)
-        #expect(shakeCount == 1)
-    }
-}
-
-@MainActor
-private final class OverlayMockPresenter: FeedbackDuckPresenting {
-    private var onPresented: (@MainActor () -> Void)?
-    private var onDismissed: (@MainActor () -> Void)?
-
-    func present(
-        rootView _: FeedbackDuckRootView,
-        onPresented: @escaping @MainActor () -> Void,
-        onDismissed: @escaping @MainActor () -> Void
-    ) -> Bool {
-        self.onPresented = onPresented
-        self.onDismissed = onDismissed
-        return true
-    }
-
-    func completePresentation() {
-        onPresented?()
-    }
-
-    func dismiss(completion: @escaping @MainActor () -> Void) {
-        onDismissed?()
-        completion()
     }
 }

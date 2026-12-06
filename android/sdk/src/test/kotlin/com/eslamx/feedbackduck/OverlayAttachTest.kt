@@ -1,11 +1,16 @@
 package com.eslamx.feedbackduck
 
 import android.app.Activity
+import android.app.Application
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import android.os.Bundle
 import android.os.Looper
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
@@ -18,6 +23,8 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.savedstate.findViewTreeSavedStateRegistryOwner
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -34,6 +41,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.SensorEventBuilder
+import org.robolectric.shadows.ShadowSensor
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -263,5 +272,164 @@ class OverlayAttachTest {
         assertEquals(1, pixelCopyCalls)
         val shot: Bitmap? = FeedbackDuck.currentCaptureForTesting()
         assertNotNull(shot)
+    }
+
+    @Test
+    fun triggerOffDisablesBubbleAndShakeInAttachedOverlay() {
+        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val accelerometer = ShadowSensor.newInstance(Sensor.TYPE_ACCELEROMETER)
+        Shadows.shadowOf(sensorManager).addSensor(accelerometer)
+
+        runBlocking {
+            FeedbackDuck.configureInternal(
+                context = context,
+                config = FeedbackDuckConfig(
+                    endpoint = TEST_ENDPOINT,
+                    appId = "demo-android",
+                    appName = "Demo",
+                    bubble = FeedbackDuckTrigger.Off,
+                    shake = FeedbackDuckTrigger.Off,
+                ),
+                transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
+                ioDispatcher = Dispatchers.Unconfined,
+            ).join()
+        }
+
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val activity = controller.get()
+        FeedbackDuck.attachOverlay(activity)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val container = FeedbackDuckOverlayManager.containerForTesting(activity)!!
+        assertFalse(FeedbackDuck.state.value.bubbleEnabled)
+        assertFalse(FeedbackDuck.state.value.shakeEnabled)
+        assertFalse(container.isPointInBubbleForTesting(350f, 450f))
+
+        // Setters remain no-ops for .off triggers.
+        FeedbackDuck.setBubbleEnabled(true)
+        FeedbackDuck.setShakeEnabled(true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(FeedbackDuck.state.value.bubbleEnabled)
+        assertFalse(FeedbackDuck.state.value.shakeEnabled)
+
+        sendTwoShakePeaks(sensorManager, accelerometer)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull(Shadows.shadowOf(context as Application).nextStartedActivity)
+        assertFalse(FeedbackDuck.state.value.isPresented)
+    }
+
+    @Test
+    fun invalidReconfigureAfterAttachDisablesShakeAndDoesNotCrash() {
+        context.applicationInfo.flags = context.applicationInfo.flags or ApplicationInfo.FLAG_DEBUGGABLE
+        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val accelerometer = ShadowSensor.newInstance(Sensor.TYPE_ACCELEROMETER)
+        Shadows.shadowOf(sensorManager).addSensor(accelerometer)
+
+        runBlocking {
+            FeedbackDuck.configureInternal(
+                context = context,
+                config = FeedbackDuckConfig(
+                    endpoint = TEST_ENDPOINT,
+                    appId = "demo-android",
+                    appName = "Demo",
+                    bubble = FeedbackDuckTrigger.On,
+                    shake = FeedbackDuckTrigger.On,
+                ),
+                transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
+                ioDispatcher = Dispatchers.Unconfined,
+            ).join()
+        }
+
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val activity = controller.get()
+        FeedbackDuck.attachOverlay(activity)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(FeedbackDuck.state.value.bubbleEnabled)
+        assertTrue(FeedbackDuck.state.value.shakeEnabled)
+
+        // Reconfigure with an invalid endpoint after attach.
+        runBlocking {
+            FeedbackDuck.configureInternal(
+                context = context,
+                config = FeedbackDuckConfig(
+                    endpoint = "http://invalid.example.com",
+                    appId = "demo-android",
+                    appName = "Demo",
+                    bubble = FeedbackDuckTrigger.On,
+                    shake = FeedbackDuckTrigger.On,
+                ),
+                transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
+                ioDispatcher = Dispatchers.Unconfined,
+            ).join()
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull(FeedbackDuck.currentConfig())
+        assertFalse(FeedbackDuck.state.value.bubbleEnabled)
+        assertFalse(FeedbackDuck.state.value.shakeEnabled)
+
+        sendTwoShakePeaks(sensorManager, accelerometer)
+        FeedbackDuck.present(activity, FeedbackDuckOpenTrigger.Shake)
+        FeedbackDuck.present(activity, FeedbackDuckOpenTrigger.Bubble)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull(Shadows.shadowOf(context as Application).nextStartedActivity)
+        assertFalse(FeedbackDuck.state.value.isPresented)
+    }
+
+    @Test
+    fun attachAndDetachFromBackgroundThreadRunOnMainSafely() {
+        runBlocking {
+            FeedbackDuck.configureInternal(
+                context = context,
+                config = FeedbackDuckConfig(
+                    endpoint = TEST_ENDPOINT,
+                    appId = "demo-android",
+                    appName = "Demo",
+                    bubble = FeedbackDuckTrigger.On,
+                    shake = FeedbackDuckTrigger.On,
+                ),
+                transport = FeedbackTransport { FeedbackHttpResponse(201, "{}") },
+                ioDispatcher = Dispatchers.Unconfined,
+            ).join()
+        }
+
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val activity = controller.get()
+
+        val attachLatch = CountDownLatch(1)
+        Thread {
+            FeedbackDuck.attachOverlay(activity)
+            attachLatch.countDown()
+        }.start()
+        assertTrue(attachLatch.await(2, TimeUnit.SECONDS))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(FeedbackDuckOverlayManager.isAttached(activity))
+
+        val detachLatch = CountDownLatch(1)
+        Thread {
+            FeedbackDuck.detachOverlay(activity)
+            detachLatch.countDown()
+        }.start()
+        assertTrue(detachLatch.await(2, TimeUnit.SECONDS))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(FeedbackDuckOverlayManager.isAttached(activity))
+    }
+
+    private fun sendTwoShakePeaks(sensorManager: SensorManager, accelerometer: Sensor) {
+        val highG = 3.0f * SensorManager.GRAVITY_EARTH
+        val shadowSensorManager = Shadows.shadowOf(sensorManager)
+        val first = SensorEventBuilder.newBuilder()
+            .setSensor(accelerometer)
+            .setValues(floatArrayOf(highG, 0f, 0f))
+            .build()
+        shadowSensorManager.sendSensorEventToListeners(first)
+        SystemClock.sleep(120)
+        val second = SensorEventBuilder.newBuilder()
+            .setSensor(accelerometer)
+            .setValues(floatArrayOf(highG, 0f, 0f))
+            .build()
+        shadowSensorManager.sendSensorEventToListeners(second)
     }
 }
