@@ -81,6 +81,16 @@ Consumer requirements (from the SDK build files):
 
 Maven Central coordinates come later.
 
+### React Native and Expo
+
+Install `@feedback-duck/react-native` from the release tarball (Expo SDK 58 / React Native 0.88, dev build required):
+
+```bash
+npx expo install https://github.com/FeedbackDuck/sdk/releases/download/v3.1.0/feedback-duck-react-native-3.1.0.tgz
+```
+
+Read [react-native/README.md](react-native/README.md) for plugin setup, bare React Native steps, and usage.
+
 ## Migrating from a vendored copy
 
 The Gradle module is now `:sdk`. It was `:feedbackduck`.

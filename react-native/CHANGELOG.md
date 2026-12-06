@@ -1,0 +1,14 @@
+# Changelog
+
+All notable changes to `@feedback-duck/react-native`.
+
+## 3.1.0 - 2026-12-06
+
+### Added
+
+- Initial Expo Module (`@feedback-duck/react-native`) for Expo SDK 58 and React Native 0.88.
+- Bridges directly to native iOS (SwiftUI) and Android (Jetpack Compose) Feedback Duck UI using host-less `attachOverlay` and `detachOverlay`.
+- Full TypeScript API (`configure`, `present`, `setBubbleEnabled`, `setShakeEnabled`, `getState`, `addStateListener`, `useFeedbackDuckState`).
+- Support for all native config groups: `fields`, `types` (per-platform SF Symbol and Material icon names), `sounds`, `strings`, `theme`, and `publicRepo`.
+- Expo config plugin (`app.plugin.js`) for iOS 17+, Android minSdk 26+, and optional voice permissions.
+- Expo SDK 58 example app in `example/`.
