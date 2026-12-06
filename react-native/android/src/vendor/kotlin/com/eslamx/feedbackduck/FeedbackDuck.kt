@@ -351,6 +351,8 @@ object FeedbackDuck {
      */
     fun attachOverlay(activity: Activity) {
         runOnMain {
+            // The activity can finish between the call and this main-thread turn.
+            if (activity.isFinishing || activity.isDestroyed) return@runOnMain
             ensureActivityCallbacksRegistered(activity.application)
             val trackedState = when {
                 resumedHostActivity?.get() === activity -> Lifecycle.State.RESUMED
