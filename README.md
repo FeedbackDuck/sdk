@@ -42,7 +42,7 @@ Run `./scripts/sync-skill.sh` before each release to update it.
 
 ### iOS (Swift Package Manager)
 
-Add the package by URL in Xcode. Use the package from version `2.0.0`.
+Add the package by URL in Xcode. Use the package from version `2.1.0`.
 
 ```
 https://github.com/FeedbackDuck/sdk
@@ -50,11 +50,11 @@ https://github.com/FeedbackDuck/sdk
 
 ### Android (Gradle composite build)
 
-Add the SDK as a git submodule and check out tag `v2.0.0`.
+Add the SDK as a git submodule and check out tag `v2.1.0`.
 
 ```bash
 git submodule add https://github.com/FeedbackDuck/sdk feedback-duck-sdk
-git -C feedback-duck-sdk checkout v2.0.0
+git -C feedback-duck-sdk checkout v2.1.0
 ```
 
 Include the build in your `settings.gradle.kts`.
@@ -67,7 +67,7 @@ Add the dependency in your module `build.gradle.kts`.
 
 ```kotlin
 dependencies {
-    implementation("com.eslamx.feedbackduck:sdk:2.0.0")
+    implementation("com.eslamx.feedbackduck:sdk:2.1.0")
 }
 ```
 
@@ -85,7 +85,7 @@ Maven Central coordinates come later.
 
 The Gradle module is now `:sdk`. It was `:feedbackduck`.
 
-- Change your dependency to `com.eslamx.feedbackduck:sdk:2.0.0`.
+- Change your dependency to `com.eslamx.feedbackduck:sdk:2.1.0`.
 - Pass `endpoint` in `FeedbackDuckConfig`. The endpoint is now required.
 
 ## Configure

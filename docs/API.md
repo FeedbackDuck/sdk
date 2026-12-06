@@ -1,6 +1,6 @@
 # Feedback Duck SDK — API Contract (iOS + Android)
 
-- **Version:** 2.0.0
+- **Version:** 2.1.0
 - **Status:** Locked before parallel work (`qa.parity-contract-before-parallel-workers`)
 - **Wire and behavior rules:** contract v1 (`contract/feedback.v1.schema.json`). This file adds the public API, the UI, and the triggers.
 - **Shared test vectors:** `contract/vectors.json`. Both platforms load this file in unit tests. A vector that fails on one platform is a parity bug.
