@@ -1,3 +1,6 @@
+// Expo bridge: record field names (r, g, b, a) are the public JS API keys, and the
+// Expo `definition()` DSL keeps every export in one function and one file.
+// swiftlint:disable file_length
 import ExpoModulesCore
 import Foundation
 import Observation
@@ -15,17 +18,20 @@ private struct StateSnapshot: Sendable, Equatable {
             "bubbleEnabled": bubbleEnabled,
             "shakeEnabled": shakeEnabled,
             "hasWaitingDraft": hasWaitingDraft,
-            "isPresented": isPresented,
+            "isPresented": isPresented
         ]
     }
 }
 
+// swiftlint:disable identifier_name
 private struct RgbaColorRecord: Record {
     @Field var r: Double = 0
     @Field var g: Double = 0
     @Field var b: Double = 0
     @Field var a: Double = 1
 }
+
+// swiftlint:enable identifier_name
 
 private struct PaletteRecord: Record {
     @Field var background: RgbaColorRecord?
@@ -91,6 +97,7 @@ private struct ConfigRecord: Record {
     @Field var attachOverlay: Bool = true
 }
 
+// swiftlint:disable identifier_name
 private struct SendableRgba: Sendable {
     let r: Double
     let g: Double
@@ -108,6 +115,7 @@ private struct SendableRgba: Sendable {
         Color(red: r, green: g, blue: b, opacity: a)
     }
 }
+// swiftlint:enable identifier_name
 
 private struct SendablePalette: Sendable {
     let background: SendableRgba?
@@ -478,6 +486,7 @@ public final class FeedbackDuckModule: Module {
         bridge.module = self
     }
 
+    // swiftlint:disable:next function_body_length
     public func definition() -> ModuleDefinition {
         let bridge = self.bridge
 
