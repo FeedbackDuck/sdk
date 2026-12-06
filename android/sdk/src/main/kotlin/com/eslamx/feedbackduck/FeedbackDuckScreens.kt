@@ -1,9 +1,14 @@
 package com.eslamx.feedbackduck
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -40,6 +45,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +73,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -86,6 +93,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.max
 import kotlin.math.min
@@ -102,6 +113,27 @@ internal fun FeedbackDuckFlow(
     val palette = if (darkTheme) theme.dark else theme.light
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val view = LocalView.current
+
+    LaunchedEffect(uiState.voiceAutoStopCount) {
+        if (uiState.voiceAutoStopCount > 0) {
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                model.stopVoiceRecording(VoiceStopReason.Background)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            model.cancelVoiceRecording()
+        }
+    }
 
     LaunchedEffect(uiState.screen) {
         if (uiState.screen == FeedbackDuckScreen.Preview || uiState.screen == FeedbackDuckScreen.Editor) {
@@ -135,6 +167,13 @@ internal fun FeedbackDuckFlow(
                 onEmailChanged = model::onEmailChanged,
                 onScreenshotToggled = model::onScreenshotToggled,
                 onOpenEditor = model::onOpenEditor,
+                onVoiceStart = { model.beginVoiceRecording() },
+                onVoiceStop = { model.stopVoiceRecording() },
+                onVoiceCancel = model::cancelVoiceRecording,
+                onVoicePermissionRequested = model::onVoicePermissionRequested,
+                onVoicePermissionResult = model::onVoicePermissionResult,
+                onVoiceAttachToggled = model::onVoiceAttachToggled,
+                onVoiceDelete = model::onVoiceNoteDeleted,
                 onPreview = { model.onPreviewTapped() },
                 onSendWaitingDraft = { model.onSendWaitingDraftTapped() },
                 onDiscardWaitingDraft = { model.onDiscardWaitingDraftTapped() },
@@ -155,6 +194,7 @@ internal fun FeedbackDuckFlow(
                 palette = palette,
                 onBack = model::onBackFromPreview,
                 onSend = { model.onSendTapped() },
+                onVoiceDelete = model::onPreviewVoiceNoteDeleted,
             )
             FeedbackDuckScreen.Result -> FeedbackResultScreen(
                 uiState = uiState,
@@ -217,15 +257,46 @@ private fun FeedbackFormScreen(
     onEmailChanged: (String) -> Unit,
     onScreenshotToggled: (Boolean) -> Unit,
     onOpenEditor: () -> Unit,
+    onVoiceStart: () -> Unit,
+    onVoiceStop: () -> Unit,
+    onVoiceCancel: () -> Unit,
+    onVoicePermissionRequested: () -> Unit,
+    onVoicePermissionResult: (Boolean) -> Unit,
+    onVoiceAttachToggled: (Boolean) -> Unit,
+    onVoiceDelete: () -> Unit,
     onPreview: () -> Unit,
     onSendWaitingDraft: () -> Unit,
     onDiscardWaitingDraft: () -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
     val previewEnabled = uiState.canPreview && !uiState.isSending
+    val context = LocalContext.current
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        onVoicePermissionResult(granted)
+        if (granted) onVoiceStart()
+    }
+    val micAction = {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        when {
+            granted -> onVoiceStart()
+            uiState.voicePermissionRequested -> Unit
+            else -> {
+                onVoicePermissionRequested()
+                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
     val previewAction = {
         focusManager.clearFocus()
         onPreview()
+    }
+    DisposableEffect(Unit) {
+        onDispose { onVoiceCancel() }
     }
     Column(
         modifier = Modifier
@@ -338,7 +409,72 @@ private fun FeedbackFormScreen(
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 theme = theme,
                 palette = palette,
+                trailing = if (uiState.canRecordVoice) {
+                    {
+                        VoiceMicControl(
+                            isRecording = uiState.isRecordingVoice,
+                            elapsedMs = uiState.voiceRecordingElapsedMs,
+                            enabled = !uiState.isSending,
+                            theme = theme,
+                            palette = palette,
+                            onMic = micAction,
+                            onStop = onVoiceStop,
+                        )
+                    }
+                } else {
+                    null
+                },
             )
+
+            if (uiState.voicePermissionDenied) {
+                BasicText(
+                    text = stringResource(R.string.feedback_form_voice_permission_denied),
+                    style = TextStyle(
+                        fontFamily = theme.bodyFont,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        color = palette.muted,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
+                        .testTag("feedback.form.voice.permission"),
+                )
+            }
+
+            val voiceNote = uiState.pendingVoiceNote
+            if (voiceNote != null && !uiState.isRecordingVoice) {
+                VoiceNoteCard(
+                    title = stringResource(R.string.feedback_form_voice_title),
+                    durationMs = voiceNote.durationMs,
+                    bytes = voiceNote.m4aBytes,
+                    testTagPrefix = "feedback.form.voice",
+                    attached = uiState.voiceNote != null,
+                    attachLabel = stringResource(R.string.feedback_form_voice_attach),
+                    deleteLabel = stringResource(R.string.feedback_form_voice_delete),
+                    retentionNote = null,
+                    errorText = fieldErrorMessage(uiState.voiceError),
+                    isBusy = uiState.isSending,
+                    theme = theme,
+                    palette = palette,
+                    onAttachToggled = onVoiceAttachToggled,
+                    onDelete = onVoiceDelete,
+                )
+            } else if (uiState.voiceError != null) {
+                BasicText(
+                    text = fieldErrorMessage(uiState.voiceError).orEmpty(),
+                    style = TextStyle(
+                        fontFamily = theme.bodyFont,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = palette.danger,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
+                        .testTag("feedback.form.voice.error"),
+                )
+            }
 
             if (uiState.fields.email != FeedbackDuckFieldMode.Off) {
                 FeedbackInputField(
@@ -614,6 +750,7 @@ private fun FeedbackInputField(
     keyboardOptions: KeyboardOptions,
     theme: FeedbackDuckTheme,
     palette: FeedbackDuckPalette,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val borderColor = if (errorText != null) palette.danger else palette.line
     val shape = RoundedCornerShape(theme.controlRadius)
@@ -629,49 +766,271 @@ private fun FeedbackInputField(
             ),
         )
         Spacer(modifier = Modifier.height(8.dp))
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = singleLine,
-            keyboardOptions = keyboardOptions,
-            cursorBrush = SolidColor(palette.ink),
-            textStyle = TextStyle(
-                fontFamily = theme.bodyFont,
-                fontSize = 17.sp,
-                lineHeight = 23.sp,
-                color = palette.ink,
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = minHeight)
-                .clip(shape)
-                .background(palette.surface, shape)
-                .border(1.dp, borderColor, shape)
-                .padding(horizontal = 14.dp, vertical = 15.dp)
-                .semantics { contentDescription = label }
-                .testTag(testTagId),
-            decorationBox = { innerTextField ->
-                Box(
-                    contentAlignment = Alignment.TopStart,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (value.isEmpty()) {
-                        BasicText(
-                            text = placeholder,
-                            style = TextStyle(
-                                fontFamily = theme.bodyFont,
-                                fontSize = 17.sp,
-                                lineHeight = 23.sp,
-                                color = palette.muted,
-                            ),
-                        )
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = singleLine,
+                keyboardOptions = keyboardOptions,
+                cursorBrush = SolidColor(palette.ink),
+                textStyle = TextStyle(
+                    fontFamily = theme.bodyFont,
+                    fontSize = 17.sp,
+                    lineHeight = 23.sp,
+                    color = palette.ink,
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = minHeight)
+                    .clip(shape)
+                    .background(palette.surface, shape)
+                    .border(1.dp, borderColor, shape)
+                    .padding(horizontal = 14.dp, vertical = 15.dp)
+                    .semantics { contentDescription = label }
+                    .testTag(testTagId),
+                decorationBox = { innerTextField ->
+                    Box(
+                        contentAlignment = Alignment.TopStart,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (value.isEmpty()) {
+                            BasicText(
+                                text = placeholder,
+                                style = TextStyle(
+                                    fontFamily = theme.bodyFont,
+                                    fontSize = 17.sp,
+                                    lineHeight = 23.sp,
+                                    color = palette.muted,
+                                ),
+                            )
+                        }
+                        innerTextField()
                     }
-                    innerTextField()
-                }
-            },
-        )
+                },
+            )
+            trailing?.invoke()
+        }
         if (errorText != null) {
             Spacer(modifier = Modifier.height(6.dp))
+            BasicText(
+                text = errorText,
+                style = TextStyle(
+                    fontFamily = theme.bodyFont,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = palette.danger,
+                ),
+            )
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun VoiceMicControl(
+    isRecording: Boolean,
+    elapsedMs: Long,
+    enabled: Boolean,
+    theme: FeedbackDuckTheme,
+    palette: FeedbackDuckPalette,
+    onMic: () -> Unit,
+    onStop: () -> Unit,
+) {
+    val micLabel = stringResource(R.string.feedback_form_voice_mic)
+    val stopLabel = stringResource(R.string.feedback_form_voice_stop)
+    val circle = CircleShape
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (isRecording) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(circle)
+                    .background(palette.accent, circle)
+                    .alpha(if (enabled) 1f else 0.5f)
+                    .testTag("feedback.form.voice.stop")
+                    .semantics { contentDescription = stopLabel }
+                    .clickable(enabled = enabled, role = Role.Button, onClick = onStop),
+            ) {
+                VoiceStopIcon(tint = palette.onAccent)
+            }
+            BasicText(
+                text = VoiceRecordingRules.formatDuration(elapsedMs),
+                style = TextStyle(
+                    fontFamily = theme.bodyFont,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp,
+                    color = palette.muted,
+                ),
+                modifier = Modifier.testTag("feedback.form.voice.timer"),
+            )
+        } else {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(circle)
+                    .background(palette.inset, circle)
+                    .border(1.dp, palette.line, circle)
+                    .alpha(if (enabled) 1f else 0.5f)
+                    .testTag("feedback.form.voice.mic")
+                    .semantics { contentDescription = micLabel }
+                    .clickable(enabled = enabled, role = Role.Button, onClick = onMic),
+            ) {
+                VoiceMicIcon(tint = palette.ink)
+            }
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun VoiceNoteCard(
+    title: String,
+    durationMs: Int,
+    bytes: ByteArray,
+    testTagPrefix: String,
+    attached: Boolean,
+    attachLabel: String?,
+    deleteLabel: String,
+    retentionNote: String?,
+    errorText: String?,
+    isBusy: Boolean,
+    theme: FeedbackDuckTheme,
+    palette: FeedbackDuckPalette,
+    onAttachToggled: ((Boolean) -> Unit)?,
+    onDelete: () -> Unit,
+) {
+    val context = LocalContext.current
+    val player = remember(bytes) { VoiceNotePlayer(context) }
+    var isPlaying by remember(bytes) { mutableStateOf(false) }
+    DisposableEffect(player) {
+        onDispose { player.release() }
+    }
+    val cardShape = RoundedCornerShape(theme.cardRadius)
+    val borderColor = if (errorText != null) palette.danger else palette.line
+    val duration = VoiceRecordingRules.formatDuration(durationMs.toLong())
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(palette.inset, cardShape)
+            .border(1.dp, borderColor, cardShape)
+            .padding(12.dp)
+            .testTag("$testTagPrefix.row"),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(palette.surface, CircleShape)
+                    .border(1.dp, palette.line, CircleShape)
+                    .testTag("$testTagPrefix.play")
+                    .semantics { contentDescription = title }
+                    .clickable(enabled = !isBusy, role = Role.Button) {
+                        isPlaying = player.toggle(bytes) { isPlaying = false }
+                    },
+            ) {
+                if (isPlaying) {
+                    VoicePauseIcon(tint = palette.ink)
+                } else {
+                    VoicePlayIcon(tint = palette.ink)
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                BasicText(
+                    text = title,
+                    style = TextStyle(
+                        fontFamily = theme.bodyFont,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 16.sp,
+                        color = palette.ink,
+                    ),
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                BasicText(
+                    text = duration,
+                    style = TextStyle(
+                        fontFamily = theme.bodyFont,
+                        fontSize = 14.sp,
+                        color = palette.muted,
+                    ),
+                    modifier = Modifier.testTag("$testTagPrefix.duration"),
+                )
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .testTag("$testTagPrefix.delete")
+                    .semantics { contentDescription = deleteLabel }
+                    .clickable(enabled = !isBusy, role = Role.Button, onClick = onDelete),
+            ) {
+                VoiceDeleteIcon(tint = palette.muted)
+            }
+        }
+
+        if (onAttachToggled != null && attachLabel != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .testTag("$testTagPrefix.attach")
+                    .semantics(mergeDescendants = true) {}
+                    .toggleable(
+                        value = attached,
+                        enabled = !isBusy,
+                        role = Role.Switch,
+                        onValueChange = onAttachToggled,
+                    )
+                    .padding(vertical = 4.dp),
+            ) {
+                BasicText(
+                    text = attachLabel,
+                    style = TextStyle(
+                        fontFamily = theme.bodyFont,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp,
+                        color = palette.ink,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+                FeedbackSwitchVisual(checked = attached, palette = palette)
+            }
+        }
+
+        if (retentionNote != null) {
+            BasicText(
+                text = retentionNote,
+                style = TextStyle(
+                    fontFamily = theme.bodyFont,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = palette.muted,
+                ),
+                modifier = Modifier.testTag("$testTagPrefix.note"),
+            )
+        }
+
+        if (errorText != null) {
             BasicText(
                 text = errorText,
                 style = TextStyle(
@@ -692,6 +1051,7 @@ private fun FeedbackPreviewScreen(
     palette: FeedbackDuckPalette,
     onBack: () -> Unit,
     onSend: () -> Unit,
+    onVoiceDelete: () -> Unit,
 ) {
     val preview = uiState.preview ?: return
     Column(
@@ -865,6 +1225,26 @@ private fun FeedbackPreviewScreen(
                             .testTag("feedback.preview.screenshot"),
                     )
                 }
+            }
+
+            if (preview.voiceNote != null) {
+                val note = preview.voiceNote
+                VoiceNoteCard(
+                    title = stringResource(R.string.feedback_form_voice_title),
+                    durationMs = note.durationMs,
+                    bytes = note.m4aBytes,
+                    testTagPrefix = "feedback.preview.voice",
+                    attached = false,
+                    attachLabel = null,
+                    deleteLabel = stringResource(R.string.feedback_form_voice_delete),
+                    retentionNote = stringResource(R.string.feedback_preview_voice_note),
+                    errorText = null,
+                    isBusy = uiState.isSending,
+                    theme = theme,
+                    palette = palette,
+                    onAttachToggled = null,
+                    onDelete = onVoiceDelete,
+                )
             }
 
             Row(

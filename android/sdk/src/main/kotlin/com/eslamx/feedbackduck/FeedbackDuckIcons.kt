@@ -351,6 +351,129 @@ internal fun EditorUndoIcon(
     }
 }
 
+@Composable
+internal fun VoiceMicIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 22.dp,
+) {
+    Canvas(modifier = modifier.size(iconSize)) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(9f * sx, 3f * sy),
+            size = Size(6f * sx, 11f * sy),
+            cornerRadius = CornerRadius(3f * sx, 3f * sy),
+            style = stroke,
+        )
+        val stand = Path().apply {
+            moveTo(5.5f * sx, 11f * sy)
+            quadraticTo(5.5f * sx, 18f * sy, 12f * sx, 18f * sy)
+            quadraticTo(18.5f * sx, 18f * sy, 18.5f * sx, 11f * sy)
+            moveTo(12f * sx, 18f * sy)
+            lineTo(12f * sx, 21f * sy)
+        }
+        drawPath(path = stand, color = tint, style = stroke)
+    }
+}
+
+@Composable
+internal fun VoiceStopIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 18.dp,
+) {
+    Canvas(modifier = modifier.size(iconSize)) {
+        val side = size.minDimension * 0.46f
+        val topLeft = Offset((size.width - side) / 2f, (size.height - side) / 2f)
+        drawRoundRect(
+            color = tint,
+            topLeft = topLeft,
+            size = Size(side, side),
+            cornerRadius = CornerRadius(side * 0.16f, side * 0.16f),
+        )
+    }
+}
+
+@Composable
+internal fun VoicePlayIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 18.dp,
+) {
+    Canvas(modifier = modifier.size(iconSize)) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.30f, h * 0.18f)
+            lineTo(w * 0.82f, h * 0.50f)
+            lineTo(w * 0.30f, h * 0.82f)
+            close()
+        }
+        drawPath(path = path, color = tint)
+    }
+}
+
+@Composable
+internal fun VoicePauseIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 18.dp,
+) {
+    Canvas(modifier = modifier.size(iconSize)) {
+        val w = size.width
+        val h = size.height
+        val barWidth = w * 0.20f
+        val barHeight = h * 0.64f
+        val top = (h - barHeight) / 2f
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.24f, top),
+            size = Size(barWidth, barHeight),
+            cornerRadius = CornerRadius(barWidth * 0.25f, barWidth * 0.25f),
+        )
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.56f, top),
+            size = Size(barWidth, barHeight),
+            cornerRadius = CornerRadius(barWidth * 0.25f, barWidth * 0.25f),
+        )
+    }
+}
+
+@Composable
+internal fun VoiceDeleteIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 18.dp,
+) {
+    Canvas(modifier = modifier.size(iconSize)) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawLine(
+            color = tint,
+            start = Offset(4f * sx, 6.5f * sy),
+            end = Offset(20f * sx, 6.5f * sy),
+            strokeWidth = stroke.width,
+            cap = StrokeCap.Round,
+        )
+        val body = Path().apply {
+            moveTo(6.5f * sx, 6.5f * sy)
+            lineTo(7.5f * sx, 20f * sy)
+            lineTo(16.5f * sx, 20f * sy)
+            lineTo(17.5f * sx, 6.5f * sy)
+            moveTo(9.5f * sx, 6.5f * sy)
+            lineTo(9.5f * sx, 3.5f * sy)
+            lineTo(14.5f * sx, 3.5f * sy)
+            lineTo(14.5f * sx, 6.5f * sy)
+        }
+        drawPath(path = body, color = tint, style = stroke)
+    }
+}
+
 private const val FEEDBACK_DUCK_MARK_PATH =
     "M276 54A84 84 0 0 1 356 112H443A33 33 0 0 1 443 178H360V296A92 92 0 0 1 268 388H184L104 440 " +
         "Q92 447 95 434L114 385A90 90 0 0 1 56 300A90 90 0 0 1 146 210H192V138A84 84 0 0 1 276 54Z " +

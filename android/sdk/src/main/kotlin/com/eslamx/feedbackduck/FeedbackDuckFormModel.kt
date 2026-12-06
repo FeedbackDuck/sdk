@@ -52,8 +52,10 @@ internal data class FeedbackDuckPreviewUi(
     val isPublicRepo: Boolean,
     val prefilledIssueUrl: String? = null,
     val screenshotBitmap: Bitmap? = null,
+    val voiceNote: VoiceNote? = null,
 ) {
     val hasScreenshot: Boolean get() = screenshotBitmap != null
+    val hasVoiceNote: Boolean get() = voiceNote != null
 }
 
 internal data class FeedbackDuckUiState(
@@ -82,6 +84,13 @@ internal data class FeedbackDuckUiState(
     val unsavedMessage: String? = null,
     val voiceNote: VoiceNote? = null,
     val dictated: Boolean = false,
+    val canRecordVoice: Boolean = false,
+    val isRecordingVoice: Boolean = false,
+    val voiceRecordingElapsedMs: Long = 0L,
+    val voicePermissionRequested: Boolean = false,
+    val voicePermissionDenied: Boolean = false,
+    val voiceAutoStopCount: Int = 0,
+    val pendingVoiceNote: VoiceNote? = null,
     val hasScreenshotCapture: Boolean = false,
     val isScreenshotAttached: Boolean = false,
     val screenshotThumbnail: Bitmap? = null,
@@ -96,7 +105,7 @@ internal data class FeedbackDuckUiState(
     val canPreview: Boolean
         get() {
             val hasVoice = !isPublicRepo && voiceNote != null
-            if (message.trimFeedbackEdges().isEmpty() && !hasVoice) return false
+            if (!VoiceSendRules.hasUsableContent(message, hasVoice)) return false
             if (fields.title == FeedbackDuckFieldMode.Required && title.trimFeedbackEdges().isEmpty()) {
                 return false
             }
@@ -197,6 +206,8 @@ internal class FeedbackDuckFormModel(
     private val onDraftStateChanged: (Boolean) -> Unit = {},
     private val onClearCapture: () -> Unit = {},
     private val onDelivered: () -> Unit = {},
+    private val hostDeclaresRecordAudio: Boolean = false,
+    private val voiceEngineFactory: ((VoiceRecorderListener) -> VoiceRecordingEngine)? = null,
     initialCapture: Bitmap? = null,
     private val screenshotEncoder: (Bitmap, List<ScreenshotMark>) -> EncodedScreenshot? = { bitmap, marks ->
         ScreenshotBitmapCodec.burnAndEncode(bitmap, marks)
@@ -213,7 +224,80 @@ internal class FeedbackDuckFormModel(
     private val fields = config.effectiveFields
     private val isPublic = config.isPublic
     private val screenshotsEnabled = fields.screenshot != FeedbackDuckFieldMode.Off
+    private val canRecordVoice = VoiceMicRules.shouldShowMic(
+        voiceMode = fields.voice,
+        isPublicRepo = isPublic,
+        hostDeclaresRecordAudio = hostDeclaresRecordAudio,
+    )
     private val captureLock = Any()
+
+    private var messageBeforeVoiceRecording: String = ""
+    private var voiceTranscriptSeen: Boolean = false
+    private var voiceLastMergedMessage: String? = null
+    private var voiceStopRequested: Boolean = false
+    private var voiceDiscardNextResult: Boolean = false
+
+    @Volatile
+    private var voiceEngine: VoiceRecordingEngine? = null
+
+    private val voiceListener = object : VoiceRecorderListener {
+        override fun onVoiceStarted() = Unit
+
+        override fun onVoiceElapsed(millis: Long) {
+            _uiState.update { state ->
+                if (state.isRecordingVoice) {
+                    state.copy(voiceRecordingElapsedMs = millis)
+                } else {
+                    state
+                }
+            }
+        }
+
+        override fun onVoicePartial(text: String) {
+            applyVoiceTranscript(text)
+        }
+
+        override fun onVoiceFinal(text: String) {
+            applyVoiceTranscript(text)
+        }
+
+        override fun onVoiceStopped(result: VoiceRecordingResult, reason: VoiceStopReason) {
+            voiceStopRequested = false
+            if (voiceDiscardNextResult) {
+                voiceDiscardNextResult = false
+                _uiState.update {
+                    it.copy(isRecordingVoice = false, voiceRecordingElapsedMs = 0L)
+                }
+                return
+            }
+            applyVoiceStopped(result, reason)
+        }
+
+        override fun onVoiceDiscarded(reason: VoiceStopReason) {
+            voiceStopRequested = false
+            voiceDiscardNextResult = false
+            _uiState.update {
+                it.copy(isRecordingVoice = false, voiceRecordingElapsedMs = 0L)
+            }
+        }
+
+        override fun onVoiceFailed(problem: FeedbackProblem) {
+            voiceStopRequested = false
+            voiceDiscardNextResult = false
+            val fieldError = when (problem) {
+                FeedbackProblem.AUDIO_TOO_LARGE -> FeedbackFormFieldError.AUDIO_TOO_LARGE
+                FeedbackProblem.AUDIO_TOO_LONG -> FeedbackFormFieldError.AUDIO_TOO_LONG
+                else -> FeedbackFormFieldError.AUDIO_INVALID
+            }
+            _uiState.update { state ->
+                state.copy(
+                    isRecordingVoice = false,
+                    voiceRecordingElapsedMs = 0L,
+                    voiceError = fieldError,
+                )
+            }
+        }
+    }
 
     @Volatile
     private var formClosed: Boolean = false
@@ -248,6 +332,7 @@ internal class FeedbackDuckFormModel(
             branding = config.branding,
             previewPlacement = config.previewPlacement,
             appName = config.appName,
+            canRecordVoice = canRecordVoice,
             hasScreenshotCapture = originalCapture != null,
             isScreenshotAttached = fields.screenshot == FeedbackDuckFieldMode.Required &&
                 originalCapture != null,
@@ -286,6 +371,8 @@ internal class FeedbackDuckFormModel(
         synchronized(captureLock) {
             formClosed = true
         }
+        runCatching { voiceEngine?.release() }
+        voiceEngine = null
     }
 
     internal fun canAcceptLateCapture(): Boolean = synchronized(captureLock) {
@@ -348,6 +435,7 @@ internal class FeedbackDuckFormModel(
             _uiState.update {
                 it.copy(
                     voiceNote = null,
+                    pendingVoiceNote = null,
                     dictated = false,
                     voiceError = null,
                 )
@@ -357,12 +445,173 @@ internal class FeedbackDuckFormModel(
         _uiState.update {
             it.copy(
                 voiceNote = voiceNote,
+                pendingVoiceNote = voiceNote,
                 dictated = dictated || voiceNote?.dictated == true,
                 voiceError = null,
                 messageError = if (voiceNote != null && it.messageError == FeedbackFormFieldError.MESSAGE_EMPTY) {
                     null
                 } else {
                     it.messageError
+                },
+            )
+        }
+    }
+
+    /** Marks the first permission request. The UI shows the note only after a denial. */
+    fun onVoicePermissionRequested() {
+        _uiState.update { it.copy(voicePermissionRequested = true) }
+    }
+
+    /** Applies the runtime permission result. Typing still works after a denial. */
+    fun onVoicePermissionResult(granted: Boolean) {
+        _uiState.update {
+            it.copy(
+                voicePermissionRequested = true,
+                voicePermissionDenied = !granted,
+            )
+        }
+    }
+
+    /** Start one recording. False means the mic is unavailable or busy. */
+    fun beginVoiceRecording(): Boolean {
+        if (!canRecordVoice) return false
+        val current = _uiState.value
+        if (current.isRecordingVoice || current.isSending || current.voicePermissionDenied) return false
+        val engine = voiceEngine ?: voiceEngineFactory?.invoke(voiceListener)?.also { voiceEngine = it } ?: return false
+        messageBeforeVoiceRecording = current.message
+        voiceTranscriptSeen = false
+        voiceLastMergedMessage = null
+        voiceStopRequested = false
+        if (!engine.start()) return false
+        _uiState.update {
+            it.copy(
+                isRecordingVoice = true,
+                voiceRecordingElapsedMs = 0L,
+                voiceError = null,
+            )
+        }
+        return true
+    }
+
+    /** Stop and keep the audio when it is at least one second long. */
+    fun stopVoiceRecording(reason: VoiceStopReason = VoiceStopReason.User) {
+        if (!_uiState.value.isRecordingVoice) return
+        voiceStopRequested = true
+        voiceEngine?.stop(reason)
+    }
+
+    /** Stop and drop the audio. Used when the form leaves composition. */
+    fun cancelVoiceRecording() {
+        if (!_uiState.value.isRecordingVoice) return
+        if (voiceStopRequested) return
+        voiceStopRequested = true
+        voiceEngine?.cancel()
+    }
+
+    /** Toggle the attach switch. The recorded note stays available until Delete. */
+    fun onVoiceAttachToggled(attached: Boolean) {
+        if (fields.voice == FeedbackDuckVoiceMode.Off || isPublic) return
+        _uiState.update { state ->
+            val pending = state.pendingVoiceNote
+            if (attached && pending == null) {
+                state
+            } else {
+                state.copy(
+                    voiceNote = if (attached) pending else null,
+                    voiceError = null,
+                    messageError = if (attached && state.messageError == FeedbackFormFieldError.MESSAGE_EMPTY) {
+                        null
+                    } else {
+                        state.messageError
+                    },
+                )
+            }
+        }
+    }
+
+    /** Delete the recorded note on the form. The typed text stays. */
+    fun onVoiceNoteDeleted() {
+        if (_uiState.value.isRecordingVoice) {
+            voiceDiscardNextResult = true
+        }
+        cancelVoiceRecording()
+        _uiState.update {
+            it.copy(
+                voiceNote = null,
+                pendingVoiceNote = null,
+                voiceError = null,
+                isRecordingVoice = false,
+                voiceRecordingElapsedMs = 0L,
+            )
+        }
+    }
+
+    /** Delete the attached note from the Preview screen and return to the form. */
+    fun onPreviewVoiceNoteDeleted() {
+        if (_uiState.value.isSending) return
+        _uiState.update {
+            it.copy(
+                screen = FeedbackDuckScreen.Form,
+                preview = null,
+                voiceNote = null,
+                pendingVoiceNote = null,
+                voiceError = null,
+            )
+        }
+    }
+
+    private fun applyVoiceTranscript(transcript: String) {
+        val clean = transcript.trimFeedbackEdges()
+        if (clean.isEmpty()) return
+        val current = _uiState.value
+        val base = when {
+            current.isRecordingVoice && voiceLastMergedMessage != null &&
+                current.message != voiceLastMergedMessage -> current.message
+            current.isRecordingVoice -> messageBeforeVoiceRecording
+            current.message == messageBeforeVoiceRecording -> messageBeforeVoiceRecording
+            voiceLastMergedMessage != null && current.message == voiceLastMergedMessage ->
+                messageBeforeVoiceRecording
+            else -> return
+        }
+        voiceTranscriptSeen = true
+        val merged = VoiceTranscript.merge(base, clean)
+        voiceLastMergedMessage = merged
+        _uiState.update { state ->
+            val pending = state.pendingVoiceNote
+            val attached = state.voiceNote
+            state.copy(
+                message = merged,
+                messageError = null,
+                dictated = true,
+                pendingVoiceNote = if (pending != null && !pending.dictated) {
+                    VoiceNote(pending.m4aBytes, pending.durationMs, dictated = true)
+                } else {
+                    pending
+                },
+                voiceNote = if (attached != null && !attached.dictated) {
+                    VoiceNote(attached.m4aBytes, attached.durationMs, dictated = true)
+                } else {
+                    attached
+                },
+            )
+        }
+    }
+
+    private fun applyVoiceStopped(result: VoiceRecordingResult, reason: VoiceStopReason) {
+        val dictated = voiceTranscriptSeen
+        val note = VoiceNote(result.m4aBytes, result.durationMs, dictated)
+        _uiState.update { state ->
+            state.copy(
+                isRecordingVoice = false,
+                voiceRecordingElapsedMs = result.durationMs.toLong(),
+                pendingVoiceNote = note,
+                voiceNote = null,
+                voiceError = null,
+                dictated = state.dictated || dictated,
+                voiceAutoStopCount = if (reason == VoiceStopReason.Auto) {
+                    state.voiceAutoStopCount + 1
+                } else {
+                    state.voiceAutoStopCount
                 },
             )
         }
@@ -524,6 +773,7 @@ internal class FeedbackDuckFormModel(
     fun onPreviewTapped(): Job = scope.launch {
         val current = _uiState.value
         if (current.screen != FeedbackDuckScreen.Form) return@launch
+        if (current.isRecordingVoice) stopVoiceRecording()
         val diagnostics = diagnosticsProvider()
 
         var screenshotBytes: ByteArray? = null
@@ -595,6 +845,7 @@ internal class FeedbackDuckFormModel(
                     isPublicRepo = isPublic,
                     prefilledIssueUrl = prefilledIssueUrl(clean),
                     screenshotBitmap = if (clean.screenshotBytes != null) previewBitmap else null,
+                    voiceNote = clean.voiceNote,
                 ),
             )
         }
@@ -664,6 +915,7 @@ internal class FeedbackDuckFormModel(
     }
 
     fun onSendTapped(): Job {
+        if (_uiState.value.isRecordingVoice) stopVoiceRecording()
         var accepted = false
         _uiState.update { state ->
             if (state.isSending) {
@@ -912,6 +1164,7 @@ internal class FeedbackDuckFormModel(
                 screenshotError = nextScreenshotError,
                 voiceError = nextVoiceError,
                 voiceNote = restoredVoiceNote,
+                pendingVoiceNote = restoredVoiceNote,
                 dictated = restoredDictated,
                 editorSourceBitmap = null,
                 editorError = null,
@@ -982,6 +1235,7 @@ internal class FeedbackDuckFormModel(
                 editorMarks = emptyList(),
                 editorError = null,
                 voiceNote = if (delivered) null else state.voiceNote,
+                pendingVoiceNote = if (delivered) null else state.pendingVoiceNote,
                 dictated = if (delivered) false else state.dictated,
                 voiceError = if (delivered) null else state.voiceError,
                 hasScreenshotCapture = if (delivered) false else state.hasScreenshotCapture,

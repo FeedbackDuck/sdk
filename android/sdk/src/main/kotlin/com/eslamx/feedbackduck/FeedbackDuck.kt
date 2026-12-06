@@ -160,6 +160,8 @@ object FeedbackDuck {
         val scope: CoroutineScope,
         val defaultDispatcher: CoroutineDispatcher,
         val sendExecutor: FeedbackSendExecutor,
+        val appContext: Context,
+        val hostDeclaresRecordAudio: Boolean,
     ) {
         var launchJob: Job? = null
 
@@ -243,6 +245,8 @@ object FeedbackDuck {
             scope = scope,
             defaultDispatcher = defaultDispatcher,
             sendExecutor = sendExecutor,
+            appContext = appContext,
+            hostDeclaresRecordAudio = appDeclaresRecordAudio(appContext),
         )
 
         synchronized(lock) {
@@ -923,6 +927,13 @@ object FeedbackDuck {
         } else {
             null
         }
+        val voiceEnabled = currentRuntime.config.effectiveFields.voice != FeedbackDuckVoiceMode.Off
+        val voiceEngineFactory: ((VoiceRecorderListener) -> VoiceRecordingEngine)? =
+            if (voiceEnabled && currentRuntime.hostDeclaresRecordAudio) {
+                { listener -> VoiceRecordingEngineFactory.create(currentRuntime.appContext, listener) }
+            } else {
+                null
+            }
         return FeedbackDuckFormModel(
             config = currentRuntime.config,
             strings = currentRuntime.strings,
@@ -944,6 +955,8 @@ object FeedbackDuck {
             onDelivered = {
                 currentRuntime.soundPlayer.playSent(currentRuntime.config.sounds)
             },
+            hostDeclaresRecordAudio = currentRuntime.hostDeclaresRecordAudio,
+            voiceEngineFactory = voiceEngineFactory,
             initialCapture = initialCapture,
             sendExecutor = currentRuntime.sendExecutor,
         )
