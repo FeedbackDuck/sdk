@@ -4,7 +4,8 @@ import signal
 import subprocess
 import sys
 
-TIMEOUT_SEC = 180
+# Includes the cold Maestro driver start (about 75-135 s on macOS runners).
+TIMEOUT_SEC = int(os.environ.get("MAESTRO_TIMEOUT_SEC", "180"))
 flow = sys.argv[1]
 command = ["maestro", "test"]
 if len(sys.argv) > 2:

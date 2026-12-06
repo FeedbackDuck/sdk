@@ -225,7 +225,7 @@ jobs:
         if: matrix.platform == 'ios'
         run: |
           FLOW="$([ "${{ matrix.wrapper }}" = "flutter" ] && echo flutter/example/.maestro/smoke.yaml || echo react-native/example/.maestro/smoke.yaml)"
-          python3 .github/scripts/maestro-run.py "$FLOW" "$SIM_UDID"
+          MAESTRO_TIMEOUT_SEC=420 python3 .github/scripts/maestro-run.py "$FLOW" "$SIM_UDID"
 
       - name: Run Maestro smoke flow (Android)
         if: matrix.platform == 'android'
