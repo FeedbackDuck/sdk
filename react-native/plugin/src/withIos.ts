@@ -1,4 +1,10 @@
-import { type ConfigPlugin, withInfoPlist, withPodfileProperties } from 'expo/config-plugins';
+import {
+  type ConfigPlugin,
+  IOSConfig,
+  withInfoPlist,
+  withPodfileProperties,
+  withXcodeProject,
+} from 'expo/config-plugins';
 import type { FeedbackDuckPluginProps } from './index';
 
 export const DEFAULT_MICROPHONE_PERMISSION =
@@ -34,6 +40,23 @@ export const withFeedbackDuckIos: ConfigPlugin<FeedbackDuckPluginProps> = (confi
       c.modResults['ios.deploymentTarget'],
       minTarget,
     );
+    return c;
+  });
+
+  nextConfig = withXcodeProject(nextConfig, (c) => {
+    const [, mainTarget] = IOSConfig.Target.findFirstNativeTarget(c.modResults);
+    for (const [, buildConfig] of IOSConfig.XcodeUtils.getBuildConfigurationsForListId(
+      c.modResults,
+      mainTarget.buildConfigurationList,
+    )) {
+      const current = buildConfig.buildSettings.IPHONEOS_DEPLOYMENT_TARGET;
+      const currentStr =
+        typeof current === 'string' ? current.replace(/^"(.*)"$/, '$1') : undefined;
+      buildConfig.buildSettings.IPHONEOS_DEPLOYMENT_TARGET = maxDeploymentTarget(
+        currentStr,
+        minTarget,
+      );
+    }
     return c;
   });
 

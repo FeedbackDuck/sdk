@@ -361,16 +361,13 @@ private final class StateCache: Sendable {
 
 @MainActor
 private final class FeedbackDuckRNBridge {
-    private weak var module: FeedbackDuckModule?
-    private let stateCache: StateCache
+    nonisolated(unsafe) weak var module: FeedbackDuckModule?
+    nonisolated let stateCache = StateCache()
     private var shouldAttachOverlay = true
     private var isConfigured = false
     private var isObserving = false
 
-    init(module: FeedbackDuckModule, stateCache: StateCache) {
-        self.module = module
-        self.stateCache = stateCache
-    }
+    nonisolated init() {}
 
     func configure(_ parsed: SendableConfig) {
         shouldAttachOverlay = parsed.attachOverlay
@@ -474,76 +471,82 @@ private final class FeedbackDuckRNBridge {
 }
 
 public final class FeedbackDuckModule: Module {
-    private let stateCache = StateCache()
-    @MainActor private lazy var bridge = FeedbackDuckRNBridge(module: self, stateCache: stateCache)
+    private let bridge = FeedbackDuckRNBridge()
+
+    public override func didCreate() {
+        super.didCreate()
+        bridge.module = self
+    }
 
     public func definition() -> ModuleDefinition {
+        let bridge = self.bridge
+
         Name("FeedbackDuckReactNative")
 
         Events("onStateChange")
 
         Function("configure") { (record: ConfigRecord) in
             let sendable = SendableConfig(record)
-            Task { @MainActor [self] in
-                self.bridge.configure(sendable)
+            Task { @MainActor in
+                bridge.configure(sendable)
             }
         }
 
         Function("disable") {
-            Task { @MainActor [self] in
-                self.bridge.disable()
+            Task { @MainActor in
+                bridge.disable()
             }
         }
 
         Function("present") {
-            Task { @MainActor [self] in
-                self.bridge.present()
+            Task { @MainActor in
+                bridge.present()
             }
         }
 
         Function("setBubbleEnabled") { (enabled: Bool) in
-            Task { @MainActor [self] in
-                self.bridge.setBubbleEnabled(enabled)
+            Task { @MainActor in
+                bridge.setBubbleEnabled(enabled)
             }
         }
 
         Function("setShakeEnabled") { (enabled: Bool) in
-            Task { @MainActor [self] in
-                self.bridge.setShakeEnabled(enabled)
+            Task { @MainActor in
+                bridge.setShakeEnabled(enabled)
             }
         }
 
         Function("attachOverlay") {
-            Task { @MainActor [self] in
-                self.bridge.attachOverlay()
+            Task { @MainActor in
+                bridge.attachOverlay()
             }
         }
 
         Function("detachOverlay") {
-            Task { @MainActor [self] in
-                self.bridge.detachOverlay()
+            Task { @MainActor in
+                bridge.detachOverlay()
             }
         }
 
         Function("getState") {
-            self.stateCache.current().toDictionary()
+            bridge.stateCache.current().toDictionary()
         }
 
         OnStartObserving("onStateChange") {
-            Task { @MainActor [self] in
-                self.bridge.startObserving()
+            Task { @MainActor in
+                bridge.startObserving()
             }
         }
 
         OnStopObserving("onStateChange") {
-            Task { @MainActor [self] in
-                self.bridge.stopObserving()
+            Task { @MainActor in
+                bridge.stopObserving()
             }
         }
 
         OnAppEntersForeground {
-            Task { @MainActor [self] in
-                self.bridge.onAppEntersForeground()
+            Task { @MainActor in
+                bridge.onAppEntersForeground()
             }
         }
     }

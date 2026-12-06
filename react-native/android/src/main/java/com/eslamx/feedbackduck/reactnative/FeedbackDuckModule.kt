@@ -32,7 +32,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 private class RgbaColorRecord : Record {
@@ -123,12 +122,10 @@ class FeedbackDuckModule : Module() {
       val context = appContext.reactContext ?: appContext.currentActivity
       if (context == null) {
         Log.e(TAG, "Cannot configure FeedbackDuck without an Android Context.")
-        return@Function
-      }
-      val config = record.toNativeConfig(context)
-      shouldAttachOverlay = record.attachOverlay
-      isConfigured = true
-      mainHandler.post {
+      } else {
+        val config = record.toNativeConfig(context)
+        shouldAttachOverlay = record.attachOverlay
+        isConfigured = true
         FeedbackDuck.configure(context, config)
         val activity = appContext.currentActivity
         if (activity != null) {
@@ -142,17 +139,20 @@ class FeedbackDuckModule : Module() {
     }
 
     Function("disable") {
-      val context = appContext.reactContext ?: appContext.currentActivity ?: return@Function
-      shouldAttachOverlay = false
-      isConfigured = false
-      val invalidConfig = FeedbackDuckConfig(
-        appId = "disabled",
-        appName = "",
-        endpoint = "invalid://disabled",
-      )
-      mainHandler.post {
+      val context = appContext.reactContext ?: appContext.currentActivity
+      if (context != null) {
+        shouldAttachOverlay = false
+        isConfigured = false
+        val invalidConfig = FeedbackDuckConfig(
+          appId = "disabled",
+          appName = "",
+          endpoint = "invalid://disabled",
+        )
         FeedbackDuck.configure(context, invalidConfig)
-        appContext.currentActivity?.let { FeedbackDuck.detachOverlay(it) }
+        val activity = appContext.currentActivity
+        if (activity != null) {
+          FeedbackDuck.detachOverlay(activity)
+        }
       }
     }
 
@@ -160,10 +160,10 @@ class FeedbackDuckModule : Module() {
       val target = appContext.currentActivity ?: appContext.reactContext
       if (target == null) {
         Log.w(TAG, "FeedbackDuck.present() ignored because no Android Context is available.")
-        return@Function
-      }
-      mainHandler.post {
-        FeedbackDuck.present(target)
+      } else {
+        mainHandler.post {
+          FeedbackDuck.present(target)
+        }
       }
     }
 
@@ -171,25 +171,29 @@ class FeedbackDuckModule : Module() {
       mainHandler.post {
         FeedbackDuck.setBubbleEnabled(enabled)
       }
+      Unit
     }
 
     Function("setShakeEnabled") { enabled: Boolean ->
       mainHandler.post {
         FeedbackDuck.setShakeEnabled(enabled)
       }
+      Unit
     }
 
     Function("attachOverlay") {
       shouldAttachOverlay = true
-      mainHandler.post {
-        appContext.currentActivity?.let { FeedbackDuck.attachOverlay(it) }
+      val activity = appContext.currentActivity
+      if (activity != null) {
+        FeedbackDuck.attachOverlay(activity)
       }
     }
 
     Function("detachOverlay") {
       shouldAttachOverlay = false
-      mainHandler.post {
-        appContext.currentActivity?.let { FeedbackDuck.detachOverlay(it) }
+      val activity = appContext.currentActivity
+      if (activity != null) {
+        FeedbackDuck.detachOverlay(activity)
       }
     }
 
@@ -207,16 +211,12 @@ class FeedbackDuckModule : Module() {
 
     OnActivityEntersForeground {
       if (isConfigured && shouldAttachOverlay) {
-        appContext.currentActivity?.let { activity ->
-          mainHandler.post { FeedbackDuck.attachOverlay(activity) }
-        }
+        appContext.currentActivity?.let { FeedbackDuck.attachOverlay(it) }
       }
     }
 
     OnActivityDestroys {
-      appContext.currentActivity?.let { activity ->
-        mainHandler.post { FeedbackDuck.detachOverlay(activity) }
-      }
+      appContext.currentActivity?.let { FeedbackDuck.detachOverlay(it) }
     }
 
     OnDestroy {
@@ -229,7 +229,6 @@ class FeedbackDuckModule : Module() {
     if (stateJob != null) return
     stateJob = scope.launch {
       FeedbackDuck.state
-        .distinctUntilChanged()
         .collect { state ->
           sendEvent("onStateChange", state.toMap())
         }
