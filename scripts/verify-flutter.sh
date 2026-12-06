@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Verify the Flutter plugin, then build the example app for each platform.
+# Flags: SKIP_ANDROID_BUILD=true and SKIP_IOS_BUILD=true skip one example build
+# (used in CI, where each platform gets its own runner).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -59,9 +62,17 @@ echo "[verify-flutter] 5/7 flutter test"
 (cd "$FLUTTER_DIR" && run_with_timeout 180 flutter test)
 
 echo "[verify-flutter] 6/7 flutter build apk --debug (example)"
-(cd "$EXAMPLE_DIR" && run_with_timeout 120 flutter pub get && run_with_timeout 900 flutter build apk --debug)
+if [[ "${SKIP_ANDROID_BUILD:-false}" == "true" ]]; then
+  echo "[verify-flutter] SKIP_ANDROID_BUILD=true; skipping Android APK build"
+else
+  (cd "$EXAMPLE_DIR" && run_with_timeout 120 flutter pub get && run_with_timeout 900 flutter build apk --debug)
+fi
 
 echo "[verify-flutter] 7/7 flutter build ios --simulator --no-codesign (example)"
-(cd "$EXAMPLE_DIR" && run_with_timeout 900 flutter build ios --simulator --no-codesign)
+if [[ "${SKIP_IOS_BUILD:-false}" == "true" ]]; then
+  echo "[verify-flutter] SKIP_IOS_BUILD=true; skipping iOS simulator build"
+else
+  (cd "$EXAMPLE_DIR" && run_with_timeout 900 flutter build ios --simulator --no-codesign)
+fi
 
 echo "[verify-flutter] OK"

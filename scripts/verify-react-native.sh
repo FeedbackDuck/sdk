@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Verify the React Native wrapper, then build the example app for each platform.
+# Flags: SKIP_ANDROID_BUILD=true and SKIP_IOS_BUILD=true skip one example build
+# (used in CI, where each platform gets its own runner). RN_ARCHITECTURES
+# passes -PreactNativeArchitectures to Gradle (for example x86_64).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -100,27 +104,35 @@ echo "[verify-react-native] 5/7 Installing example dependencies and running expo
   cd "$ROOT_DIR/react-native/example"
   run_with_timeout 300 npm install --no-audit --no-fund
   ./node_modules/.bin/tsc --noEmit
-  CI=1 run_with_timeout 600 npx expo prebuild --clean
+  if [[ "${SKIP_IOS_BUILD:-false}" == "true" ]]; then
+    CI=1 run_with_timeout 600 npx expo prebuild --clean --platform android
+  else
+    CI=1 run_with_timeout 600 npx expo prebuild --clean
+  fi
   python3 - <<'PY'
 import glob
 import json
+import os
 import plistlib
 from pathlib import Path
 
-podfile_props = json.loads(Path("ios/Podfile.properties.json").read_text())
-assert podfile_props.get("ios.deploymentTarget") == "17.0", f"Unexpected ios.deploymentTarget: {podfile_props}"
+if os.environ.get("SKIP_IOS_BUILD", "false") == "true":
+    print("[verify-react-native] SKIP_IOS_BUILD=true; checking Android prebuild output only.")
+else:
+    podfile_props = json.loads(Path("ios/Podfile.properties.json").read_text())
+    assert podfile_props.get("ios.deploymentTarget") == "17.0", f"Unexpected ios.deploymentTarget: {podfile_props}"
 
-pbxproj_paths = glob.glob("ios/*.xcodeproj/project.pbxproj")
-assert pbxproj_paths, "Missing generated ios/*.xcodeproj/project.pbxproj"
-pbxproj = Path(pbxproj_paths[0]).read_text()
-assert "IPHONEOS_DEPLOYMENT_TARGET = 17.0;" in pbxproj, "Missing IPHONEOS_DEPLOYMENT_TARGET = 17.0 in project.pbxproj"
+    pbxproj_paths = glob.glob("ios/*.xcodeproj/project.pbxproj")
+    assert pbxproj_paths, "Missing generated ios/*.xcodeproj/project.pbxproj"
+    pbxproj = Path(pbxproj_paths[0]).read_text()
+    assert "IPHONEOS_DEPLOYMENT_TARGET = 17.0;" in pbxproj, "Missing IPHONEOS_DEPLOYMENT_TARGET = 17.0 in project.pbxproj"
 
-plist_paths = glob.glob("ios/*/Info.plist")
-assert plist_paths, "Missing generated ios/*/Info.plist"
-with open(plist_paths[0], "rb") as fp:
-    plist = plistlib.load(fp)
-assert plist.get("NSMicrophoneUsageDescription"), "Missing NSMicrophoneUsageDescription in Info.plist"
-assert plist.get("NSSpeechRecognitionUsageDescription"), "Missing NSSpeechRecognitionUsageDescription in Info.plist"
+    plist_paths = glob.glob("ios/*/Info.plist")
+    assert plist_paths, "Missing generated ios/*/Info.plist"
+    with open(plist_paths[0], "rb") as fp:
+        plist = plistlib.load(fp)
+    assert plist.get("NSMicrophoneUsageDescription"), "Missing NSMicrophoneUsageDescription in Info.plist"
+    assert plist.get("NSSpeechRecognitionUsageDescription"), "Missing NSSpeechRecognitionUsageDescription in Info.plist"
 
 gradle_props = Path("android/gradle.properties").read_text()
 assert "android.minSdkVersion=26" in gradle_props, "Missing android.minSdkVersion=26 in android/gradle.properties"
@@ -133,50 +145,61 @@ PY
 )
 
 echo "[verify-react-native] 6/7 Building example Android debug APK..."
-(
-  cd "$ROOT_DIR/react-native/example/android"
-  if [[ -z "${ANDROID_HOME:-}" && ! -f local.properties && -d "$HOME/Library/Android/sdk" ]]; then
-    export ANDROID_HOME="$HOME/Library/Android/sdk"
-  fi
-  GRADLE_ARGS=(--no-daemon)
-  INIT_SCRIPT=""
-  if [[ -n "${ANDROID_HOME:-}" && ! -f "${ANDROID_HOME}/ndk/27.1.12297006/source.properties" ]]; then
-    FALLBACK_NDK_PROP="$(find "${ANDROID_HOME}/ndk" -maxdepth 2 -name source.properties 2>/dev/null | sort -r | head -n 1 || true)"
-    if [[ -n "$FALLBACK_NDK_PROP" ]]; then
-      FALLBACK_NDK="$(basename "$(dirname "$FALLBACK_NDK_PROP")")"
-      INIT_SCRIPT="$(mktemp -t feedback-duck-ndk.XXXXXX.gradle)"
-      trap 'rm -f "$INIT_SCRIPT"' EXIT
-      cat > "$INIT_SCRIPT" <<EOF
+if [[ "${SKIP_ANDROID_BUILD:-false}" == "true" ]]; then
+  echo "[verify-react-native] SKIP_ANDROID_BUILD=true; skipping Android example build"
+else
+  (
+    cd "$ROOT_DIR/react-native/example/android"
+    if [[ -z "${ANDROID_HOME:-}" && ! -f local.properties && -d "$HOME/Library/Android/sdk" ]]; then
+      export ANDROID_HOME="$HOME/Library/Android/sdk"
+    fi
+    GRADLE_ARGS=(--no-daemon)
+    INIT_SCRIPT=""
+    if [[ -n "${ANDROID_HOME:-}" && ! -f "${ANDROID_HOME}/ndk/27.1.12297006/source.properties" ]]; then
+      FALLBACK_NDK_PROP="$(find "${ANDROID_HOME}/ndk" -maxdepth 2 -name source.properties 2>/dev/null | sort -r | head -n 1 || true)"
+      if [[ -n "$FALLBACK_NDK_PROP" ]]; then
+        FALLBACK_NDK="$(basename "$(dirname "$FALLBACK_NDK_PROP")")"
+        INIT_SCRIPT="$(mktemp -t feedback-duck-ndk.XXXXXX.gradle)"
+        trap 'rm -f "$INIT_SCRIPT"' EXIT
+        cat > "$INIT_SCRIPT" <<EOF
 gradle.beforeProject { proj ->
   if (proj == proj.rootProject) {
     proj.ext.ndkVersion = "${FALLBACK_NDK}"
   }
 }
 EOF
-      echo "[verify-react-native] Using installed Android NDK ${FALLBACK_NDK}"
-      GRADLE_ARGS+=(--init-script "$INIT_SCRIPT")
+        echo "[verify-react-native] Using installed Android NDK ${FALLBACK_NDK}"
+        GRADLE_ARGS+=(--init-script "$INIT_SCRIPT")
+      fi
     fi
-  fi
-  AVAIL_MB="$(df -Pm . | awk 'NR==2 {print $4}')"
-  if [[ -n "$AVAIL_MB" && "$AVAIL_MB" -lt 8192 ]]; then
-    echo "[verify-react-native] Low disk (${AVAIL_MB} MB free); limiting Android verification ABI to arm64-v8a"
-    GRADLE_ARGS+=("-PreactNativeArchitectures=arm64-v8a")
-  fi
-  run_with_timeout 900 ./gradlew "${GRADLE_ARGS[@]}" assembleDebug
-)
+    AVAIL_MB="$(df -Pm . | awk 'NR==2 {print $4}')"
+    if [[ -n "$AVAIL_MB" && "$AVAIL_MB" -lt 8192 ]]; then
+      echo "[verify-react-native] Low disk (${AVAIL_MB} MB free); limiting Android verification ABI to arm64-v8a"
+      GRADLE_ARGS+=("-PreactNativeArchitectures=arm64-v8a")
+    fi
+    if [[ -n "${RN_ARCHITECTURES:-}" ]]; then
+      echo "[verify-react-native] RN_ARCHITECTURES=${RN_ARCHITECTURES}; limiting Android verification ABI"
+      GRADLE_ARGS+=("-PreactNativeArchitectures=${RN_ARCHITECTURES}")
+    fi
+    run_with_timeout 900 ./gradlew "${GRADLE_ARGS[@]}" assembleDebug
+  )
+fi
 
 echo "[verify-react-native] 7/7 Building example iOS simulator target (no simulator booted)..."
-(
-  cd "$ROOT_DIR/react-native/example/ios"
-  if [[ ! -d Pods ]]; then
-    run_with_timeout 600 pod install
-  fi
-  WORKSPACE="$(ls -d *.xcworkspace | head -n 1)"
-  if [[ -z "$WORKSPACE" ]]; then
-    echo "[verify-react-native] ERROR: No .xcworkspace found in example/ios" >&2
-    exit 1
-  fi
-  SCHEME="$(python3 - "$WORKSPACE" <<'PY'
+if [[ "${SKIP_IOS_BUILD:-false}" == "true" ]]; then
+  echo "[verify-react-native] SKIP_IOS_BUILD=true; skipping iOS simulator build"
+else
+  (
+    cd "$ROOT_DIR/react-native/example/ios"
+    if [[ ! -d Pods ]]; then
+      run_with_timeout 600 pod install
+    fi
+    WORKSPACE="$(ls -d *.xcworkspace | head -n 1)"
+    if [[ -z "$WORKSPACE" ]]; then
+      echo "[verify-react-native] ERROR: No .xcworkspace found in example/ios" >&2
+      exit 1
+    fi
+    SCHEME="$(python3 - "$WORKSPACE" <<'PY'
 import json
 import subprocess
 import sys
@@ -189,15 +212,16 @@ preferred = [s for s in schemes if "feedbackduck" in s.lower() and "pods" not in
 print(preferred[0] if preferred else schemes[0])
 PY
 )"
-  echo "[verify-react-native] Building workspace=$WORKSPACE scheme=$SCHEME"
-  run_with_timeout 900 xcodebuild build \
-    -workspace "$WORKSPACE" \
-    -scheme "$SCHEME" \
-    -configuration Debug \
-    -sdk iphonesimulator \
-    -destination "generic/platform=iOS Simulator" \
-    CODE_SIGNING_ALLOWED=NO \
-    -quiet
-)
+    echo "[verify-react-native] Building workspace=$WORKSPACE scheme=$SCHEME"
+    run_with_timeout 900 xcodebuild build \
+      -workspace "$WORKSPACE" \
+      -scheme "$SCHEME" \
+      -configuration Debug \
+      -sdk iphonesimulator \
+      -destination "generic/platform=iOS Simulator" \
+      CODE_SIGNING_ALLOWED=NO \
+      -quiet
+  )
+fi
 
 echo "[verify-react-native] OK"
