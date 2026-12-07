@@ -7,9 +7,11 @@ set -euo pipefail
 wrapper="$1"
 if [ "$wrapper" = "flutter" ]; then
   flow=flutter/example/.maestro/smoke.yaml
+  export APP_ID=com.eslamx.feedbackduck.example.feedback_duck_example
   default_apk=flutter/example/build/app/outputs/flutter-apk/app-debug.apk
 else
   flow=react-native/example/.maestro/smoke.yaml
+  export APP_ID=com.eslamx.feedbackduck.reactnative.example
   default_apk=react-native/example/android/app/build/outputs/apk/release/app-release.apk
 fi
 apk="${2:-$default_apk}"
