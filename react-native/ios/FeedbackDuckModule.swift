@@ -374,6 +374,8 @@ private final class FeedbackDuckRNBridge {
     private var shouldAttachOverlay = true
     private var isConfigured = false
     private var isObserving = false
+    // Tracks native state for the `getState` cache even with no JS listener.
+    private var isTracking = false
 
     nonisolated init() {}
 
@@ -391,6 +393,7 @@ private final class FeedbackDuckRNBridge {
             FeedbackDuck.detachOverlay()
         }
         syncSnapshotAndEmit()
+        startTracking()
     }
 
     func disable() {
@@ -439,15 +442,21 @@ private final class FeedbackDuckRNBridge {
         guard !isObserving else { return }
         isObserving = true
         syncSnapshotAndEmit()
-        trackStateChanges()
+        startTracking()
     }
 
     func stopObserving() {
         isObserving = false
     }
 
+    private func startTracking() {
+        guard !isTracking else { return }
+        isTracking = true
+        trackStateChanges()
+    }
+
     private func trackStateChanges() {
-        guard isObserving else { return }
+        guard isTracking else { return }
         withObservationTracking {
             let state = FeedbackDuck.state
             _ = state.bubbleEnabled
@@ -456,7 +465,7 @@ private final class FeedbackDuckRNBridge {
             _ = state.isPresented
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self, self.isObserving else { return }
+                guard let self, self.isTracking else { return }
                 self.syncSnapshotAndEmit()
                 self.trackStateChanges()
             }

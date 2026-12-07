@@ -25,7 +25,7 @@ wait_for_device() {
 
 wait_for_device
 sleep 10
-adb install -r "$apk"
+adb install -r "$apk" || { wait_for_device; adb install -r "$apk"; }
 status=1
 for attempt in 1 2 3; do
   set +e

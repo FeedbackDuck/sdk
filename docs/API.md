@@ -28,6 +28,8 @@ Setters: `setBubbleEnabled(Bool)`, `setShakeEnabled(Bool)`. Each setter persists
 
 Use these methods when the host app has no SwiftUI root or Compose root.
 
+Use one host path only: either the root modifier (iOS `.feedbackDuck()`, Android `FeedbackDuckHost`) or `attachOverlay`. Both together render two bubbles. The Flutter and React Native wrappers use `attachOverlay`, so do not add the root modifier in those apps.
+
 - **iOS:** Call `@MainActor FeedbackDuck.attachOverlay()` once at launch or when a scene activates. Call `FeedbackDuck.detachOverlay()` to remove it.
   - The SDK adds a passthrough `UIWindow` at `.normal + 1` on the foreground-active key window scene. This level stays above Flutter, React Native, and UIKit app windows while host `UIAlertController` alerts and system alerts stay above the bubble. The bubble does not cover in-window modal sheets.
   - The overlay follows one foreground-active key window scene at a time (single-scene assumption). Multi-window apps do not get duplicate bubbles across scenes.
