@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
-# Runs inside reactivecircus/android-emulator-runner. Usage: android-smoke.sh <flutter|react-native>
+# Runs inside reactivecircus/android-emulator-runner.
+# Usage: android-smoke.sh <flutter|react-native> [apk-path]
+# CI passes the APK that a build job uploaded. The path argument makes the smoke
+# job install a prebuilt APK and skip its own build.
 set -euo pipefail
 wrapper="$1"
 if [ "$wrapper" = "flutter" ]; then
   flow=flutter/example/.maestro/smoke.yaml
-  apk=flutter/example/build/app/outputs/flutter-apk/app-debug.apk
+  default_apk=flutter/example/build/app/outputs/flutter-apk/app-debug.apk
 else
   flow=react-native/example/.maestro/smoke.yaml
-  apk=react-native/example/android/app/build/outputs/apk/release/app-release.apk
+  default_apk=react-native/example/android/app/build/outputs/apk/release/app-release.apk
+fi
+apk="${2:-$default_apk}"
+if [ ! -f "$apk" ]; then
+  echo "[android-smoke] APK not found: $apk" >&2
+  exit 1
 fi
 mkdir -p "$GITHUB_WORKSPACE/artifacts"
 
