@@ -1,17 +1,18 @@
 name: Release
 
-# Push a `vX.Y.Z` tag on main to publish a GitHub release.
-# Flutter installs from the tag (git dependency). React Native installs from the
-# `.tgz` asset attached here. No pub.dev or npm registry publish.
+# The owner promotes `main` to `release` (agents never push or merge to `release`).
+# Each push to `release` tags `vX.Y.Z` from the wrapper versions and publishes a
+# GitHub release. Flutter installs from the tag (git dependency). React Native
+# installs from the `.tgz` asset attached here. No pub.dev or npm registry publish.
 on:
   push:
-    tags: ['v*.*.*']
+    branches: [release]
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -22,17 +23,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Check tag matches wrapper versions
+      - name: Resolve version and check it is new
         env:
-          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          version="${TAG#v}"
-          rn="$(node -p "require('./react-native/package.json').version")"
+          version="$(node -p "require('./react-native/package.json').version")"
           flutter="$(sed -n 's/^version: //p' flutter/pubspec.yaml)"
-          echo "tag=$version react-native=$rn flutter=$flutter"
-          [ "$rn" = "$version" ] && [ "$flutter" = "$version" ]
-          grep -q "^## $version " react-native/CHANGELOG.md
-          grep -q "^## $version " flutter/CHANGELOG.md
+          android="$(sed -n 's/^version = "\(.*\)"$/\1/p' android/sdk/build.gradle.kts)"
+          echo "react-native=$version flutter=$flutter android=$android"
+          [ "$flutter" = "$version" ] && [ "$android" = "$version" ] || { echo "::error::Wrapper versions differ"; exit 1; }
+          for log in CHANGELOG.md flutter/CHANGELOG.md react-native/CHANGELOG.md; do
+            grep -q "^## $version " "$log" || { echo "::error::$log has no '## $version' section"; exit 1; }
+          done
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v$version" >/dev/null 2>&1; then
+            echo "::error::Tag v$version exists. Bump the version on main before you promote."
+            exit 1
+          fi
+          echo "TAG=v$version" >> "$GITHUB_ENV"
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -49,12 +56,13 @@ jobs:
           ls -l ./*.tgz
 
       - name: Build release notes
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
           version="${TAG#v}"
           {
-            echo "## Flutter"
+            echo "## Native SDK"
+            echo
+            sed -n "/^## $version /,/^## /{/^## /!p;}" CHANGELOG.md
+            echo "## Flutter plugin"
             echo
             echo '```yaml'
             echo "feedback_duck:"
@@ -75,12 +83,11 @@ jobs:
           } > release-notes.md
           cat release-notes.md
 
-      - name: Create GitHub release
+      - name: Tag and create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" react-native/*.tgz \
+            --target "$GITHUB_SHA" \
             --title "$TAG" \
-            --notes-file release-notes.md \
-            --verify-tag
+            --notes-file release-notes.md
