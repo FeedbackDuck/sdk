@@ -1,0 +1,86 @@
+name: Release
+
+# Push a `vX.Y.Z` tag on main to publish a GitHub release.
+# Flutter installs from the tag (git dependency). React Native installs from the
+# `.tgz` asset attached here. No pub.dev or npm registry publish.
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check tag matches wrapper versions
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          rn="$(node -p "require('./react-native/package.json').version")"
+          flutter="$(sed -n 's/^version: //p' flutter/pubspec.yaml)"
+          echo "tag=$version react-native=$rn flutter=$flutter"
+          [ "$rn" = "$version" ] && [ "$flutter" = "$version" ]
+          grep -q "^## $version " react-native/CHANGELOG.md
+          grep -q "^## $version " flutter/CHANGELOG.md
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: react-native/package-lock.json
+
+      - name: Pack React Native module
+        working-directory: react-native
+        run: |
+          npm ci --no-audit --no-fund
+          npm pack
+          ls -l ./*.tgz
+
+      - name: Build release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          {
+            echo "## Flutter"
+            echo
+            echo '```yaml'
+            echo "feedback_duck:"
+            echo "  git:"
+            echo "    url: https://github.com/${GITHUB_REPOSITORY}"
+            echo "    path: flutter"
+            echo "    ref: ${TAG}"
+            echo '```'
+            echo
+            sed -n "/^## $version /,/^## /{/^## /!p;}" flutter/CHANGELOG.md
+            echo "## React Native / Expo"
+            echo
+            echo '```bash'
+            echo "npx expo install https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/feedback-duck-react-native-${version}.tgz"
+            echo '```'
+            echo
+            sed -n "/^## $version /,/^## /{/^## /!p;}" react-native/CHANGELOG.md
+          } > release-notes.md
+          cat release-notes.md
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" react-native/*.tgz \
+            --title "$TAG" \
+            --notes-file release-notes.md \
+            --verify-tag
