@@ -2,7 +2,7 @@
 
 All notable changes to the Feedback Duck SDK.
 
-## [Unreleased]
+## 3.1.0 - 2026-12-07
 
 ### Added
 
