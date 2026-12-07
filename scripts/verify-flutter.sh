@@ -2,6 +2,7 @@
 # Verify the Flutter plugin, then build the example app for each platform.
 # Flags: SKIP_ANDROID_BUILD=true and SKIP_IOS_BUILD=true skip one example build
 # (used in CI, where each platform gets its own runner).
+# FLUTTER_APK_TARGET_PLATFORM limits the debug APK ABIs (for example android-x64).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -65,7 +66,14 @@ echo "[verify-flutter] 6/7 flutter build apk --debug (example)"
 if [[ "${SKIP_ANDROID_BUILD:-false}" == "true" ]]; then
   echo "[verify-flutter] SKIP_ANDROID_BUILD=true; skipping Android APK build"
 else
-  (cd "$EXAMPLE_DIR" && run_with_timeout 120 flutter pub get && run_with_timeout 900 flutter build apk --debug)
+  # FLUTTER_APK_TARGET_PLATFORM limits the APK ABIs, for example android-x64 so
+  # that an x86_64 emulator smoke job can install the artifact of this build.
+  APK_ARGS=()
+  if [[ -n "${FLUTTER_APK_TARGET_PLATFORM:-}" ]]; then
+    APK_ARGS+=(--target-platform "${FLUTTER_APK_TARGET_PLATFORM}")
+    echo "[verify-flutter] FLUTTER_APK_TARGET_PLATFORM=${FLUTTER_APK_TARGET_PLATFORM}"
+  fi
+  (cd "$EXAMPLE_DIR" && run_with_timeout 120 flutter pub get && run_with_timeout 900 flutter build apk --debug ${APK_ARGS[@]+"${APK_ARGS[@]}"})
 fi
 
 echo "[verify-flutter] 7/7 flutter build ios --simulator --no-codesign (example)"

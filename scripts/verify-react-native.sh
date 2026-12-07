@@ -3,6 +3,9 @@
 # Flags: SKIP_ANDROID_BUILD=true and SKIP_IOS_BUILD=true skip one example build
 # (used in CI, where each platform gets its own runner). RN_ARCHITECTURES
 # passes -PreactNativeArchitectures to Gradle (for example x86_64).
+# RN_VARIANT=release builds the release APK for device smoke (default debug).
+# RN_IOS_CONFIGURATION (default Debug) and RN_IOS_DERIVED_DATA_PATH set the
+# xcodebuild configuration and the output directory.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -144,12 +147,17 @@ print("[verify-react-native] Config plugin prebuild assertions passed.")
 PY
 )
 
-echo "[verify-react-native] 6/7 Building example Android debug APK..."
+echo "[verify-react-native] 6/7 Building example Android APK..."
 if [[ "${SKIP_ANDROID_BUILD:-false}" == "true" ]]; then
   echo "[verify-react-native] SKIP_ANDROID_BUILD=true; skipping Android example build"
 else
   (
     cd "$ROOT_DIR/react-native/example/android"
+    GRADLE_TASK="assembleDebug"
+    if [[ "${RN_VARIANT:-debug}" == "release" ]]; then
+      GRADLE_TASK="assembleRelease"
+      echo "[verify-react-native] RN_VARIANT=release; building the release APK for device smoke"
+    fi
     if [[ -z "${ANDROID_HOME:-}" && ! -f local.properties && -d "$HOME/Library/Android/sdk" ]]; then
       export ANDROID_HOME="$HOME/Library/Android/sdk"
     fi
@@ -181,7 +189,7 @@ EOF
       echo "[verify-react-native] RN_ARCHITECTURES=${RN_ARCHITECTURES}; limiting Android verification ABI"
       GRADLE_ARGS+=("-PreactNativeArchitectures=${RN_ARCHITECTURES}")
     fi
-    run_with_timeout 900 ./gradlew "${GRADLE_ARGS[@]}" assembleDebug
+    run_with_timeout 900 ./gradlew "${GRADLE_ARGS[@]}" "$GRADLE_TASK"
   )
 fi
 
@@ -213,12 +221,13 @@ print(preferred[0] if preferred else schemes[0])
 PY
 )"
     echo "[verify-react-native] Building workspace=$WORKSPACE scheme=$SCHEME"
+    IOS_CONFIGURATION="${RN_IOS_CONFIGURATION:-Debug}"
+    IOS_ARGS=(-workspace "$WORKSPACE" -scheme "$SCHEME" -configuration "$IOS_CONFIGURATION" -sdk iphonesimulator -destination "generic/platform=iOS Simulator")
+    if [[ -n "${RN_IOS_DERIVED_DATA_PATH:-}" ]]; then
+      IOS_ARGS+=(-derivedDataPath "$RN_IOS_DERIVED_DATA_PATH")
+    fi
     run_with_timeout 900 xcodebuild build \
-      -workspace "$WORKSPACE" \
-      -scheme "$SCHEME" \
-      -configuration Debug \
-      -sdk iphonesimulator \
-      -destination "generic/platform=iOS Simulator" \
+      ${IOS_ARGS[@]+"${IOS_ARGS[@]}"} \
       CODE_SIGNING_ALLOWED=NO \
       -quiet
   )

@@ -310,21 +310,26 @@ final class AVAssetWriterAACWriter: FeedbackDuckAudioWriting, @unchecked Sendabl
                 let seconds = CMTimeGetSeconds(self.currentPTS)
                 let writtenDurationMs = seconds.isFinite ? max(0, Int((seconds * 1000).rounded())) : 0
                 self.resetInternalState(removeExistingFile: false)
-                defer {
+                guard status == .completed, let url else {
                     if let url {
                         try? FileManager.default.removeItem(at: url)
                     }
-                }
-                guard status == .completed, let url else {
                     continuation.resume(throwing: error ?? VoiceRecorderEngineError.invalidInputFormat)
                     return
                 }
+                let result: AudioWriterResult
                 do {
                     let data = try Data(contentsOf: url)
-                    continuation.resume(returning: AudioWriterResult(data: data, durationMs: writtenDurationMs))
+                    result = AudioWriterResult(data: data, durationMs: writtenDurationMs)
                 } catch {
+                    try? FileManager.default.removeItem(at: url)
                     continuation.resume(throwing: error)
+                    return
                 }
+                // Remove the scratch file before the awaiting task resumes. A caller that
+                // checks the path right after `finish()` must never see a leftover file.
+                try? FileManager.default.removeItem(at: url)
+                continuation.resume(returning: result)
             }
         }
     }

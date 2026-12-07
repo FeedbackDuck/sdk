@@ -1,0 +1,593 @@
+name: CI
+
+# One workflow for every event. Paths are gated with job-level `if:` so a skipped
+# area never leaves a required check pending. `all-green` is the single required
+# check on `main`.
+#
+# PRs run the fast matrix: Linux SDK builds, Android smoke on an emulator, and
+# macOS builds in parallel. iOS Maestro smoke runs on `main`, on a schedule, on
+# workflow_dispatch, and on a PR that carries the `run-full-ci` label.
+#
+# Fork-safe: this workflow never uses pull_request_target and never reads a
+# secret. `permissions` stays read-only except for the nightly issue job.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FLUTTER_VERSION: 3.50.2
+
+jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      all: ${{ steps.areas.outputs.all }}
+      ios: ${{ steps.areas.outputs.ios }}
+      android: ${{ steps.areas.outputs.android }}
+      flutter: ${{ steps.areas.outputs.flutter }}
+      react_native: ${{ steps.areas.outputs.react_native }}
+      contract: ${{ steps.areas.outputs.contract }}
+      ci: ${{ steps.areas.outputs.ci }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed areas
+        id: areas
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          set -euo pipefail
+          changed="$(mktemp)"
+          all=false
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -n "$BASE_SHA" ] && git diff --name-only "$BASE_SHA" HEAD > "$changed" 2>/dev/null; then
+              echo "Diff against PR base $BASE_SHA:"
+              sed 's/^/  /' "$changed"
+            else
+              echo "::warning::Could not diff against the PR base; treating every area as changed."
+              all=true
+            fi
+          else
+            # push to main, schedule, workflow_dispatch: run everything.
+            echo "Event $EVENT_NAME runs the full matrix."
+            all=true
+          fi
+
+          if [ "$all" = "false" ]; then
+            case ",$LABELS," in
+              *",run-full-ci,"*)
+                echo "PR carries the run-full-ci label; running the full matrix."
+                all=true
+                ;;
+            esac
+          fi
+
+          ios=false; android=false; flutter=false; rn=false; contract=false; ci=false
+          if [ "$all" = "true" ]; then
+            ios=true; android=true; flutter=true; rn=true; contract=true; ci=true
+          else
+            while IFS= read -r path; do
+              [ -n "$path" ] || continue
+              case "$path" in
+                .github/*) ci=true ;;
+                contract/*|scripts/*) contract=true ;;
+                Sources/*|Tests/*|Package.swift|Package.resolved|.swiftlint.yml|.swiftpm/*) ios=true ;;
+                android/*) android=true ;;
+                flutter/*) flutter=true ;;
+                react-native/*) rn=true ;;
+                *) : ;; # docs, markdown, assets: no job runs
+              esac
+            done < "$changed"
+            # Contract, CI, and script changes can break every wrapper.
+            if [ "$ci" = "true" ] || [ "$contract" = "true" ]; then
+              ios=true; android=true; flutter=true; rn=true
+            fi
+          fi
+
+          {
+            echo "all=$all"
+            echo "ios=$ios"
+            echo "android=$android"
+            echo "flutter=$flutter"
+            echo "react_native=$rn"
+            echo "contract=$contract"
+            echo "ci=$ci"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Changed areas"
+            echo
+            echo "| all | ios | android | flutter | react-native | contract | ci |"
+            echo "|---|---|---|---|---|---|---|"
+            echo "| $all | $ios | $android | $flutter | $rn | $contract | $ci |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  android-sdk:
+    name: android-sdk
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Verify Android SDK
+        run: ./scripts/verify-android.sh
+
+  ios-sdk:
+    name: ios-sdk
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Swift lint tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          brew install swiftformat swiftlint
+          swiftformat --version
+          swiftlint version
+
+      - name: Verify iOS SDK and example iOS simulator build
+        # Cold macOS runners need up to about 3 min to boot a simulator.
+        run: SIM_BOOT_TIMEOUT_SEC=420 SKIP_ANDROID=true ./scripts/verify.sh
+
+  flutter-android:
+    name: flutter-android
+    needs: changes
+    if: needs.changes.outputs.flutter == 'true' || needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Verify Flutter wrapper and build the example APK
+        env:
+          SKIP_IOS_BUILD: 'true'
+          FLUTTER_APK_TARGET_PLATFORM: android-x64
+        run: ./scripts/verify-flutter.sh
+
+      - name: Upload example APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flutter-android-apk
+          path: flutter/example/build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 7
+          if-no-files-found: error
+
+  rn-android:
+    name: rn-android
+    needs: changes
+    if: needs.changes.outputs.react_native == 'true' || needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            react-native/package-lock.json
+            react-native/example/package-lock.json
+
+      - name: Verify React Native wrapper and build the example APK
+        env:
+          SKIP_IOS_BUILD: 'true'
+          RN_ARCHITECTURES: x86_64
+          RN_VARIANT: release
+        run: ./scripts/verify-react-native.sh
+
+      - name: Upload example APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rn-android-apk
+          path: react-native/example/android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 7
+          if-no-files-found: error
+
+  android-smoke-flutter:
+    name: android-smoke-flutter
+    needs: [changes, flutter-android]
+    if: needs.changes.outputs.flutter == 'true' || needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install Maestro
+        run: |
+          curl -Ls "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+          "$HOME/.maestro/bin/maestro" --version
+
+      - name: Download example APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: flutter-android-apk
+          path: ${{ runner.temp }}/apk
+
+      - name: Cache AVD snapshot
+        id: avd-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-35-google_apis-x86_64
+
+      - name: Create AVD snapshot for caching
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "Generated AVD snapshot for caching."
+
+      - name: Run Maestro smoke flow (Android)
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash .github/scripts/android-smoke.sh flutter "$RUNNER_TEMP/apk/app-debug.apk"
+
+      - name: Upload smoke artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maestro-flutter-android
+          path: |
+            ~/.maestro/tests
+            artifacts
+          if-no-files-found: ignore
+
+  android-smoke-rn:
+    name: android-smoke-rn
+    needs: [changes, rn-android]
+    if: needs.changes.outputs.react_native == 'true' || needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install Maestro
+        run: |
+          curl -Ls "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+          "$HOME/.maestro/bin/maestro" --version
+
+      - name: Download example APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rn-android-apk
+          path: ${{ runner.temp }}/apk
+
+      - name: Cache AVD snapshot
+        id: avd-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-35-google_apis-x86_64
+
+      - name: Create AVD snapshot for caching
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "Generated AVD snapshot for caching."
+
+      - name: Run Maestro smoke flow (Android)
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash .github/scripts/android-smoke.sh react-native "$RUNNER_TEMP/apk/app-release.apk"
+
+      - name: Upload smoke artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maestro-rn-android
+          path: |
+            ~/.maestro/tests
+            artifacts
+          if-no-files-found: ignore
+
+  # The macOS build jobs run in parallel with Linux on PRs. When the iOS smoke
+  # job runs (main, schedule, dispatch, run-full-ci label) it builds and smokes
+  # the example app once, so the plain build job stays out of that run.
+  flutter-ios:
+    name: flutter-ios
+    needs: changes
+    if: (needs.changes.outputs.flutter == 'true' || needs.changes.outputs.ios == 'true') && !(github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'run-full-ci'))
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Verify Flutter wrapper and example iOS simulator build
+        env:
+          SKIP_ANDROID_BUILD: 'true'
+        run: ./scripts/verify-flutter.sh
+
+  rn-ios:
+    name: rn-ios
+    needs: changes
+    if: (needs.changes.outputs.react_native == 'true' || needs.changes.outputs.ios == 'true') && !(github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'run-full-ci'))
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            react-native/package-lock.json
+            react-native/example/package-lock.json
+
+      - name: Verify React Native wrapper and example iOS simulator build
+        env:
+          SKIP_ANDROID_BUILD: 'true'
+        run: ./scripts/verify-react-native.sh
+
+  ios-smoke-flutter:
+    name: ios-smoke-flutter
+    needs: changes
+    if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'run-full-ci')) && (needs.changes.outputs.flutter == 'true' || needs.changes.outputs.ios == 'true')
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Install Maestro
+        run: |
+          curl -Ls "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+          "$HOME/.maestro/bin/maestro" --version
+
+      - name: Verify Flutter wrapper and build the example iOS simulator app
+        env:
+          SKIP_ANDROID_BUILD: 'true'
+        run: ./scripts/verify-flutter.sh
+
+      - name: Boot simulator and run Maestro smoke flow (iOS)
+        run: bash .github/scripts/ios-smoke.sh flutter
+
+      - name: Upload smoke artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maestro-flutter-ios
+          path: |
+            ~/.maestro/tests
+            artifacts
+          if-no-files-found: ignore
+
+  ios-smoke-rn:
+    name: ios-smoke-rn
+    needs: changes
+    if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'run-full-ci')) && (needs.changes.outputs.react_native == 'true' || needs.changes.outputs.ios == 'true')
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            react-native/package-lock.json
+            react-native/example/package-lock.json
+
+      - name: Install Maestro
+        run: |
+          curl -Ls "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+          "$HOME/.maestro/bin/maestro" --version
+
+      - name: Verify React Native wrapper and build the example iOS app
+        env:
+          SKIP_ANDROID_BUILD: 'true'
+          RN_IOS_CONFIGURATION: Release
+          RN_IOS_DERIVED_DATA_PATH: build
+        run: ./scripts/verify-react-native.sh
+
+      - name: Boot simulator and run Maestro smoke flow (iOS)
+        run: bash .github/scripts/ios-smoke.sh react-native
+
+      - name: Upload smoke artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maestro-rn-ios
+          path: |
+            ~/.maestro/tests
+            artifacts
+          if-no-files-found: ignore
+
+  all-green:
+    name: all-green
+    if: always()
+    needs:
+      - changes
+      - android-sdk
+      - flutter-android
+      - rn-android
+      - android-smoke-flutter
+      - android-smoke-rn
+      - ios-sdk
+      - flutter-ios
+      - rn-ios
+      - ios-smoke-flutter
+      - ios-smoke-rn
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Decide whether the needed jobs succeeded or failed
+        uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          allowed-skips: android-sdk, flutter-android, rn-android, android-smoke-flutter, android-smoke-rn, ios-sdk, flutter-ios, rn-ios, ios-smoke-flutter, ios-smoke-rn
+          jobs: ${{ toJSON(needs) }}
+
+  nightly-issue:
+    name: nightly-issue
+    if: always() && github.event_name == 'schedule'
+    needs: [all-green]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open, update, or close the nightly tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.all-green.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh label create ci-nightly --repo "$GITHUB_REPOSITORY" --color B60205 \
+            --description "Nightly CI tracking" --force >/dev/null
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --label ci-nightly \
+            --state open --json number --jq '.[0].number // empty')"
+
+          if [ "$RESULT" = "success" ]; then
+            if [ -n "$existing" ]; then
+              gh issue close "$existing" --repo "$GITHUB_REPOSITORY" \
+                --comment "Nightly CI is green again: $RUN_URL"
+            fi
+            echo "Nightly CI is green."
+            exit 0
+          fi
+
+          body="Nightly CI failed in run $RUN_URL ."
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
+            gh issue reopen "$existing" --repo "$GITHUB_REPOSITORY" || true
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "Nightly CI failing" \
+              --label ci-nightly --body "$body"
+          fi
