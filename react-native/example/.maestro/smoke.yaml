@@ -1,0 +1,16 @@
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+- assertVisible: "Open Send Feedback"
+- assertVisible:
+    id: "feedback.bubble"
+- tapOn:
+    id: "feedback.bubble"
+- assertVisible:
+    id: "feedback.form.close"
+- tapOn:
+    id: "feedback.form.close"
+- assertVisible: "Open Send Feedback"
+- assertVisible:
+    id: "feedback.bubble"

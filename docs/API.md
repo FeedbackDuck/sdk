@@ -14,6 +14,7 @@ Both platforms use the same names. Swift uses `camelCase` cases. Kotlin uses `se
 | Configure once at launch | `FeedbackDuck.configure(_ config: FeedbackDuckConfig)` | `FeedbackDuck.configure(context: Context, config: FeedbackDuckConfig)` in `Application.onCreate` |
 | Open the form | `FeedbackDuck.present()` | `FeedbackDuck.present(context: Context)` |
 | Install bubble + shake + presenter | `View.feedbackDuck()` on the root view | `FeedbackDuckHost { content }` around the root content |
+| Host-less bubble + shake overlay | `FeedbackDuck.attachOverlay()` / `detachOverlay()` | `FeedbackDuck.attachOverlay(activity)` / `detachOverlay(activity)` |
 | User preferences and draft state | `FeedbackDuck.state` (`@MainActor @Observable FeedbackDuckState`) | `FeedbackDuck.state` (`StateFlow<FeedbackDuckState>`) + setters on `FeedbackDuck` |
 
 `FeedbackDuckState` fields: `bubbleEnabled: Bool`, `shakeEnabled: Bool`, `hasWaitingDraft: Bool`, `isPresented: Bool`.
@@ -22,6 +23,26 @@ Setters: `setBubbleEnabled(Bool)`, `setShakeEnabled(Bool)`. Each setter persists
 `configure` also runs the launch auto-retry: when the stored draft was last `retry`, send it once in the background. Never block launch.
 
 `present()` before `configure` is a programmer error: `assertionFailure` (iOS) / `check` (Android) in debug, no-op in release.
+
+### 1.1 Host-less attach (Flutter, React Native, UIKit, Views)
+
+Use these methods when the host app has no SwiftUI root or Compose root.
+
+Use one host path only: either the root modifier (iOS `.feedbackDuck()`, Android `FeedbackDuckHost`) or `attachOverlay`. Both together render two bubbles. The Flutter and React Native wrappers use `attachOverlay`, so do not add the root modifier in those apps.
+
+- **iOS:** Call `@MainActor FeedbackDuck.attachOverlay()` once at launch or when a scene activates. Call `FeedbackDuck.detachOverlay()` to remove it.
+  - The SDK adds a passthrough `UIWindow` at `.normal + 1` on the foreground-active key window scene. This level stays above Flutter, React Native, and UIKit app windows while host `UIAlertController` alerts and system alerts stay above the bubble. The bubble does not cover in-window modal sheets.
+  - The overlay follows one foreground-active key window scene at a time (single-scene assumption). Multi-window apps do not get duplicate bubbles across scenes.
+  - Touches outside the bubble reach the app window. The overlay window never becomes key and never steals keyboard focus.
+  - If called early, the overlay attaches when a scene activates. Calling attach twice does nothing.
+  - On first `attachOverlay()`, the SDK exchanges `UIWindow.motionEnded(_:with:)` once on `UIWindow` (idempotent, always calls the original implementation). It also attaches `ShakeDetectorViewController` to the host root controller without stealing first responder, and reattaches when the host window or root controller changes. Shake ignores events while the keyboard is visible.
+  - A host responder that overrides `motionEnded(_:with:)` and does not call `super` stops the event before it reaches the window. Then shake does not open the form.
+  - Resources: SwiftPM builds use `Bundle.module`. CocoaPods builds (Flutter fallback, React Native) must ship the strings and sounds in a resource bundle named `FeedbackDuckResources` or `feedback_duck_resources`. Any other name makes the SDK fall back to English strings and no bundled sounds.
+- **Android:** Call `FeedbackDuck.attachOverlay(activity: Activity)` and `FeedbackDuck.detachOverlay(activity: Activity)` from any thread.
+  - The SDK adds a passthrough `ComposeView` container to the activity decor view and ties shake detection to the activity lifecycle.
+  - On plain `Activity` or `FlutterActivity` hosts without decor `ViewTree` owners, the SDK installs fallback lifecycle and saved-state owners on the overlay.
+  - Touches outside the bubble pass through to underlying views. Calling attach twice for the same activity does nothing.
+  - Screenshot capture hides the overlay bubble for two frames before `PixelCopy` runs.
 
 ## 2. Config
 
@@ -167,7 +188,7 @@ Bubble:
 - Hidden while the keyboard is visible, while the feedback UI is presented, and when `bubbleEnabled` is false.
 - Accessibility: label "Send feedback", button trait/role, test ID `feedback.bubble`. Minimum target 48.
 
-Shake: iOS `UIWindow` `motionEnded(.motionShake)` swizzle-free path (a hidden `UIViewControllerRepresentable` or window subclass hook that the modifier installs). Android `SensorManager` accelerometer, threshold 2.7 g, 2 peaks within 1 s, 1.5 s debounce, registered only while the host is resumed. Shake while presented does nothing.
+Shake: iOS `.feedbackDuck()` uses a swizzle-free `UIViewControllerRepresentable` (`ShakeDetectorViewController`). Host-less `attachOverlay()` exchanges `UIWindow.motionEnded(_:with:)` once on the first attach (always calls the original method) and ignores shakes while the keyboard is visible. Android uses `SensorManager` accelerometer (2.7 g threshold, 2 peaks within 1 s, 1.5 s debounce) registered only while the host is resumed and configured. Shake while presented does nothing.
 
 ## 4. Theme
 
@@ -189,7 +210,7 @@ Shape: `cardRadius` 14, `controlRadius` 12. Button height 54. Type: `titleFont` 
 
 ## 5. Strings and Result Pages
 
-Strings live in the SDK (`Bundle.module` String Catalog `Localizable.xcstrings` on iOS, `res/values/strings.xml` on Android). `{app}` is `appName`. Android names: dots → underscores, `feedback_duck_` prefix is NOT used, follow the contract (`feedback_row_title`). A host overrides any string on both platforms through
+Strings live in the SDK (String Catalog `Localizable.xcstrings` in the SDK resource bundle on iOS, `res/values/strings.xml` on Android). `{app}` is `appName`. Android names: dots → underscores, `feedback_duck_` prefix is NOT used, follow the contract (`feedback_row_title`). A host overrides any string on both platforms through
 `FeedbackDuckConfig.strings` keyed by the dotted key. The app can also add a
 same-name localized resource that wins over the SDK default. Android maps dots
 to underscores.

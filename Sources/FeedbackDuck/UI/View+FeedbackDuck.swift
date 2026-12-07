@@ -7,7 +7,7 @@ private struct FeedbackDuckHostModifier: ViewModifier {
     func body(content: Content) -> some View {
         let state = FeedbackDuck.state
         let runtime = FeedbackDuck.runtime
-        let showBubble = state.bubbleEnabled && !state.isPresented && !state.isCapturingScreenshot && !isKeyboardVisible
+        let showBubble = FeedbackDuckState.shouldShowBubble(state: state, isKeyboardVisible: isKeyboardVisible)
 
         content
             .overlay {
@@ -25,7 +25,7 @@ private struct FeedbackDuckHostModifier: ViewModifier {
             }
             .background(
                 ShakeDetectorView(
-                    isActive: runtime != nil && state.shakeEnabled && !state.isPresented,
+                    isActive: FeedbackDuckState.shouldDetectShake(runtime: runtime, state: state),
                     onShake: {
                         guard FeedbackDuck.state.shakeEnabled, !FeedbackDuck.state.isPresented else { return }
                         FeedbackDuck.present(trigger: .shake)

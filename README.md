@@ -81,6 +81,31 @@ Consumer requirements (from the SDK build files):
 
 Maven Central coordinates come later.
 
+### React Native and Expo
+
+Install `@feedback-duck/react-native` from the release tarball (Expo SDK 58 / React Native 0.88, dev build required):
+
+```bash
+npx expo install https://github.com/FeedbackDuck/sdk/releases/download/v3.1.0/feedback-duck-react-native-3.1.0.tgz
+```
+
+Read [react-native/README.md](react-native/README.md) for plugin setup, bare React Native steps, and usage.
+
+### Flutter
+
+Add `feedback_duck` from Git in `pubspec.yaml`:
+
+```yaml
+dependencies:
+  feedback_duck:
+    git:
+      url: https://github.com/FeedbackDuck/sdk
+      path: flutter
+      ref: v3.1.0
+```
+
+Read `flutter/README.md` for iOS 17, Android minSdk 26, and permission setup.
+
 ## Migrating from a vendored copy
 
 The Gradle module is now `:sdk`. It was `:feedbackduck`.
@@ -134,6 +159,30 @@ FeedbackDuckHost {
     AppContent()
 }
 ```
+
+### Host-less attach (Flutter, React Native, UIKit, Views)
+
+Use the overlay attach API when your app has no SwiftUI root or Compose root.
+
+**iOS (UIKit, Flutter, React Native):**
+
+```swift
+FeedbackDuck.attachOverlay()
+// Later, to remove the overlay:
+FeedbackDuck.detachOverlay()
+```
+
+The overlay attaches at `.normal + 1` on the foreground-active key window scene and waits if called before activation. Touches outside the bubble pass through without stealing keyboard focus, and shake events are observed on the host window without taking first responder.
+
+**Android (Views, Flutter, React Native):**
+
+```kotlin
+FeedbackDuck.attachOverlay(activity)
+// Later, to remove the overlay:
+FeedbackDuck.detachOverlay(activity)
+```
+
+The overlay attaches to the activity decor view and works with `ComponentActivity`, `ReactActivity`, `FlutterFragmentActivity`, `FlutterActivity`, and plain `Activity`. Both calls are safe from any thread. Touches outside the bubble pass through and shake follows the activity lifecycle.
 
 ## Customize
 

@@ -1,0 +1,11 @@
+/.*
+**/tsconfig.json
+**/*.tsbuildinfo
+**/jest.config.*
+**/__mocks__/
+**/__tests__/
+*.tgz
+/android/build/
+/android/.gradle/
+/example/
+/node_modules/

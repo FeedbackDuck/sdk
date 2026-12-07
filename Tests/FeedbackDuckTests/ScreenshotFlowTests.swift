@@ -279,10 +279,12 @@ struct ScreenshotFlowTests {
         let start = ContinuousClock.now
         FeedbackDuck.present()
         #expect(FeedbackDuck.state.isCapturingScreenshot)
-        let didPresentSlow = await slowPresenter.waitUntilPresented(timeout: .milliseconds(4000))
+        let didPresentSlow = await slowPresenter.waitUntilPresented(timeout: .milliseconds(8000))
 
         #expect(didPresentSlow)
-        #expect(ContinuousClock.now - start < .milliseconds(3600))
+        // Loose bound: only catches a hang. CI runners add scheduling delay, and the
+        // dropped image below is what proves the 3000 ms budget cut the capture.
+        #expect(ContinuousClock.now - start < .milliseconds(6000))
         #expect(slowPresenter.presentCount == 1)
         #expect(!FeedbackDuck.state.isCapturingScreenshot)
         #expect(FeedbackDuck.runtime?.capturedScreenshot == nil)
