@@ -9,6 +9,15 @@ All notable changes to the Feedback Duck SDK.
 - Host-less overlay attach API for Flutter, React Native, UIKit, and Android Views (`FeedbackDuck.attachOverlay()` / `detachOverlay()` on iOS, `FeedbackDuck.attachOverlay(activity)` / `detachOverlay(activity)` on Android).
 - Passthrough overlay window on iOS (`canBecomeKey == false`, `.normal + 1`) with scene activation handling and host-window shake detection.
 - Passthrough `ComposeView` decor-view overlay on Android with fallback `ViewTreeLifecycleOwner` and `ViewTreeSavedStateRegistryOwner` support for plain `Activity` and `FlutterActivity`.
+- Flutter plugin `feedback_duck` 3.1.0 in `flutter/`, installed from Git (`path: flutter`, `ref: v3.1.0`). See `flutter/CHANGELOG.md`.
+- React Native / Expo module `@feedback-duck/react-native` 3.1.0 in `react-native/`, installed from the GitHub release tarball. See `react-native/CHANGELOG.md`.
+- GitHub Actions: `verify.yml` (Linux gate, then macOS) and `device-smoke.yml` (Flutter and React Native example apps on an Android emulator and an iOS simulator, one Maestro flow each).
+
+### Changed
+
+- iOS resources resolve through `FeedbackDuckBundle` for SwiftPM and the CocoaPods `FeedbackDuckResources` bundle.
+- Android `attachOverlay` runs on the main thread and skips an activity that finished before that turn.
+- `scripts/verify-flutter.sh` and `scripts/verify-react-native.sh` accept `SKIP_ANDROID_BUILD` and `SKIP_IOS_BUILD`. `scripts/sync-flutter.sh --check` exits non-zero on drift.
 
 ## 3.0.0 - 2026-12-06
 
