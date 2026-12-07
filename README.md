@@ -2,7 +2,7 @@
 
 In-app feedback for iOS and Android. Each report becomes a GitHub issue
 through the Feedback Duck Worker. No third-party runtime dependency.
-No analytics. Text only, with an optional screenshot.
+No analytics. Text, optional screenshot, and optional voice note.
 
 - API contract: `docs/API.md`
 - Wire contract and shared test vectors: `contract/`
@@ -81,6 +81,31 @@ Consumer requirements (from the SDK build files):
 
 Maven Central coordinates come later.
 
+### React Native and Expo
+
+Install `@feedback-duck/react-native` from the release tarball (Expo SDK 58 / React Native 0.88, dev build required):
+
+```bash
+npx expo install https://github.com/FeedbackDuck/sdk/releases/download/v3.1.0/feedback-duck-react-native-3.1.0.tgz
+```
+
+Read [react-native/README.md](react-native/README.md) for plugin setup, bare React Native steps, and usage.
+
+### Flutter
+
+Add `feedback_duck` from Git in `pubspec.yaml`:
+
+```yaml
+dependencies:
+  feedback_duck:
+    git:
+      url: https://github.com/FeedbackDuck/sdk
+      path: flutter
+      ref: v3.1.0
+```
+
+Read `flutter/README.md` for iOS 17, Android minSdk 26, and permission setup.
+
 ## Migrating from a vendored copy
 
 The Gradle module is now `:sdk`. It was `:feedbackduck`.
@@ -134,6 +159,30 @@ FeedbackDuckHost {
     AppContent()
 }
 ```
+
+### Host-less attach (Flutter, React Native, UIKit, Views)
+
+Use the overlay attach API when your app has no SwiftUI root or Compose root.
+
+**iOS (UIKit, Flutter, React Native):**
+
+```swift
+FeedbackDuck.attachOverlay()
+// Later, to remove the overlay:
+FeedbackDuck.detachOverlay()
+```
+
+The overlay attaches at `.normal + 1` on the foreground-active key window scene and waits if called before activation. Touches outside the bubble pass through without stealing keyboard focus, and shake events are observed on the host window without taking first responder.
+
+**Android (Views, Flutter, React Native):**
+
+```kotlin
+FeedbackDuck.attachOverlay(activity)
+// Later, to remove the overlay:
+FeedbackDuck.detachOverlay(activity)
+```
+
+The overlay attaches to the activity decor view and works with `ComponentActivity`, `ReactActivity`, `FlutterFragmentActivity`, `FlutterActivity`, and plain `Activity`. Both calls are safe from any thread. Touches outside the bubble pass through and shake follows the activity lifecycle.
 
 ## Customize
 
@@ -241,7 +290,7 @@ Read every key in `docs/API.md`.
 ### Public repositories
 
 Set `publicRepo` with the `owner/name` slug. The SDK shows a public warning.
-The email field hides. The preview shows a "Post with my GitHub account" link
+The email field, screenshot row, and voice mic hide. The preview shows a "Post with my GitHub account" link
 with the title, message, and a diagnostics table filled in. The link is
 trimmed so the URL stays under 8000 bytes. The thanks page shows
 "View on GitHub" when the Worker returns an `issueUrl`.
@@ -260,10 +309,15 @@ The screenshot field is on by default. When it is not off, add **Photos**
 (optional, user-initiated) to your App Store privacy form and your Play Data
 safety form.
 
-When `fields.voice` is `optional`, add `NSMicrophoneUsageDescription` and
-`NSSpeechRecognitionUsageDescription` to iOS `Info.plist`, and declare
-`android.permission.RECORD_AUDIO` in your Android app manifest. Add Apple
-**Audio Data** and Google Play **Voice or sound recordings** (optional,
+When `fields.voice` is `optional` on a private repo, iOS 26+ (`SpeechAnalyzer`)
+and Android 13+ (on-device `SpeechRecognizer`) stream live text into the message
+field. Older systems record audio only with no transcript. Audio leaves the
+device only when the user turns on the attach toggle.
+
+Add `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` to
+iOS `Info.plist`, and declare `android.permission.RECORD_AUDIO` in your Android
+app manifest (on Android, missing `RECORD_AUDIO` hides the mic button). Add
+Apple **Audio Data** and Google Play **Voice or sound recordings** (optional,
 user-initiated, app functionality, not linked, no tracking). On-device
 transcription alone adds no store privacy label.
 

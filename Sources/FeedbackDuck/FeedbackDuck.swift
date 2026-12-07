@@ -9,6 +9,7 @@ public enum FeedbackDuck {
     public static let state = FeedbackDuckState()
 
     static var runtime: FeedbackDuckRuntime?
+    static let overlayCoordinator = FeedbackDuckOverlayCoordinator()
 
     /// Configures the SDK once at launch and runs a single background auto-retry if needed.
     public static func configure(_ config: FeedbackDuckConfig) {
@@ -33,7 +34,11 @@ public enum FeedbackDuck {
     /// Presents the UI for a user trigger. Bubble and shake play the open quack.
     static func present(trigger: FeedbackDuckOpenTrigger) {
         guard let runtime else {
-            assertionFailure("FeedbackDuck.present() called before FeedbackDuck.configure(_:).")
+            if trigger == .programmatic {
+                assertionFailure("FeedbackDuck.present() called before FeedbackDuck.configure(_:).")
+            } else {
+                NSLog("FeedbackDuck: present ignored before configure(_:).")
+            }
             return
         }
         runtime.present(trigger: trigger)
@@ -57,6 +62,20 @@ public enum FeedbackDuck {
         runtime.setShakeEnabled(enabled)
     }
 
+    /// Installs the floating bubble and shake trigger as a passthrough overlay on the active window scene.
+    public static func attachOverlay() {
+        overlayCoordinator.attach()
+    }
+
+    /// Removes the overlay window and shake trigger installed by `attachOverlay()`.
+    public static func detachOverlay() {
+        overlayCoordinator.detach()
+    }
+
+    static func syncOverlayState() {
+        overlayCoordinator.syncState()
+    }
+
     // swiftlint:disable:next function_parameter_count
     static func configure(
         _ config: FeedbackDuckConfig,
@@ -70,33 +89,36 @@ public enum FeedbackDuck {
         soundPlayer: (any FeedbackDuckSoundPlaying)? = nil
     ) {
         guard FeedbackDuckConfig.isValidEndpoint(config.endpoint) else {
-            let message = "FeedbackDuckConfig.endpoint must be an https URL with a host."
-            NSLog("FeedbackDuck: %@", message)
+            NSLog("FeedbackDuck: %@", "FeedbackDuckConfig.endpoint must be an https URL with a host.")
             runtime?.cancelStartupTask()
             runtime = nil
+            state.isPresented = false
+            state.isCapturingScreenshot = false
+            state.bubbleEnabled = false
+            state.shakeEnabled = false
+            state.configVersion &+= 1
+            syncOverlayState()
             return
         }
         runtime?.cancelStartupTask()
         state.isPresented = false
         state.isCapturingScreenshot = false
-        let preferences = FeedbackDuckPreferences(defaults: defaults)
-        let client = FeedbackDuckClient(transport: transport, endpoint: config.endpoint)
-        let resolvedPresenter = presenter ?? UIKitFeedbackDuckPresenter()
-        let resolvedCapturer = screenshotCapturer ?? UIKitScreenshotCapturer()
+        state.configVersion &+= 1
         let newRuntime = FeedbackDuckRuntime(
             config: config,
             state: state,
             store: store,
-            client: client,
-            preferences: preferences,
+            client: FeedbackDuckClient(transport: transport, endpoint: config.endpoint),
+            preferences: FeedbackDuckPreferences(defaults: defaults),
             diagnostics: diagnostics,
             betaCheck: betaCheck,
-            presenter: resolvedPresenter,
-            screenshotCapturer: resolvedCapturer,
+            presenter: presenter ?? UIKitFeedbackDuckPresenter(),
+            screenshotCapturer: screenshotCapturer ?? UIKitScreenshotCapturer(),
             soundPlayer: soundPlayer ?? FeedbackDuckSoundPlayer()
         )
         runtime = newRuntime
         newRuntime.start()
+        syncOverlayState()
     }
 }
 
@@ -192,11 +214,13 @@ final class FeedbackDuckRuntime {
         }
 
         state.isCapturingScreenshot = true
+        FeedbackDuck.syncOverlayState()
         presentationTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let cgImage = await captureAfterHidingBubble()
             guard generation == presentationGeneration else { return }
             state.isCapturingScreenshot = false
+            FeedbackDuck.syncOverlayState()
             presentationTask = nil
             guard !Task.isCancelled, !state.isPresented else {
                 isPresenting = false
@@ -217,10 +241,12 @@ final class FeedbackDuckRuntime {
         isPresenting = false
         state.isCapturingScreenshot = false
         capturedScreenshot = nil
+        FeedbackDuck.syncOverlayState()
         presenter.dismiss { [weak self] in
             self?.isPresenting = false
             self?.state.isPresented = false
             self?.capturedScreenshot = nil
+            FeedbackDuck.syncOverlayState()
         }
     }
 
@@ -250,6 +276,7 @@ final class FeedbackDuckRuntime {
                 guard let self, presentationGeneration == generation else { return }
                 isPresenting = false
                 state.isPresented = true
+                FeedbackDuck.syncOverlayState()
             },
             onDismissed: { [weak self] in
                 guard let self, presentationGeneration == generation else { return }
@@ -257,6 +284,7 @@ final class FeedbackDuckRuntime {
                 isPresenting = false
                 state.isPresented = false
                 capturedScreenshot = nil
+                FeedbackDuck.syncOverlayState()
             }
         )
         if !didStart, presentationGeneration == generation {
@@ -301,19 +329,23 @@ final class FeedbackDuckRuntime {
     func setBubbleEnabled(_ enabled: Bool) {
         guard config.bubble != .off else {
             state.bubbleEnabled = false
+            FeedbackDuck.syncOverlayState()
             return
         }
         preferences.setBubbleUserChoice(enabled)
         state.bubbleEnabled = enabled
+        FeedbackDuck.syncOverlayState()
     }
 
     func setShakeEnabled(_ enabled: Bool) {
         guard config.shake != .off else {
             state.shakeEnabled = false
+            FeedbackDuck.syncOverlayState()
             return
         }
         preferences.setShakeUserChoice(enabled)
         state.shakeEnabled = enabled
+        FeedbackDuck.syncOverlayState()
     }
 
     func refreshWaitingDraftFlag() async {
@@ -332,6 +364,7 @@ final class FeedbackDuckRuntime {
             userChoice: preferences.shakeUserChoice(),
             isBeta: isBeta
         )
+        FeedbackDuck.syncOverlayState()
     }
 
     private func runStartup() async {

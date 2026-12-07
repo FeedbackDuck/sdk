@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["FeedbackDuckModule"]
+  },
+  "android": {
+    "modules": ["com.eslamx.feedbackduck.reactnative.FeedbackDuckModule"]
+  }
+}

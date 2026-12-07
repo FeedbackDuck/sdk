@@ -124,9 +124,10 @@ final class UIKitFeedbackDuckPresenter: NSObject, FeedbackDuckPresenting, UIAdap
             + windowScenes.filter { $0.activationState == .foregroundInactive }
 
         for scene in ordered {
-            let keyWindow = scene.keyWindow
-                ?? scene.windows.first(where: \.isKeyWindow)
-                ?? scene.windows.first(where: { !$0.isHidden })
+            let appWindows = scene.windows.filter { !($0 is FeedbackDuckOverlayWindow) }
+            let keyWindow = scene.keyWindow.flatMap { $0 is FeedbackDuckOverlayWindow ? nil : $0 }
+                ?? appWindows.first(where: \.isKeyWindow)
+                ?? appWindows.first(where: { !$0.isHidden })
             if let root = keyWindow?.rootViewController {
                 return topMostViewController(from: root)
             }

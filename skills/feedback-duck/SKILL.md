@@ -48,7 +48,7 @@ Search the code for `import FeedbackDuck`, `FeedbackDuck.configure`, `.feedbackD
 
 ### Worker endpoint
 
-Ask the user: "Do you already have a deployed Feedback Duck Worker? If yes, send the base URL (https://<your-domain>) and the appId for this app."
+Ask the user: "Do you already have a deployed Feedback Duck Worker? If yes, send the base Worker URL (https://<your-domain>) and the appId for this app."
 
 - **Yes:** check that the appId is in that Worker's `apps.json` (ask the user). Then skip Part A. Go to Part B or Part C.
 - **No:** do Part A first.
@@ -59,7 +59,8 @@ Ask the user: "Do you already have a deployed Feedback Duck Worker? If yes, send
 - **Never read or print secrets.** Do not open, print, or copy `.env`, `.dev.vars`, the `.pem` key file, or any token. Pipe the key file straight into `wrangler secret put`.
 - **Never commit secrets.** Do not commit `.env`, `.dev.vars`, or any `.pem` file.
 - **Keep the Worker fork private.** `apps.json` lists the user's repositories.
-- **The endpoint is required.** The SDK has no default endpoint. It must be an `https` URL with a host, no user info, and no whitespace. A bad endpoint disables the SDK and logs one error.
+- **The endpoint is required.** Pass the base Worker URL (`https://<your-domain>`), not a full path. The SDK posts to `<endpoint>/v2/feedback`. It must be an `https` URL with a host, no user info, and no whitespace. A bad endpoint disables the SDK and logs one error.
+- **Public repositories.** Set `publicRepo` with an `owner/name` slug. The SDK hides email, screenshot, and voice on the device and shows the public warning.
 - **Ask before each human step.** When a step says "STOP and ask the user", stop, tell the user exactly what to do, and wait for "done".
 
 ## Part A: Self-host the Worker
@@ -136,12 +137,12 @@ Run `cp apps.example.json apps.json`. Then add one entry for each app:
 
 ### A5. Set the custom domain
 
-Ask the user for the domain. Add the route and set `SCREENSHOT_BASE_URL` in `wrangler.jsonc`:
+Ask the user for the domain. Add the route and set `MEDIA_BASE_URL` (origin only) in `wrangler.jsonc`:
 
 ```jsonc
 {
   "vars": {
-    "SCREENSHOT_BASE_URL": "https://feedback.example.com/v1/s/"
+    "MEDIA_BASE_URL": "https://feedback.example.com"
   },
   "routes": [
     { "pattern": "feedback.example.com", "custom_domain": true }
@@ -153,11 +154,12 @@ Keep `workers_dev` and `preview_urls` false.
 
 ### A6. Create the R2 bucket
 
-The Deploy to Cloudflare button creates the bucket. For a manual clone, create it and add the 180-day expiry rule. Check the flags with `bunx wrangler r2 bucket lifecycle add --help` first.
+The Deploy to Cloudflare button creates the bucket. For a manual clone, create it and add the 180-day expiry rule for `shots/` and `voice/` (or the whole bucket). Check the flags with `bunx wrangler r2 bucket lifecycle add --help` first.
 
 ```bash
 bunx wrangler r2 bucket create feedback-duck-screenshots
 bunx wrangler r2 bucket lifecycle add feedback-duck-screenshots expire-shots shots/ --expire-days 180
+bunx wrangler r2 bucket lifecycle add feedback-duck-screenshots expire-voice voice/ --expire-days 180
 ```
 
 ### A7. Set secrets, verify, and deploy
@@ -177,7 +179,7 @@ STOP and ask the user: confirm that the key is in the password manager. Then del
 ### A8. Smoke test
 
 ```bash
-ENDPOINT=https://<your-domain> APP_ID=<app-id> ./scripts/smoke.sh
+ENDPOINT=https://<your-domain>/v2/feedback APP_ID=<app-id> ./scripts/smoke.sh
 ```
 
 Expect `status: 201` and `smoke passed`. A new issue appears in the target repository.
@@ -216,24 +218,34 @@ targets:
 Call `FeedbackDuck.configure` once at launch, for example in the `App` initializer. Add `.feedbackDuck()` to the root view. The modifier installs the floating bubble, the shake trigger, and the presenter.
 
 ```swift
-// Package URL: https://github.com/FeedbackDuck/sdk (3.0.0)
+// SwiftPM: https://github.com/FeedbackDuck/sdk (v3.0.0)
 import FeedbackDuck
-
-let endpoint = URL(
-  string: "https://feedback.example.com"
-)!
 
 let config = FeedbackDuckConfig(
   appId: "my-app-ios",
   appName: "My App",
-  endpoint: endpoint
+  endpoint: URL(string: "https://feedback.example.com")!,
+  publicRepo: FeedbackDuckPublicRepo(slug: "my-org/my-app"),
+  fields: FeedbackDuckFields(
+    title: .required,
+    email: .off,
+    screenshot: .off,
+    markup: false,
+    voice: .off
+  ),
+  types: [
+    FeedbackDuckTypeOption(kind: .bug, label: "Problem", icon: "exclamationmark.triangle"),
+    FeedbackDuckTypeOption(kind: .idea, label: "Request"),
+  ],
+  sounds: FeedbackDuckSounds(enabled: true, open: .bundled, sent: .bundled),
+  strings: ["feedback.row.title": "Send a note to {app}"]
 )
 FeedbackDuck.configure(config)
 
 ContentView().feedbackDuck()
 ```
 
-Optional: add a "Send feedback" row in Settings that calls `FeedbackDuck.present()`.
+Optional: add a "Send feedback" row in Settings that calls `FeedbackDuck.present()`. If you set `fields.voice` to `.optional` on a private repo, add `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` to `Info.plist`.
 
 ## Part C: Android SDK
 
@@ -273,6 +285,24 @@ val config = FeedbackDuckConfig(
   appId = "my-app-android",
   appName = "My App",
   endpoint = "https://feedback.example.com",
+  publicRepo = FeedbackDuckPublicRepo("my-org/my-app"),
+  fields = FeedbackDuckFields(
+    title = FeedbackDuckFieldMode.Required,
+    email = FeedbackDuckFieldMode.Off,
+    screenshot = FeedbackDuckFieldMode.Off,
+    markup = false,
+    voice = FeedbackDuckVoiceMode.Off,
+  ),
+  types = listOf(
+    FeedbackDuckTypeOption(FeedbackDuckTypeKind.Bug, label = "Problem", icon = Icons.Default.Warning),
+    FeedbackDuckTypeOption(FeedbackDuckTypeKind.Idea, label = "Request"),
+  ),
+  sounds = FeedbackDuckSounds(
+    enabled = true,
+    open = FeedbackDuckSoundSource.Bundled,
+    sent = FeedbackDuckSoundSource.Bundled,
+  ),
+  strings = mapOf("feedback.row.title" to "Send a note to {app}"),
 )
 FeedbackDuck.configure(context, config)
 
@@ -281,61 +311,27 @@ FeedbackDuckHost { AppContent() }
 
 Call `enableEdgeToEdge()` in the host Activity `onCreate` before `setContent`. The floating bubble needs it to track the keyboard.
 
-Optional: add a "Send feedback" row in Settings that calls `FeedbackDuck.present(context)`.
-
-### Customize (optional)
-
-Set the groups that the app needs. The wire contract does not change.
-
-```swift
-let config = FeedbackDuckConfig(
-  appId: "my-app-ios",
-  appName: "My App",
-  endpoint: endpoint,
-  publicRepo: FeedbackDuckPublicRepo(slug: "my-org/my-app"),
-  fields: FeedbackDuckFields(title: .required, email: .off),
-  types: [
-    FeedbackDuckTypeOption(kind: .bug, label: "Problem"),
-    FeedbackDuckTypeOption(kind: .idea, label: "Request"),
-  ],
-  sounds: FeedbackDuckSounds(enabled: true),
-  strings: ["feedback.row.title": "Send a note to {app}"]
-)
-```
-
-```kotlin
-val config = FeedbackDuckConfig(
-  appId = "my-app-android",
-  appName = "My App",
-  endpoint = "https://feedback.example.com",
-  publicRepo = FeedbackDuckPublicRepo("my-org/my-app"),
-  fields = FeedbackDuckFields(title = FeedbackDuckFieldMode.Required, email = FeedbackDuckFieldMode.Off),
-  types = listOf(
-    FeedbackDuckTypeOption(FeedbackDuckTypeKind.Bug, label = "Problem"),
-    FeedbackDuckTypeOption(FeedbackDuckTypeKind.Idea, label = "Request"),
-  ),
-  sounds = FeedbackDuckSounds(enabled = true),
-  strings = mapOf("feedback.row.title" to "Send a note to {app}"),
-)
-```
+Optional: add a "Send feedback" row in Settings that calls `FeedbackDuck.present(context)`. If you set `fields.voice` to `FeedbackDuckVoiceMode.Optional` on a private repo, declare `android.permission.RECORD_AUDIO` in `AndroidManifest.xml`.
 
 ### SDK options
+
+The config uses grouped options: `fields`, `types`, `sounds`, `strings`, and `publicRepo`. There are no flat flags. Read every string key in https://github.com/FeedbackDuck/sdk/blob/v3.0.0/docs/API.md.
 
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `appId` | String | `required` | Allowlist key in apps.json. Matches ^[a-z0-9-]+$ up to 64 characters. |
 | `appName` | String | `required` | Host app label displayed in form copy and retry messages. |
-| `endpoint` | URL / String | `required` | Your base Worker URL. Must use https with a host, no user info, and no whitespace. Posts go to `/v2/feedback`. |
-| `publicRepo` | FeedbackDuckPublicRepo? | `nil` | `{ slug: "owner/name" }`. Public repos hide email, show the public warning, and allow the prefilled GitHub link. |
-| `fields` | FeedbackDuckFields | optional, markup on, voice off | Sets `title`, `email`, and `screenshot` to off, optional, or required, and `voice` to off or optional. `markup` toggles the screenshot editor. |
-| `types` | List of FeedbackDuckTypeOption | Bug, Idea, Other | Ordered type picker. Each entry sets kind, optional label, and optional icon. One type hides the picker. |
-| `sounds` | FeedbackDuckSounds | on, bundled | Open and sent quacks. Set a source to nil/null to disable one sound. |
-| `strings` | Map | empty | Overrides any SDK string key. Same keys on iOS and Android. |
+| `endpoint` | URL / String | `required` | Base Worker URL (for example https://feedback.example.com). SDK posts to /v2/feedback. Must use https with a host, no user info, and no whitespace. |
+| `publicRepo` | FeedbackDuckPublicRepo? | `nil` | An owner/name slug for a public repository. Hides email, screenshot, and voice, shows the public warning, and offers the GitHub link. |
+| `fields` | FeedbackDuckFields | `.default` | Sets title, email, and screenshot to off, optional, or required. Sets markup (bool) and voice (off default, or optional). |
+| `types` | [FeedbackDuckTypeOption] / List | `Bug, Idea, Other` | Ordered picker list. Set kind, label, and icon. Wire values stay bug, idea, and other. |
+| `sounds` | FeedbackDuckSounds | `on, bundled` | Sets enabled, open, and sent. Quack A plays on a bubble tap or a shake only. Quack B plays after a send. The silent switch and ringer mode apply. |
+| `strings` | Map | `empty` | Override map for any dotted key. Lookup: app map, app resource, then SDK default. |
 | `bubble` | FeedbackDuckTrigger | `.beta` | Controls the floating button trigger: off, beta (ON in TestFlight/debug), or on. |
 | `shake` | FeedbackDuckTrigger | `.beta` | Controls the shake trigger: off, beta, or on. |
 | `bubbleBottomInset` | CGFloat / Dp | `100` | Keeps the snapped floating bubble above bottom host app controls. |
 | `branding` | Bool | `true` | Controls only the 'Sent with Feedback Duck' footer line inside the form. |
-| `previewPlacement` | FeedbackDuckPreviewPlacement | `.inline` | `inline`: Preview button at the end of the form, scrolls with it. `topBar`: Preview in the top bar, always visible while typing. |
+| `previewPlacement` | FeedbackDuckPreviewPlacement | `.inline` | Puts the Preview button at the end of the form (inline) or in the top bar, opposite Close (topBar). Nothing stays above the keyboard. |
 | `theme` | FeedbackDuckTheme | `.default` | Custom light and dark color tokens, card radii, and font overrides. |
 
 ## Verify
@@ -349,9 +345,9 @@ val config = FeedbackDuckConfig(
 
 Tell the user to do these steps. You cannot do them.
 
-- When `fields.screenshot` is `optional` or `required` (the default), add **Photos** (optional, user-initiated) to the App Store privacy form and to the Google Play Data safety form.
-- When `fields.voice` is `optional`, add `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` to iOS `Info.plist`, and add `android.permission.RECORD_AUDIO` to Android `AndroidManifest.xml`. Also add Apple **Audio Data** and Google Play **Voice or sound recordings** (optional, user-initiated, app functionality, not linked, no tracking).
-- State on the app privacy page that Feedback Duck stores attached screenshots and voice notes in Cloudflare R2 for 180 days.
+- When `fields.screenshot` is not `off` (the default is `optional`), add **Photos** (optional, user-initiated) to the App Store privacy form and to the Google Play Data safety form.
+- When `fields.voice` is `optional` (the default is `off`) on a private repo, add Apple **Audio Data** and Google Play **Voice or sound recordings** (optional, user-initiated, app functionality, not linked, no tracking). On-device transcription alone adds no store privacy label.
+- State on the app privacy page that Feedback Duck stores attached screenshots and voice notes in Cloudflare R2 for 180 days (private repos only, when the user turns on the attach toggle).
 
 ## Fallback links
 

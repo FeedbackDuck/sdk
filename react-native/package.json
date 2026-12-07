@@ -1,0 +1,72 @@
+{
+  "name": "@feedback-duck/react-native",
+  "version": "3.1.0",
+  "description": "In-app feedback for React Native and Expo apps using the native Feedback Duck SDK UI",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src",
+    "!src/__tests__",
+    "!src/__mocks__",
+    "ios",
+    "android",
+    "!android/build",
+    "!android/.gradle",
+    "plugin/build",
+    "plugin/src",
+    "plugin/tsconfig.json",
+    "app.plugin.js",
+    "expo-module.config.json",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc && tsc -p plugin/tsconfig.json",
+    "build:plugin": "tsc -p plugin/tsconfig.json",
+    "clean": "rm -rf build plugin/build plugin/tsconfig.tsbuildinfo",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p plugin/tsconfig.json",
+    "lint": "biome check src plugin",
+    "test": "jest",
+    "prepare": "npm run clean && npm run build"
+  },
+  "keywords": [
+    "react-native",
+    "expo",
+    "feedback",
+    "bug-report",
+    "feedback-duck"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/FeedbackDuck/sdk.git",
+    "directory": "react-native"
+  },
+  "bugs": {
+    "url": "https://github.com/FeedbackDuck/sdk/issues"
+  },
+  "homepage": "https://feedbackduck.eslamx.com",
+  "author": "Eslam Hamouda <eslam@eslamx.com> (https://github.com/FeedbackDuck)",
+  "license": "MIT",
+  "dependencies": {},
+  "devDependencies": {
+    "@babel/core": "^7.26.0",
+    "@biomejs/biome": "^2.6.0",
+    "@react-native/jest-preset": "0.88.1",
+    "@types/jest": "^30.0.0",
+    "@types/react": "~19.3.0",
+    "babel-preset-expo": "~58.0.28",
+    "expo": "^58.0.21",
+    "jest": "^30.0.0",
+    "jest-expo": "~58.0.13",
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "typescript": "~6.0.3"
+  },
+  "peerDependencies": {
+    "expo": ">=58.0.0",
+    "react": "*",
+    "react-native": ">=0.88.0"
+  }
+}

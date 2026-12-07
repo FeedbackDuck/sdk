@@ -1,18 +1,53 @@
 import SwiftUI
 import UIKit
 
+/// Shared 1.5 s debounce guard for UIKit shake triggers.
+@MainActor
+final class FeedbackDuckShakeDebouncer {
+    static let minimumInterval: TimeInterval = 1.5
+    private var lastShakeTime: Date = .distantPast
+
+    func shouldTrigger(now: Date = Date()) -> Bool {
+        guard now.timeIntervalSince(lastShakeTime) >= Self.minimumInterval else { return false }
+        lastShakeTime = now
+        return true
+    }
+
+    func reset() {
+        lastShakeTime = .distantPast
+    }
+}
+
 /// Swizzle-free shake detector installed as a hidden zero-size view controller.
 @MainActor
 final class ShakeDetectorViewController: UIViewController {
     var onShake: (@MainActor () -> Void)?
     var isActive = false
-    private var lastShakeTime: Date = .distantPast
+    private let debouncer: FeedbackDuckShakeDebouncer
     private var isKeyboardVisible = false
     private var keyboardShowObserver: NSObjectProtocol?
     private var keyboardHideObserver: NSObjectProtocol?
 
+    init(debouncer: FeedbackDuckShakeDebouncer = FeedbackDuckShakeDebouncer()) {
+        self.debouncer = debouncer
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
     override var canBecomeFirstResponder: Bool {
         isActive && !isKeyboardVisible
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        view.accessibilityElementsHidden = true
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -35,10 +70,7 @@ final class ShakeDetectorViewController: UIViewController {
 
     override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
         super.motionEnded(motion, with: event)
-        guard isActive, motion == .motionShake else { return }
-        let now = Date()
-        guard now.timeIntervalSince(lastShakeTime) >= 1.5 else { return }
-        lastShakeTime = now
+        guard isActive, !isKeyboardVisible, motion == .motionShake, debouncer.shouldTrigger() else { return }
         onShake?()
     }
 
