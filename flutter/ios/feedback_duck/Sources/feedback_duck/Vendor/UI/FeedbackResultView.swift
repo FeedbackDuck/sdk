@@ -76,7 +76,7 @@ struct FeedbackResultView: View {
             "checkmark"
         case .retry:
             "clock"
-        case .rejected, .tooLarge, .disabled, .unexpected:
+        case .rejected, .tooLarge, .disabled, .mediaUnavailable, .unexpected:
             "exclamationmark.circle"
         }
     }

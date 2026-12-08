@@ -84,6 +84,8 @@ struct FeedbackDuckStrings: Sendable {
             string(for: "feedback.form.error.screenshot_invalid")
         case .audioTooLarge, .audioTooLong, .audioInvalid:
             string(for: "feedback.form.error.audio_invalid")
+        case .videoTooLarge, .videoInvalid:
+            string(for: "feedback.form.error.video_invalid")
         case .appIdInvalid, .diagnosticsTooLong:
             string(for: "feedback.status.unexpected.body")
         }
@@ -120,6 +122,7 @@ struct FeedbackDuckStrings: Sendable {
         "feedback.form.error.email_invalid": "Check the email address.",
         "feedback.form.error.screenshot_invalid": "Remove the screenshot and try again.",
         "feedback.form.error.audio_invalid": "Remove the voice note and try again.",
+        "feedback.form.error.video_invalid": "Remove the video and try again.",
         "feedback.form.error.required": "This field is required.",
         "feedback.form.error.too_large": "Your note is too long. Make it shorter.",
         "feedback.form.title_required": "Title",
@@ -172,6 +175,9 @@ struct FeedbackDuckStrings: Sendable {
         "feedback.status.tooLarge.body": "Your note is too long. Make it shorter and try again.",
         "feedback.status.disabled.title": "Not sent",
         "feedback.status.disabled.body": "Feedback is turned off for this version of {app}.",
+        "feedback.status.mediaUnavailable.title": "Not sent",
+        "feedback.status.mediaUnavailable.body":
+            "This app can't receive attachments right now. Remove them and send again.",
         "feedback.status.unexpected.title": "Not sent",
         "feedback.status.unexpected.body": "Something went wrong. Try again later.",
         "feedback.status.edit": "Edit",

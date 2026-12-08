@@ -59,6 +59,7 @@
     <string name="feedback_status_disabled_body">Feedback is turned off for this version of %1$s.</string>
     <string name="feedback_status_unexpected_title">Not sent</string>
     <string name="feedback_status_unexpected_body">Something went wrong. Try again later.</string>
+    <string name="feedback_status_media_unavailable_body">This app can\'t receive attachments right now. Remove them and send again.</string>
     <string name="feedback_status_edit">Edit</string>
     <string name="feedback_result_view_on_github">View on GitHub</string>
     <string name="feedback_issue_field">Field</string>

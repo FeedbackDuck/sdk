@@ -14,6 +14,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.PixelCopy
+import android.view.SurfaceView
 import android.view.Window
 import android.view.WindowManager
 import androidx.core.graphics.createBitmap
@@ -39,10 +40,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-
-internal fun interface WindowPixelCopyRequester {
-    fun request(window: Window, destBitmap: Bitmap, handler: Handler, onResult: (Int) -> Unit)
-}
 
 /** How the form was asked to open. Only a user action plays the open quack. */
 internal enum class FeedbackDuckOpenTrigger {
@@ -85,8 +82,24 @@ object FeedbackDuck {
     private val hostBubbleVisible = AtomicBoolean(false)
     private val openSoundPending = AtomicBoolean(false)
 
-    private val defaultPixelCopyRequester = WindowPixelCopyRequester { window, destBitmap, handler, onResult ->
-        PixelCopy.request(window, destBitmap, { copyResult -> onResult(copyResult) }, handler)
+    private val defaultPixelCopyRequester = object : SurfacePixelCopyRequester {
+        override fun requestWindow(
+            window: Window,
+            destBitmap: Bitmap,
+            handler: Handler,
+            onResult: (Int) -> Unit,
+        ) {
+            PixelCopy.request(window, destBitmap, { copyResult -> onResult(copyResult) }, handler)
+        }
+
+        override fun requestSurface(
+            surfaceView: SurfaceView,
+            destBitmap: Bitmap,
+            handler: Handler,
+            onResult: (Int) -> Unit,
+        ) {
+            PixelCopy.request(surfaceView, destBitmap, { copyResult -> onResult(copyResult) }, handler)
+        }
     }
 
     private val defaultFrameWaiter = CaptureFrameWaiter { signal, onReady ->
@@ -98,7 +111,10 @@ object FeedbackDuck {
     }
 
     @Volatile
-    internal var pixelCopyRequester: WindowPixelCopyRequester = defaultPixelCopyRequester
+    internal var pixelCopyRequester: SurfacePixelCopyRequester = defaultPixelCopyRequester
+
+    @Volatile
+    internal var surfaceLayerProvider: SurfaceLayerProvider = DefaultSurfaceLayerProvider
 
     @Volatile
     internal var captureFrameWaiter: CaptureFrameWaiter = defaultFrameWaiter
@@ -795,8 +811,13 @@ object FeedbackDuck {
             return
         }
 
+        val (destWidth, destHeight) = ScreenshotBitmapCodec.scaledSize(
+            width = decor.width,
+            height = decor.height,
+            maxLongSide = FeedbackLimits.CAPTURE_MAX_LONG_SIDE,
+        )
         val rawBitmap = try {
-            createBitmap(decor.width, decor.height)
+            createBitmap(destWidth, destHeight)
         } catch (_: IllegalArgumentException) {
             onFinished(null)
             return
@@ -808,7 +829,16 @@ object FeedbackDuck {
         }
 
         try {
-            pixelCopyRequester.request(window, rawBitmap, mainHandler) { copyResult ->
+            FeedbackDuckSurfaceCompositor.capture(
+                window = window,
+                decorView = decor,
+                dest = rawBitmap,
+                handler = mainHandler,
+                requester = pixelCopyRequester,
+                layerProvider = surfaceLayerProvider,
+                buffers = null,
+                isCancelled = isCaptureDead,
+            ) { copyResult ->
                 if (copyResult != PixelCopy.SUCCESS || isCaptureDead()) {
                     if (!rawBitmap.isRecycled) {
                         rawBitmap.recycle()
@@ -818,7 +848,7 @@ object FeedbackDuck {
                     } else {
                         onHardCapDisposed()
                     }
-                    return@request
+                    return@capture
                 }
                 val handedOff = AtomicBoolean(false)
                 val scaledRef = AtomicReference<Bitmap?>(null)
@@ -1070,6 +1100,7 @@ object FeedbackDuck {
         _captureSignal.value = null
         _isCapturing.value = false
         pixelCopyRequester = defaultPixelCopyRequester
+        surfaceLayerProvider = DefaultSurfaceLayerProvider
         captureFrameWaiter = defaultFrameWaiter
         nanoClock = SystemClock::elapsedRealtimeNanos
         inFlightIds.clear()

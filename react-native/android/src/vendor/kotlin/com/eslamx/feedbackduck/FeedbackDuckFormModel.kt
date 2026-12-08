@@ -1325,6 +1325,8 @@ internal class FeedbackDuckFormModel(
                     state.copy(voiceError = FeedbackFormFieldError.AUDIO_TOO_LONG)
                 FeedbackProblem.AUDIO_INVALID ->
                     state.copy(voiceError = FeedbackFormFieldError.AUDIO_INVALID)
+                FeedbackProblem.VIDEO_TOO_LARGE -> state.copy(messageError = FeedbackFormFieldError.TOO_LARGE)
+                FeedbackProblem.VIDEO_INVALID -> state.copy(messageError = FeedbackFormFieldError.MESSAGE_INVALID)
                 FeedbackProblem.BAD_APP_ID -> state.copy(messageError = FeedbackFormFieldError.REJECTED)
             }
         }

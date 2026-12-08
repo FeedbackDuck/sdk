@@ -320,6 +320,17 @@
         }
       }
     },
+    "feedback.form.error.video_invalid" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove the video and try again."
+          }
+        }
+      }
+    },
     "feedback.form.lead" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -778,6 +789,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Feedback is turned off for this version of {app}."
+          }
+        }
+      }
+    },
+    "feedback.status.mediaUnavailable.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not sent"
+          }
+        }
+      }
+    },
+    "feedback.status.mediaUnavailable.body" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This app can't receive attachments right now. Remove them and send again."
           }
         }
       }
