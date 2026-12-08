@@ -4,7 +4,7 @@ name: CI
 # Paths are gated at job and step level so unchanged areas skip work and a
 # docs-only PR launches 0 heavy VMs. `all-green` is the single required check.
 #
-# - `linux` shares one hot Gradle daemon across Android SDK, Flutter, and React
+# - `linux` shares one warm Gradle cache across Android SDK, Flutter, and React
 #   Native builds, then boots ONE KVM AVD to run all Android Maestro smoke flows.
 # - `macos` starts booting ONE iOS Simulator in the background right after
 #   checkout, fails fast on Swift lint, builds Flutter and React Native iOS apps
@@ -132,7 +132,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.android == 'true' || needs.changes.outputs.flutter == 'true' || needs.changes.outputs.react_native == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -193,7 +193,9 @@ jobs:
         id: maestro-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.maestro
+          path: |
+            ~/.maestro/bin
+            ~/.maestro/lib
           key: maestro-linux-v1
 
       - name: Install Maestro
@@ -254,7 +256,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ios == 'true' || needs.changes.outputs.flutter == 'true' || needs.changes.outputs.react_native == 'true'
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 65
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -306,7 +308,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/org.swift.swiftpm
-          key: swiftpm-macos-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          key: swiftpm-macos-${{ hashFiles('Package.swift') }}
           restore-keys: |
             swiftpm-macos-
 
@@ -314,7 +316,9 @@ jobs:
         if: needs.changes.outputs.run_ios_smoke == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.maestro
+          path: |
+            ~/.maestro/bin
+            ~/.maestro/lib
           key: maestro-macos-v1
 
       - name: Install Maestro

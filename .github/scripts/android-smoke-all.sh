@@ -17,5 +17,6 @@ if [[ "${RUN_RN:-false}" == "true" ]]; then
 fi
 
 if [[ "$ran" -eq 0 ]]; then
-  echo "[android-smoke-all] No wrapper selected; nothing to run."
+  echo "[android-smoke-all] ERROR: no wrapper selected (RUN_FLUTTER=${RUN_FLUTTER:-false}, RUN_RN=${RUN_RN:-false})." >&2
+  exit 1
 fi

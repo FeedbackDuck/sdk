@@ -44,6 +44,12 @@ fi
 echo "[ios-smoke] App: $app"
 
 udid="${SIM_UDID:-}"
+if [ -n "$udid" ]; then
+  if ! xcrun simctl list devices available -j | python3 -c "import json,sys; u=sys.argv[1]; d=json.load(sys.stdin)['devices']; sys.exit(0 if any(dev.get('udid')==u and dev.get('isAvailable', True) for devs in d.values() for dev in devs) else 1)" "$udid"; then
+    echo "[ios-smoke] SIM_UDID=$udid is unavailable; falling back to dynamic selection" >&2
+    udid=""
+  fi
+fi
 if [ -z "$udid" ]; then
   udid="$(python3 - <<'PY'
 import json
