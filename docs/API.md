@@ -236,6 +236,7 @@ to underscores.
 | `feedback.form.voice.title` | Voice note |
 | `feedback.form.voice.delete` | Delete |
 | `feedback.form.error.audio_invalid` | Remove the voice note and try again. |
+| `feedback.form.error.video_invalid` | Remove the video and try again. |
 | `feedback.form.preview` | Preview |
 | `feedback.form.error.message_empty` | Write a few words first. |
 | `feedback.form.error.message_too_long` | Make it shorter. The limit is 5000 characters. |
@@ -279,6 +280,7 @@ Result pages (`feedback.status.<kind>.title` / `.body`):
 | `retry` | Not sent yet | Your note is saved on this phone. {app} tries again the next time you open it. | Send now |
 | `rejected` | Not sent | Something in your note was not accepted. Check it and try again. | Edit (back to form) |
 | `tooLarge` | Not sent | Your note is too long. Make it shorter and try again. | Edit |
+| `mediaUnavailable` | Not sent | This app can't receive attachments right now. Remove them and send again. | Edit |
 | `disabled` | Not sent | Feedback is turned off for this version of {app}. | Discard |
 | `unexpected` | Not sent | Something went wrong. Try again later. | Discard |
 
@@ -331,13 +333,13 @@ Visual spec approved for the screenshots feature. These rules win over earlier s
 ### 9.1 Config and wire
 - Config field `fields.screenshot: FeedbackDuckFieldMode`, default `optional`.
   `.off` or a public repo turns the feature off: no capture, no row.
-- Wire endpoint: `POST <endpoint>/v2/feedback` as `multipart/form-data`.
-- Part 1 `report`: JSON (`Content-Type: application/json`) with `"v": 2`, all text fields (without `screenshot`), and optional `"dictated": true`.
-- Part 2 `screenshot` (optional): raw JPEG binary (`Content-Type: image/jpeg`, filename `screenshot.jpg`). Send this part only when the user attached a screenshot on a private repo.
-- Part 3 `audio` (optional): raw AAC-LC `.m4a` binary (`Content-Type: audio/mp4`, filename `voice.m4a`). Send this part only when the user attached a voice note on a private repo.
-- Limits: decoded JPEG 1 to 460800 bytes, each side 1 to 2048 px. Audio 1 to 524288 bytes, duration 1 to 120 s (120000 ms), mono AAC-LC 24 kbps. The 16384-byte body rule applies to the `report` JSON part alone. A JPEG over 460800 bytes gives `screenshotTooLarge`. Audio over 524288 bytes gives `audioTooLarge`.
-- `message` may be empty only when the `audio` part is attached.
-- Request timeout: 30 s when `screenshot` or `audio` is attached, else 8 s.
+- Wire: `POST <endpoint>/v2/feedback` as `application/json` with `"v": 2` and all text fields. Media goes straight to R2 first:
+  `POST <endpoint>/v2/uploads` returns one presigned PUT URL per kind, the client PUTs the bytes to `<account>.r2.cloudflarestorage.com`, and the report then names the returned IDs in `"media"`. This needs Worker v4.0.0 or later. An older Worker has no `/v2/uploads` and answers `unexpected`.
+- `media` keys: `screenshot`, `audio`, `video`, one ID each. Media bytes never enter the Worker.
+- Limits: decoded JPEG 1 to 460800 bytes, each side 1 to 2048 px. Audio 1 to 524288 bytes, duration 1 to 120 s (120000 ms), mono AAC-LC 24 kbps. Video 1 to 4194304 bytes, duration 1 to 30 s (30000 ms). The 16384-byte body rule applies to the JSON body alone, never the media bytes. A JPEG over 460800 bytes gives `screenshotTooLarge`. Audio over 524288 bytes gives `audioTooLarge`. Video over 4194304 bytes gives `videoTooLarge`.
+- `message` may be empty only when the `audio` or `video` media ID is present.
+- Request timeout: 8 s for the JSON report. The uploads call uses 30 s. A media PUT uses 30 s, or 120 s for video.
+- A `503` `uploads_not_configured` from `/v2/uploads` gives `mediaUnavailable`.
 - `rejected(field: "screenshot")` (server `invalid:screenshot`) shows `feedback.form.error.screenshot_invalid` under the screenshot row after Edit. `rejected(field: "audio")` (server `invalid:audio`) shows `feedback.form.error.audio_invalid` after Edit (extends rule 8.8).
 
 ### 9.2 Capture

@@ -14,6 +14,7 @@ enum FeedbackResultKind: Equatable {
     case rejected
     case tooLarge
     case disabled
+    case mediaUnavailable
     case unexpected
 
     init(result: FeedbackDuckResult) {
@@ -28,6 +29,8 @@ enum FeedbackResultKind: Equatable {
             self = .tooLarge
         case .disabled:
             self = .disabled
+        case .mediaUnavailable:
+            self = .mediaUnavailable
         case .unexpected, .encodingFailed:
             self = .unexpected
         }
@@ -40,6 +43,7 @@ enum FeedbackResultKind: Equatable {
         case .rejected: "feedback.status.rejected"
         case .tooLarge: "feedback.status.tooLarge"
         case .disabled: "feedback.status.disabled"
+        case .mediaUnavailable: "feedback.status.mediaUnavailable"
         case .unexpected: "feedback.status.unexpected"
         }
     }
@@ -413,7 +417,7 @@ final class FeedbackDuckFormModel {
             return .sendNow
         case .rejected, .tooLarge:
             return .edit
-        case .disabled, .unexpected:
+        case .mediaUnavailable, .disabled, .unexpected:
             return .discard
         }
     }
@@ -610,6 +614,8 @@ extension FeedbackDuckFormModel {
             screenshotError = hint
         case .audioTooLarge, .audioTooLong, .audioInvalid:
             voiceError = hint
+        case .videoTooLarge, .videoInvalid:
+            bodySizeError = hint
         case .bodyTooLarge, .appIdInvalid, .diagnosticsTooLong:
             bodySizeError = hint
         }

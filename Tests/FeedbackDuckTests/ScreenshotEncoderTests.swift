@@ -57,18 +57,17 @@ struct ScreenshotEncoderTests {
         #expect(outsidePixel.red > 235 && outsidePixel.green > 235 && outsidePixel.blue > 235)
     }
 
-    @Test("Request JSON enforces 16384-byte cap on report JSON and uses 30s timeout with media")
-    func requestBodyCapAndTimeout() async throws {
+    @Test("A screenshot uploads to R2 and the report JSON stays under 16384 bytes")
+    func screenshotUploadAndBodyCap() async throws {
         let transport = FakeTransport(responses: [
-            FakeTransport.http(status: 201, body: "{}"),
-            FakeTransport.http(status: 201, body: "{}"),
+            FakeTransport.http(status: 201, body: TestSupport.uploadsBody(["screenshot"])),
+            FakeTransport.http(status: 200),
             // swiftlint:disable:next trailing_comma
             FakeTransport.http(status: 201, body: "{}"),
         ])
         let client = FeedbackDuckClient(transport: transport, endpoint: TestSupport.endpoint)
         let screenshot = Data(repeating: 0xAB, count: 400_000)
-
-        let validReport = try FeedbackReport.make(
+        let report = try FeedbackReport.make(
             appId: "demo-ios",
             type: .bug,
             title: nil,
@@ -79,8 +78,34 @@ struct ScreenshotEncoderTests {
             diagnostics: Self.fixedDiagnostics,
             installId: "AAAAAAAAAAAAAAAAAAAAAA"
         )
-        #expect(validReport.encodedSize() <= FeedbackDuckContract.maximumBodyBytes)
-        #expect(await client.send(validReport).isDelivered)
+        #expect(report.encodedSize() <= FeedbackDuckContract.maximumBodyBytes)
+        #expect(await client.send(report).isDelivered)
+
+        let requests = transport.recordedRequests()
+        #expect(requests.count == 3)
+        #expect(requests[0].url?.path == "/v2/uploads")
+        #expect(requests[0].timeoutInterval == FeedbackDuckContract.mediaUploadTimeout)
+        #expect(requests[1].method == "PUT")
+        #expect(requests[1].timeoutInterval == FeedbackDuckContract.mediaUploadTimeout)
+        #expect(requests[1].body == screenshot)
+        #expect(requests[1].headers["content-length"] == nil)
+        #expect(requests[2].url?.path == "/v2/feedback")
+        #expect(requests[2].timeoutInterval == FeedbackDuckContract.defaultTimeout)
+        let reportJSON = try TestSupport.json(requests[2].body)
+        #expect(reportJSON["screenshot"] == nil)
+        #expect(TestSupport.media(in: reportJSON)?["screenshot"] == TestSupport.uploadID("screenshot"))
+    }
+
+    @Test("An audio upload uses the media timeout and a text report sends one JSON POST")
+    func audioUploadAndTextOnlyReport() async throws {
+        let transport = FakeTransport(responses: [
+            FakeTransport.http(status: 201, body: TestSupport.uploadsBody(["audio"])),
+            FakeTransport.http(status: 200),
+            FakeTransport.http(status: 201, body: "{}"),
+            // swiftlint:disable:next trailing_comma
+            FakeTransport.http(status: 201, body: "{}"),
+        ])
+        let client = FeedbackDuckClient(transport: transport, endpoint: TestSupport.endpoint)
 
         let voiceReport = try FeedbackReport.make(
             appId: "demo-ios",
@@ -107,10 +132,13 @@ struct ScreenshotEncoderTests {
         #expect(await client.send(plainReport).isDelivered)
 
         let requests = transport.recordedRequests()
-        #expect(requests.count == 3)
-        #expect(requests[0].timeoutInterval == 30)
-        #expect(requests[1].timeoutInterval == 30)
-        #expect(requests[2].timeoutInterval == 8)
+        #expect(requests.count == 4)
+        #expect(requests[1].timeoutInterval == FeedbackDuckContract.mediaUploadTimeout)
+        #expect(requests[1].body?.count == 1024)
+        #expect(requests[3].timeoutInterval == FeedbackDuckContract.defaultTimeout)
+        #expect(requests[3].contentType == "application/json")
+        let plainJSON = try TestSupport.json(requests[3].body)
+        #expect(plainJSON["media"] == nil)
     }
 
     @Test("Oversized report JSON returns tooLarge even with media attached")

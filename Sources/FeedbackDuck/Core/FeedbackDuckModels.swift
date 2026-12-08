@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import Foundation
 
 // Wire contract for `POST /v2/feedback` (contract v2).
@@ -17,9 +18,12 @@ enum FeedbackDuckContract {
     static let maximumScreenshotSidePx = 2048
     static let maximumAudioBytes = 524_288
     static let maximumAudioDurationMs = 120_000
+    static let maximumVideoBytes = 4_194_304
+    static let maximumVideoDurationMs = 30000
     static let defaultRetryAfter: TimeInterval = 60
     static let defaultTimeout: TimeInterval = 8
-    static let mediaTimeout: TimeInterval = 30
+    static let mediaUploadTimeout: TimeInterval = 30
+    static let videoUploadTimeout: TimeInterval = 120
     static let draftLabelLimit = 40
     static let unknownValue = "unknown"
 
@@ -94,7 +98,82 @@ struct VoiceNote: Sendable, Equatable {
     let dictated: Bool
 }
 
-/// One feedback report. Wire JSON excludes `screenshotData` and `voiceNote`.
+/// One screen recording attached to a report.
+/// The client uploads the file straight to R2, so the clip stays on disk until then.
+struct VideoClip: Sendable, Equatable {
+    let fileURL: URL
+    let durationMs: Int
+    let sizeBytes: Int
+}
+
+/// One media kind of the upload contract.
+enum FeedbackMediaKind: String, Codable, Sendable, CaseIterable {
+    case screenshot
+    case audio
+    case video
+
+    /// Exact content type that `/v2/uploads` signs and R2 stores.
+    var contentType: String {
+        switch self {
+        case .screenshot: "image/jpeg"
+        case .audio: "audio/mp4"
+        case .video: "video/mp4"
+        }
+    }
+
+    /// Cap for this kind. Upload works per kind, not against the JSON body cap.
+    var maximumBytes: Int {
+        switch self {
+        case .screenshot: FeedbackDuckContract.maximumScreenshotBytes
+        case .audio: FeedbackDuckContract.maximumAudioBytes
+        case .video: FeedbackDuckContract.maximumVideoBytes
+        }
+    }
+
+    /// PUT timeout for this kind.
+    var uploadTimeout: TimeInterval {
+        switch self {
+        case .screenshot, .audio: FeedbackDuckContract.mediaUploadTimeout
+        case .video: FeedbackDuckContract.videoUploadTimeout
+        }
+    }
+}
+
+/// Uploaded media IDs of one report, as `POST /v2/feedback` takes them in `media`.
+struct FeedbackMediaIDs: Codable, Sendable, Equatable {
+    var screenshot: String?
+    var audio: String?
+    var video: String?
+
+    init(screenshot: String? = nil, audio: String? = nil, video: String? = nil) {
+        self.screenshot = screenshot
+        self.audio = audio
+        self.video = video
+    }
+
+    var isEmpty: Bool {
+        screenshot == nil && audio == nil && video == nil
+    }
+
+    subscript(kind: FeedbackMediaKind) -> String? {
+        get {
+            switch kind {
+            case .screenshot: screenshot
+            case .audio: audio
+            case .video: video
+            }
+        }
+        set {
+            switch kind {
+            case .screenshot: screenshot = newValue
+            case .audio: audio = newValue
+            case .video: video = newValue
+            }
+        }
+    }
+}
+
+/// One feedback report. Wire JSON excludes `screenshotData`, `voiceNote`, and `videoClip`.
 struct FeedbackReport: Codable, Sendable, Equatable {
     // swiftlint:disable:next identifier_name
     let v: Int
@@ -108,6 +187,9 @@ struct FeedbackReport: Codable, Sendable, Equatable {
     var dictated: Bool?
     var screenshotData: Data?
     var voiceNote: VoiceNote?
+    var videoClip: VideoClip?
+    /// Uploaded media IDs. The client sets this just before it encodes the report.
+    var media: FeedbackMediaIDs?
     let diagnostics: FeedbackDiagnostics
 
     init(
@@ -123,6 +205,8 @@ struct FeedbackReport: Codable, Sendable, Equatable {
         dictated: Bool? = nil,
         screenshotData: Data? = nil,
         voiceNote: VoiceNote? = nil,
+        videoClip: VideoClip? = nil,
+        media: FeedbackMediaIDs? = nil,
         diagnostics: FeedbackDiagnostics
     ) {
         self.v = v
@@ -136,12 +220,14 @@ struct FeedbackReport: Codable, Sendable, Equatable {
         self.dictated = dictated
         self.screenshotData = screenshotData
         self.voiceNote = voiceNote
+        self.videoClip = videoClip
+        self.media = media
         self.diagnostics = diagnostics
     }
 
     private enum CodingKeys: String, CodingKey {
         // swiftlint:disable:next identifier_name
-        case v, appId, reportId, installId, type, title, message, email, dictated, diagnostics
+        case v, appId, reportId, installId, type, title, message, email, dictated, media, diagnostics
     }
 
     /// Returns a copy with no contact address.
@@ -159,6 +245,8 @@ struct FeedbackReport: Codable, Sendable, Equatable {
         copy.dictated = nil
         copy.screenshotData = nil
         copy.voiceNote = nil
+        copy.videoClip = nil
+        copy.media = nil
         return copy
     }
 
@@ -180,6 +268,8 @@ enum FeedbackDuckValidationError: Error, Equatable, Sendable {
     case audioTooLarge
     case audioTooLong
     case audioInvalid
+    case videoTooLarge
+    case videoInvalid
 }
 
 extension FeedbackReport {
@@ -195,6 +285,7 @@ extension FeedbackReport {
         dictated: Bool = false,
         screenshotData: Data? = nil,
         voiceNote: VoiceNote? = nil,
+        videoClip: VideoClip? = nil,
         diagnostics: FeedbackDiagnostics,
         installId: String,
         reportId: String = UUID().uuidString.lowercased()
@@ -203,8 +294,11 @@ extension FeedbackReport {
         guard isAppIdValid(appId) else { throw FeedbackDuckValidationError.appIdInvalid }
         let finalScreenshot = try validatedScreenshot(screenshotData, isPublicRepo: isPublicRepo)
         let finalVoice = try validatedVoiceNote(voiceNote, isPublicRepo: isPublicRepo)
+        let finalVideo = try validatedVideoClip(videoClip, isPublicRepo: isPublicRepo)
         let finalMessage = FeedbackDuckText.trim(message)
-        guard !finalMessage.isEmpty || finalVoice != nil else { throw FeedbackDuckValidationError.messageEmpty }
+        guard !finalMessage.isEmpty || finalVoice != nil || finalVideo != nil else {
+            throw FeedbackDuckValidationError.messageEmpty
+        }
         guard FeedbackDuckText.length(of: finalMessage) <= FeedbackDuckContract.maximumMessageLength else {
             throw FeedbackDuckValidationError.messageTooLong
         }
@@ -227,6 +321,7 @@ extension FeedbackReport {
             dictated: finalDictated,
             screenshotData: finalScreenshot,
             voiceNote: finalVoice,
+            videoClip: finalVideo,
             diagnostics: diagnostics
         )
         guard report.encodedSize() <= FeedbackDuckContract.maximumBodyBytes else {
@@ -265,6 +360,17 @@ extension FeedbackReport {
             throw FeedbackDuckValidationError.audioTooLong
         }
         return voiceNote
+    }
+
+    private static func validatedVideoClip(_ videoClip: VideoClip?, isPublicRepo: Bool) throws -> VideoClip? {
+        guard !isPublicRepo, let videoClip else { return nil }
+        guard videoClip.sizeBytes > 0, videoClip.sizeBytes <= FeedbackDuckContract.maximumVideoBytes else {
+            throw FeedbackDuckValidationError.videoTooLarge
+        }
+        guard videoClip.durationMs > 0, videoClip.durationMs <= FeedbackDuckContract.maximumVideoDurationMs else {
+            throw FeedbackDuckValidationError.videoInvalid
+        }
+        return videoClip
     }
 
     /// Encoded JSON body size in bytes.
@@ -319,6 +425,9 @@ enum FeedbackDuckResult: Sendable, Equatable {
     case disabled
     /// 413. The body is over 16 KB.
     case tooLarge
+    /// `POST /v2/uploads` answered 503 `uploads_not_configured`.
+    /// The app has no R2 credentials. Media can never upload until the owner fixes it.
+    case mediaUnavailable
     /// 429, any 5xx, or a network error. Keep the draft and retry later.
     /// A missing `Retry-After` header becomes 60 seconds for 429, and nil for 5xx.
     case retry(retryAfter: TimeInterval?)
@@ -332,7 +441,7 @@ enum FeedbackDuckResult: Sendable, Equatable {
         switch self {
         case .retry:
             true
-        case .delivered, .rejected, .disabled, .tooLarge, .unexpected, .encodingFailed:
+        case .delivered, .rejected, .disabled, .tooLarge, .mediaUnavailable, .unexpected, .encodingFailed:
             false
         }
     }
