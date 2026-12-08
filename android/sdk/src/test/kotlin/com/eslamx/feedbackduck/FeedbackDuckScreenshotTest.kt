@@ -556,7 +556,7 @@ class FeedbackDuckScreenshotTest {
         ).join()
 
         var pixelCopyCalls = 0
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             pixelCopyCalls += 1
             destBitmap.eraseColor(Color.GREEN)
             onResult(PixelCopy.SUCCESS)
@@ -596,7 +596,7 @@ class FeedbackDuckScreenshotTest {
         // 1. Timeout at 500ms launches without capture; callback past 3000ms drops and recycles rawBitmap.
         var capturedBitmap: Bitmap? = null
         var lateCallback: ((Int) -> Unit)? = null
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             capturedBitmap = destBitmap
             lateCallback = onResult
         }
@@ -626,7 +626,7 @@ class FeedbackDuckScreenshotTest {
         var fakeNanos = 1_000_000_000L
         FeedbackDuck.nanoClock = { fakeNanos }
         var syncOverCapBitmap: Bitmap? = null
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             syncOverCapBitmap = destBitmap
             fakeNanos += 3_001_000_000L
             onResult(PixelCopy.SUCCESS)
@@ -642,7 +642,7 @@ class FeedbackDuckScreenshotTest {
         // 3. Full-window bitmap larger than 1600px is recycled after scaling when scaled !== rawBitmap.
         FeedbackDuck.nanoClock = { 2_000_000_000L }
         var largeRawBitmap: Bitmap? = null
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             largeRawBitmap = destBitmap
             destBitmap.eraseColor(Color.RED)
             onResult(PixelCopy.SUCCESS)
@@ -669,7 +669,7 @@ class FeedbackDuckScreenshotTest {
         ).join()
 
         var pixelCopyCalls = 0
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             pixelCopyCalls += 1
             destBitmap.eraseColor(Color.CYAN)
             onResult(PixelCopy.SUCCESS)
@@ -870,7 +870,7 @@ class FeedbackDuckScreenshotTest {
             defaultDispatcher = Dispatchers.Unconfined,
         ).join()
 
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             destBitmap.eraseColor(Color.GREEN)
             onResult(PixelCopy.SUCCESS)
         }
@@ -1045,7 +1045,7 @@ class FeedbackDuckScreenshotTest {
                 defaultDispatcher = Dispatchers.Default,
             ).join()
             var rawCaptured: Bitmap? = null
-            FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+            FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
                 rawCaptured = destBitmap
                 destBitmap.eraseColor(Color.YELLOW)
                 onResult(PixelCopy.SUCCESS)
@@ -1084,7 +1084,7 @@ class FeedbackDuckScreenshotTest {
 
         var rawBitmap: Bitmap? = null
         var lateCallback: ((Int) -> Unit)? = null
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             rawBitmap = destBitmap
             destBitmap.eraseColor(Color.CYAN)
             lateCallback = onResult
@@ -1157,7 +1157,7 @@ class FeedbackDuckScreenshotTest {
 
         var rawBitmap: Bitmap? = null
         var lateCallback: ((Int) -> Unit)? = null
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             rawBitmap = destBitmap
             destBitmap.eraseColor(Color.GREEN)
             lateCallback = onResult
@@ -1205,7 +1205,7 @@ class FeedbackDuckScreenshotTest {
 
         var firstRawBitmap: Bitmap? = null
         var firstLateCallback: ((Int) -> Unit)? = null
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             firstRawBitmap = destBitmap
             destBitmap.eraseColor(Color.MAGENTA)
             firstLateCallback = onResult
@@ -1245,7 +1245,7 @@ class FeedbackDuckScreenshotTest {
         // Launch token change guard: close form #2, open form #3, then stale #2 callback drops & recycles.
         var staleBitmap: Bitmap? = null
         var staleCallback: ((Int) -> Unit)? = null
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             staleBitmap = destBitmap
             staleCallback = onResult
         }
@@ -1260,7 +1260,7 @@ class FeedbackDuckScreenshotTest {
         secondController.stop().destroy()
 
         // Open form #3 with a pending PixelCopy (no capture yet).
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, _, _, _ -> }
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { _, _ -> }
         FeedbackDuck.present(hostActivity)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
@@ -1297,7 +1297,7 @@ class FeedbackDuckScreenshotTest {
             frameWaitReady = onReady
         }
         var pixelCopyCalls = 0
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             pixelCopyCalls += 1
             destBitmap.eraseColor(Color.BLUE)
             onResult(PixelCopy.SUCCESS)
