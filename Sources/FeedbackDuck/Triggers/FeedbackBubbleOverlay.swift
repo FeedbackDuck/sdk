@@ -5,6 +5,9 @@ import SwiftUI
 enum FeedbackBubbleInteraction {
     /// Movement that cancels the tap and the long-press timer.
     static let dragThreshold: CGFloat = 6
+    /// Time the user holds the bubble without movement to start a recording.
+    static let longPressDuration: TimeInterval = 0.6
+
     /// True once the finger moved far enough to count as a drag.
     static func isDrag(_ translation: CGSize) -> Bool {
         hypot(translation.width, translation.height) >= dragThreshold
@@ -46,6 +49,9 @@ struct FeedbackBubbleOverlay: View {
     let preferences: FeedbackDuckPreferences
     let label: String
     let onTap: () -> Void
+    var canStartRecording = false
+    var recordLabel: String?
+    var onRecord: (() -> Void)?
     var onBubbleFrameChange: ((CGRect) -> Void)?
 
     @State private var savedPosition: BubblePosition
@@ -53,6 +59,8 @@ struct FeedbackBubbleOverlay: View {
     @State private var dragCenter: CGPoint?
     @State private var isDragging = false
     @State private var touchActive = false
+    @State private var didFireLongPress = false
+    @State private var longPressTask: Task<Void, Never>?
 
     init(
         theme: FeedbackDuckTheme,
@@ -60,6 +68,9 @@ struct FeedbackBubbleOverlay: View {
         preferences: FeedbackDuckPreferences,
         label: String,
         onTap: @escaping () -> Void,
+        canStartRecording: Bool = false,
+        recordLabel: String? = nil,
+        onRecord: (() -> Void)? = nil,
         onBubbleFrameChange: ((CGRect) -> Void)? = nil
     ) {
         self.theme = theme
@@ -67,6 +78,9 @@ struct FeedbackBubbleOverlay: View {
         self.preferences = preferences
         self.label = label
         self.onTap = onTap
+        self.canStartRecording = canStartRecording
+        self.recordLabel = recordLabel
+        self.onRecord = onRecord
         self.onBubbleFrameChange = onBubbleFrameChange
         _savedPosition = State(initialValue: preferences.bubblePosition())
     }
@@ -121,18 +135,26 @@ struct FeedbackBubbleOverlay: View {
         }
         .ignoresSafeArea(.all)
         .onDisappear {
+            cancelLongPress()
             onBubbleFrameChange?(.zero)
         }
     }
 
+    @ViewBuilder
     private func bubbleGlyph(palette: FeedbackDuckPalette) -> some View {
-        FeedbackBubbleGlyph(palette: palette)
+        let base = FeedbackBubbleGlyph(palette: palette)
             .frame(width: BubbleGeometry.diameter, height: BubbleGeometry.diameter)
             .accessibilityElement()
             .accessibilityLabel(label)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { onTap() }
             .accessibilityIdentifier("feedback.bubble")
+
+        if canStartRecording, let recordLabel, let onRecord {
+            base.accessibilityAction(named: Text(recordLabel), onRecord)
+        } else {
+            base
+        }
     }
 
     private func dragGesture(
@@ -167,9 +189,16 @@ struct FeedbackBubbleOverlay: View {
         containerSize: CGSize,
         safeMargins: BubbleGeometry.SafeMargins
     ) {
-        touchActive = true
+        if !touchActive {
+            touchActive = true
+            didFireLongPress = false
+            scheduleLongPress()
+        }
         guard FeedbackBubbleInteraction.isDrag(value.translation) else { return }
-        isDragging = true
+        if !isDragging {
+            isDragging = true
+            cancelLongPress()
+        }
         // 1:1 tracking: no clamp easing and no animation while the finger is down.
         dragCenter = BubbleGeometry.clampedDragCenter(
             CGPoint(
@@ -189,12 +218,15 @@ struct FeedbackBubbleOverlay: View {
         safeMargins: BubbleGeometry.SafeMargins,
         isRTL: Bool
     ) {
+        cancelLongPress()
         defer {
             touchActive = false
             isDragging = false
         }
         guard isDragging else {
-            onTap()
+            if !didFireLongPress {
+                onTap()
+            }
             return
         }
         // Convert the physical drag back to the logical space that `snap` uses,
@@ -223,6 +255,21 @@ struct FeedbackBubbleOverlay: View {
             dragCenter = nil
         }
         preferences.setBubblePosition(next)
+    }
+
+    private func scheduleLongPress() {
+        guard canStartRecording, onRecord != nil, longPressTask == nil else { return }
+        longPressTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(FeedbackBubbleInteraction.longPressDuration))
+            guard !Task.isCancelled, !isDragging else { return }
+            didFireLongPress = true
+            onRecord?()
+        }
+    }
+
+    private func cancelLongPress() {
+        longPressTask?.cancel()
+        longPressTask = nil
     }
 
     private func reportBubbleFrame(center: CGPoint) {

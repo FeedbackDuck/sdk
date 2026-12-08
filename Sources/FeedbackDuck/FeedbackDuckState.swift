@@ -10,6 +10,7 @@ public final class FeedbackDuckState {
     public internal(set) var hasWaitingDraft: Bool
     public internal(set) var isPresented: Bool
     var isCapturingScreenshot: Bool
+    var isRecordingVideo: Bool
     var configVersion: UInt64
 
     init(
@@ -18,6 +19,7 @@ public final class FeedbackDuckState {
         hasWaitingDraft: Bool = false,
         isPresented: Bool = false,
         isCapturingScreenshot: Bool = false,
+        isRecordingVideo: Bool = false,
         configVersion: UInt64 = 0
     ) {
         self.bubbleEnabled = bubbleEnabled
@@ -25,17 +27,22 @@ public final class FeedbackDuckState {
         self.hasWaitingDraft = hasWaitingDraft
         self.isPresented = isPresented
         self.isCapturingScreenshot = isCapturingScreenshot
+        self.isRecordingVideo = isRecordingVideo
         self.configVersion = configVersion
     }
 
     static func shouldShowBubble(state: FeedbackDuckState, isKeyboardVisible: Bool) -> Bool {
         _ = state.configVersion
-        return state.bubbleEnabled && !state.isPresented && !state.isCapturingScreenshot && !isKeyboardVisible
+        return state.bubbleEnabled
+            && !state.isPresented
+            && !state.isCapturingScreenshot
+            && !state.isRecordingVideo
+            && !isKeyboardVisible
     }
 
     static func shouldDetectShake(runtime: FeedbackDuckRuntime?, state: FeedbackDuckState) -> Bool {
         _ = state.configVersion
-        return runtime != nil && state.shakeEnabled && !state.isPresented
+        return runtime != nil && state.shakeEnabled && !state.isPresented && !state.isRecordingVideo
     }
 }
 

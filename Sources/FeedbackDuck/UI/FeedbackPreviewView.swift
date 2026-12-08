@@ -24,6 +24,14 @@ struct FeedbackPreviewView: View {
                                 palette: palette
                             )
                         }
+                        if let clip = report.videoClip, !model.isPublicRepo {
+                            FeedbackPreviewVideoPanelView(
+                                model: model,
+                                clip: clip,
+                                theme: theme,
+                                palette: palette
+                            )
+                        }
                         if let screenshotImage = Self.screenshotImage(from: report) {
                             screenshotPanel(screenshotImage)
                         }
