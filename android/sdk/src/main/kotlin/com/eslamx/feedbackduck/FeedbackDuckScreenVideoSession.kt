@@ -513,8 +513,6 @@ internal class ScreenVideoStopLatch {
         reason = candidate
         candidate
     }
-
-    fun current(): ScreenVideoStopReason = synchronized(lock) { reason }
 }
 
 /** The production copy requester over `PixelCopy`. */

@@ -311,6 +311,24 @@ class FeedbackDuckScreenVideoTest {
         assertNotNull(model.uiState.value.videoClip)
     }
 
+    @Test
+    fun anEmptyMessageIsValidWithAVideoAndAPublicRepoDropsIt() {
+        val clip = VideoClip(file = clipFile(), durationMs = 4_000L, sizeBytes = 64L)
+        val report = FeedbackReport(
+            appId = "demo-android",
+            reportId = "3f0c9a5e-6b21-4c0d-9e77-2a4b8d1c5e90",
+            installId = "kM3nQ7pR2sT8vW1xY4zA6B",
+            type = FeedbackType.BUG,
+            message = "",
+            diagnostics = fixedDiagnostics,
+            videoClip = clip,
+        )
+        assertNull(report.validationProblem(isPublicRepo = false))
+        assertEquals(clip, report.forRepo(isPublicRepo = false).videoClip)
+        assertNull(report.forRepo(isPublicRepo = true).videoClip)
+        assertEquals(FeedbackProblem.EMPTY_MESSAGE, report.copy(videoClip = null).validationProblem())
+    }
+
     private class FakeScreenVideoSession : ScreenVideoSession {
         private var listener: ScreenVideoSessionListener? = null
         private var active = false
