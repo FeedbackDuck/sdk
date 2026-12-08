@@ -77,7 +77,7 @@ internal class EglH264FrameEncoder(
         val cbr = encoderInfo != null && runCatching {
             encoderInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
                 .encoderCapabilities
-                .isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+                ?.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR) == true
         }.getOrDefault(false)
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
             setInteger(
