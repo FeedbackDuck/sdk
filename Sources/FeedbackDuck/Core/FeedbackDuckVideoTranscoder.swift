@@ -44,8 +44,9 @@ final class FeedbackDuckVideoTranscoder: FeedbackDuckVideoTranscoding {
         reader.timeRange = timeRange
         guard reader.startReading() else { return nil }
 
-        let transformed = track.naturalSize.applying(track.preferredTransform)
-        let scaled = FeedbackDuckVideoRules.scaledSize(for: transformed)
+        // The SDK writer always writes identity-orientation frames, so the natural size
+        // is already upright. Do not apply `preferredTransform` or it rotates twice.
+        let scaled = FeedbackDuckVideoRules.scaledSize(for: track.naturalSize)
         guard let writer = try? AVAssetWriter(outputURL: outputURL, fileType: .mp4) else { return nil }
         writer.shouldOptimizeForNetworkUse = true
         // swiftlint:disable trailing_comma
@@ -61,7 +62,6 @@ final class FeedbackDuckVideoTranscoder: FeedbackDuckVideoTranscoding {
         // swiftlint:enable trailing_comma
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
-        input.transform = track.preferredTransform
         guard writer.canAdd(input) else { return nil }
         writer.add(input)
         guard writer.startWriting() else { return nil }

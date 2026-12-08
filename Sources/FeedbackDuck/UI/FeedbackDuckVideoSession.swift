@@ -111,6 +111,8 @@ final class FeedbackDuckVideoSession: FeedbackDuckVideoSessionControlling {
             return
         }
         isStopping = false
+        // A crash or a kill can leave a half-written clip in the cache.
+        FeedbackDuckVideoFiles.removeAbandonedTemporaryClips()
         if source == .form {
             // Let the full-screen form finish its dismissal so it never appears in the clip.
             try? await Task.sleep(for: .milliseconds(450))
