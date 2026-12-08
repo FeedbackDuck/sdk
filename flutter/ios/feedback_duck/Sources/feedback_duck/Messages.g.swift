@@ -205,6 +205,11 @@ enum WireVoiceMode: Int, CaseIterable {
   case optional = 1
 }
 
+enum WireVideoMode: Int, CaseIterable {
+  case off = 0
+  case optional = 1
+}
+
 enum WireTypeKind: Int, CaseIterable {
   case bug = 0
   case idea = 1
@@ -229,6 +234,7 @@ struct WireFields: Hashable, CustomStringConvertible {
   var screenshot: WireFieldMode
   var markup: Bool
   var voice: WireVoiceMode
+  var video: WireVideoMode
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -238,13 +244,15 @@ struct WireFields: Hashable, CustomStringConvertible {
     let screenshot = pigeonVar_list[2] as! WireFieldMode
     let markup = pigeonVar_list[3] as! Bool
     let voice = pigeonVar_list[4] as! WireVoiceMode
+    let video = pigeonVar_list[5] as! WireVideoMode
 
     return WireFields(
       title: title,
       email: email,
       screenshot: screenshot,
       markup: markup,
-      voice: voice
+      voice: voice,
+      video: video
     )
   }
   func toList() -> [Any?] {
@@ -254,13 +262,14 @@ struct WireFields: Hashable, CustomStringConvertible {
       screenshot,
       markup,
       voice,
+      video,
     ]
   }
   static func == (lhs: WireFields, rhs: WireFields) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.title, rhs.title) && MessagesPigeonInternal.deepEquals(lhs.email, rhs.email) && MessagesPigeonInternal.deepEquals(lhs.screenshot, rhs.screenshot) && MessagesPigeonInternal.deepEquals(lhs.markup, rhs.markup) && MessagesPigeonInternal.deepEquals(lhs.voice, rhs.voice)
+    return MessagesPigeonInternal.deepEquals(lhs.title, rhs.title) && MessagesPigeonInternal.deepEquals(lhs.email, rhs.email) && MessagesPigeonInternal.deepEquals(lhs.screenshot, rhs.screenshot) && MessagesPigeonInternal.deepEquals(lhs.markup, rhs.markup) && MessagesPigeonInternal.deepEquals(lhs.voice, rhs.voice) && MessagesPigeonInternal.deepEquals(lhs.video, rhs.video)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -270,10 +279,11 @@ struct WireFields: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: screenshot, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: markup, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: voice, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: video, hasher: &hasher)
   }
 
   public var description: String {
-    return "WireFields(title: \(String(describing: title)), email: \(String(describing: email)), screenshot: \(String(describing: screenshot)), markup: \(String(describing: markup)), voice: \(String(describing: voice)))"
+    return "WireFields(title: \(String(describing: title)), email: \(String(describing: email)), screenshot: \(String(describing: screenshot)), markup: \(String(describing: markup)), voice: \(String(describing: voice)), video: \(String(describing: video)))"
   }
 }
 
@@ -721,36 +731,42 @@ private class MessagesPigeonCodecReader: FlutterStandardReader {
     case 132:
       let enumResultAsInt: Int? = nilOrValue(self.readValue() as! Int?)
       if let enumResultAsInt = enumResultAsInt {
-        return WireTypeKind(rawValue: enumResultAsInt)
+        return WireVideoMode(rawValue: enumResultAsInt)
       }
       return nil
     case 133:
       let enumResultAsInt: Int? = nilOrValue(self.readValue() as! Int?)
       if let enumResultAsInt = enumResultAsInt {
-        return WirePreviewPlacement(rawValue: enumResultAsInt)
+        return WireTypeKind(rawValue: enumResultAsInt)
       }
       return nil
     case 134:
       let enumResultAsInt: Int? = nilOrValue(self.readValue() as! Int?)
       if let enumResultAsInt = enumResultAsInt {
-        return WireSoundSourceKind(rawValue: enumResultAsInt)
+        return WirePreviewPlacement(rawValue: enumResultAsInt)
       }
       return nil
     case 135:
-      return WireFields.fromList(self.readValue() as! [Any?])
+      let enumResultAsInt: Int? = nilOrValue(self.readValue() as! Int?)
+      if let enumResultAsInt = enumResultAsInt {
+        return WireSoundSourceKind(rawValue: enumResultAsInt)
+      }
+      return nil
     case 136:
-      return WireTypeOption.fromList(self.readValue() as! [Any?])
+      return WireFields.fromList(self.readValue() as! [Any?])
     case 137:
-      return WireSoundSource.fromList(self.readValue() as! [Any?])
+      return WireTypeOption.fromList(self.readValue() as! [Any?])
     case 138:
-      return WireSounds.fromList(self.readValue() as! [Any?])
+      return WireSoundSource.fromList(self.readValue() as! [Any?])
     case 139:
-      return WirePalette.fromList(self.readValue() as! [Any?])
+      return WireSounds.fromList(self.readValue() as! [Any?])
     case 140:
-      return WireTheme.fromList(self.readValue() as! [Any?])
+      return WirePalette.fromList(self.readValue() as! [Any?])
     case 141:
-      return WireConfig.fromList(self.readValue() as! [Any?])
+      return WireTheme.fromList(self.readValue() as! [Any?])
     case 142:
+      return WireConfig.fromList(self.readValue() as! [Any?])
+    case 143:
       return WireState.fromList(self.readValue() as! [Any?])
     default:
       return super.readValue(ofType: type)
@@ -769,38 +785,41 @@ private class MessagesPigeonCodecWriter: FlutterStandardWriter {
     } else if let value = value as? WireVoiceMode {
       super.writeByte(131)
       super.writeValue(value.rawValue)
-    } else if let value = value as? WireTypeKind {
+    } else if let value = value as? WireVideoMode {
       super.writeByte(132)
       super.writeValue(value.rawValue)
-    } else if let value = value as? WirePreviewPlacement {
+    } else if let value = value as? WireTypeKind {
       super.writeByte(133)
       super.writeValue(value.rawValue)
-    } else if let value = value as? WireSoundSourceKind {
+    } else if let value = value as? WirePreviewPlacement {
       super.writeByte(134)
       super.writeValue(value.rawValue)
-    } else if let value = value as? WireFields {
+    } else if let value = value as? WireSoundSourceKind {
       super.writeByte(135)
-      super.writeValue(value.toList())
-    } else if let value = value as? WireTypeOption {
+      super.writeValue(value.rawValue)
+    } else if let value = value as? WireFields {
       super.writeByte(136)
       super.writeValue(value.toList())
-    } else if let value = value as? WireSoundSource {
+    } else if let value = value as? WireTypeOption {
       super.writeByte(137)
       super.writeValue(value.toList())
-    } else if let value = value as? WireSounds {
+    } else if let value = value as? WireSoundSource {
       super.writeByte(138)
       super.writeValue(value.toList())
-    } else if let value = value as? WirePalette {
+    } else if let value = value as? WireSounds {
       super.writeByte(139)
       super.writeValue(value.toList())
-    } else if let value = value as? WireTheme {
+    } else if let value = value as? WirePalette {
       super.writeByte(140)
       super.writeValue(value.toList())
-    } else if let value = value as? WireConfig {
+    } else if let value = value as? WireTheme {
       super.writeByte(141)
       super.writeValue(value.toList())
-    } else if let value = value as? WireState {
+    } else if let value = value as? WireConfig {
       super.writeByte(142)
+      super.writeValue(value.toList())
+    } else if let value = value as? WireState {
+      super.writeByte(143)
       super.writeValue(value.toList())
     } else {
       super.writeValue(value)

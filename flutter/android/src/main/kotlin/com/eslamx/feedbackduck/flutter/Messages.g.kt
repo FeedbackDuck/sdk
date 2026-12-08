@@ -242,6 +242,19 @@ enum class WireVoiceMode(val raw: Int) {
   }
 }
 
+enum class WireVideoMode(val raw: Int) {
+  OFF(0),
+  OPTIONAL(1);
+
+  companion object {
+    private val pigeonValues = values()
+
+    fun ofRaw(raw: Int): WireVideoMode? {
+      return pigeonValues.getOrNull(raw)
+    }
+  }
+}
+
 enum class WireTypeKind(val raw: Int) {
   BUG(0),
   IDEA(1),
@@ -289,7 +302,8 @@ data class WireFields (
   val email: WireFieldMode,
   val screenshot: WireFieldMode,
   val markup: Boolean,
-  val voice: WireVoiceMode
+  val voice: WireVoiceMode,
+  val video: WireVideoMode
 )
  {
   companion object {
@@ -299,7 +313,8 @@ data class WireFields (
       val screenshot = pigeonVar_list[2] as WireFieldMode
       val markup = pigeonVar_list[3] as Boolean
       val voice = pigeonVar_list[4] as WireVoiceMode
-      return WireFields(title, email, screenshot, markup, voice)
+      val video = pigeonVar_list[5] as WireVideoMode
+      return WireFields(title, email, screenshot, markup, voice, video)
     }
   }
   fun toList(): List<Any?> {
@@ -309,6 +324,7 @@ data class WireFields (
       screenshot,
       markup,
       voice,
+      video,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -319,7 +335,7 @@ data class WireFields (
       return true
     }
     val other = other as WireFields
-    return MessagesPigeonUtils.deepEquals(this.title, other.title) && MessagesPigeonUtils.deepEquals(this.email, other.email) && MessagesPigeonUtils.deepEquals(this.screenshot, other.screenshot) && MessagesPigeonUtils.deepEquals(this.markup, other.markup) && MessagesPigeonUtils.deepEquals(this.voice, other.voice)
+    return MessagesPigeonUtils.deepEquals(this.title, other.title) && MessagesPigeonUtils.deepEquals(this.email, other.email) && MessagesPigeonUtils.deepEquals(this.screenshot, other.screenshot) && MessagesPigeonUtils.deepEquals(this.markup, other.markup) && MessagesPigeonUtils.deepEquals(this.voice, other.voice) && MessagesPigeonUtils.deepEquals(this.video, other.video)
   }
 
   override fun hashCode(): Int {
@@ -329,10 +345,11 @@ data class WireFields (
     result = 31 * result + MessagesPigeonUtils.deepHash(this.screenshot)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.markup)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.voice)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.video)
     return result
   }
   override fun toString(): String {
-    return "WireFields(title=$title, email=$email, screenshot=$screenshot, markup=$markup, voice=$voice)"
+    return "WireFields(title=$title, email=$email, screenshot=$screenshot, markup=$markup, voice=$voice, video=$video)"
   }
 }
 
@@ -754,55 +771,60 @@ private open class MessagesPigeonCodec : StandardMessageCodec() {
       }
       132.toByte() -> {
         (readValue(buffer) as Long?)?.let {
-          WireTypeKind.ofRaw(it.toInt())
+          WireVideoMode.ofRaw(it.toInt())
         }
       }
       133.toByte() -> {
         (readValue(buffer) as Long?)?.let {
-          WirePreviewPlacement.ofRaw(it.toInt())
+          WireTypeKind.ofRaw(it.toInt())
         }
       }
       134.toByte() -> {
         (readValue(buffer) as Long?)?.let {
-          WireSoundSourceKind.ofRaw(it.toInt())
+          WirePreviewPlacement.ofRaw(it.toInt())
         }
       }
       135.toByte() -> {
-        (readValue(buffer) as? List<Any?>)?.let {
-          WireFields.fromList(it)
+        (readValue(buffer) as Long?)?.let {
+          WireSoundSourceKind.ofRaw(it.toInt())
         }
       }
       136.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
-          WireTypeOption.fromList(it)
+          WireFields.fromList(it)
         }
       }
       137.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
-          WireSoundSource.fromList(it)
+          WireTypeOption.fromList(it)
         }
       }
       138.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
-          WireSounds.fromList(it)
+          WireSoundSource.fromList(it)
         }
       }
       139.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
-          WirePalette.fromList(it)
+          WireSounds.fromList(it)
         }
       }
       140.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
-          WireTheme.fromList(it)
+          WirePalette.fromList(it)
         }
       }
       141.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
-          WireConfig.fromList(it)
+          WireTheme.fromList(it)
         }
       }
       142.toByte() -> {
+        (readValue(buffer) as? List<Any?>)?.let {
+          WireConfig.fromList(it)
+        }
+      }
+      143.toByte() -> {
         (readValue(buffer) as? List<Any?>)?.let {
           WireState.fromList(it)
         }
@@ -824,48 +846,52 @@ private open class MessagesPigeonCodec : StandardMessageCodec() {
         stream.write(131)
         writeValue(stream, value.raw.toLong())
       }
-      is WireTypeKind -> {
+      is WireVideoMode -> {
         stream.write(132)
         writeValue(stream, value.raw.toLong())
       }
-      is WirePreviewPlacement -> {
+      is WireTypeKind -> {
         stream.write(133)
         writeValue(stream, value.raw.toLong())
       }
-      is WireSoundSourceKind -> {
+      is WirePreviewPlacement -> {
         stream.write(134)
         writeValue(stream, value.raw.toLong())
       }
-      is WireFields -> {
+      is WireSoundSourceKind -> {
         stream.write(135)
-        writeValue(stream, value.toList())
+        writeValue(stream, value.raw.toLong())
       }
-      is WireTypeOption -> {
+      is WireFields -> {
         stream.write(136)
         writeValue(stream, value.toList())
       }
-      is WireSoundSource -> {
+      is WireTypeOption -> {
         stream.write(137)
         writeValue(stream, value.toList())
       }
-      is WireSounds -> {
+      is WireSoundSource -> {
         stream.write(138)
         writeValue(stream, value.toList())
       }
-      is WirePalette -> {
+      is WireSounds -> {
         stream.write(139)
         writeValue(stream, value.toList())
       }
-      is WireTheme -> {
+      is WirePalette -> {
         stream.write(140)
         writeValue(stream, value.toList())
       }
-      is WireConfig -> {
+      is WireTheme -> {
         stream.write(141)
         writeValue(stream, value.toList())
       }
-      is WireState -> {
+      is WireConfig -> {
         stream.write(142)
+        writeValue(stream, value.toList())
+      }
+      is WireState -> {
+        stream.write(143)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)

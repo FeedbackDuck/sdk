@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "notes": "Shared test vectors for the iOS and Android SDK. A string field may be a plain string or {\"repeat\": s, \"count\": n} which means s repeated n times. Lengths are Unicode code points. installId and reportId are fixed so encoded sizes match. Validation entries may carry screenshotBytes: n, audioBytes: n, and audioDurationMs: n. The 16384-byte body rule counts the report JSON part alone. Multipart entries verify part order, content types, and filenames for POST /v2/feedback.",
+  "version": 3,
+  "notes": "Shared test vectors for the iOS and Android SDK. A string field may be a plain string or {\"repeat\": s, \"count\": n} which means s repeated n times. Lengths are Unicode code points. installId and reportId are fixed so encoded sizes match. Validation entries may carry screenshotBytes: n, audioBytes: n, audioDurationMs: n, videoBytes: n, and videoDurationMs: n. The 16384-byte body rule counts the JSON report body alone, never the media bytes. Upload request entries give the expected POST /v2/uploads files array, in wire order, for each media mix. Upload status entries map one POST /v2/uploads or PUT answer to a client result. Report entries map one POST /v2/feedback answer that names a media kind.",
   "fixed": {
     "appId": "feedback-duck-smoke",
     "installId": "AAAAAAAAAAAAAAAAAAAAAA",
@@ -37,74 +37,52 @@
     { "name": "audio over duration limit", "input": { "type": "bug", "message": "x" }, "audioBytes": 1024, "audioDurationMs": 120001, "isPublicRepo": false, "expect": { "ok": false, "error": "audioTooLong" } },
     { "name": "screenshot and audio do not count toward the text body cap", "input": { "type": "bug", "message": { "repeat": "a", "count": 5000 } }, "screenshotBytes": 400000, "audioBytes": 500000, "audioDurationMs": 60000, "isPublicRepo": false, "expect": { "ok": true } }
   ],
-  "multipart": [
-    {
-      "name": "report only",
-      "input": { "type": "bug", "message": "Text only" },
-      "isPublicRepo": false,
-      "expect": {
-        "endpointPath": "/v2/feedback",
-        "parts": [
-          { "name": "report", "contentType": "application/json", "filename": null }
-        ],
-        "reportV": 2,
-        "reportHasScreenshot": false,
-        "reportDictated": null
-      }
-    },
-    {
-      "name": "report with screenshot",
-      "input": { "type": "bug", "message": "With shot" },
-      "screenshotBytes": 64,
-      "isPublicRepo": false,
-      "expect": {
-        "endpointPath": "/v2/feedback",
-        "parts": [
-          { "name": "report", "contentType": "application/json", "filename": null },
-          { "name": "screenshot", "contentType": "image/jpeg", "filename": "screenshot.jpg" }
-        ],
-        "reportV": 2,
-        "reportHasScreenshot": false,
-        "reportDictated": null
-      }
-    },
-    {
-      "name": "report with audio and empty message",
-      "input": { "type": "idea", "message": "", "dictated": true },
-      "audioBytes": 128,
-      "audioDurationMs": 3200,
-      "isPublicRepo": false,
-      "expect": {
-        "endpointPath": "/v2/feedback",
-        "parts": [
-          { "name": "report", "contentType": "application/json", "filename": null },
-          { "name": "audio", "contentType": "audio/mp4", "filename": "voice.m4a" }
-        ],
-        "reportV": 2,
-        "reportHasScreenshot": false,
-        "reportDictated": true
-      }
-    },
-    {
-      "name": "report with screenshot and audio",
-      "input": { "type": "other", "message": "Both media", "dictated": true },
-      "screenshotBytes": 64,
-      "audioBytes": 128,
-      "audioDurationMs": 4500,
-      "isPublicRepo": false,
-      "expect": {
-        "endpointPath": "/v2/feedback",
-        "parts": [
-          { "name": "report", "contentType": "application/json", "filename": null },
-          { "name": "screenshot", "contentType": "image/jpeg", "filename": "screenshot.jpg" },
-          { "name": "audio", "contentType": "audio/mp4", "filename": "voice.m4a" }
-        ],
-        "reportV": 2,
-        "reportHasScreenshot": false,
-        "reportDictated": true
-      }
-    }
-  ],
+  "uploads": {
+    "expiresAt": "2999-01-01T00:00:00.000Z",
+    "origin": "https://account.r2.cloudflarestorage.com",
+    "requests": [
+      { "name": "text only", "input": { "type": "bug", "message": "Text only" }, "isPublicRepo": false, "expect": { "files": [], "path": "/v2/feedback", "contentType": "application/json", "hasMedia": false } },
+      { "name": "screenshot only", "input": { "type": "bug", "message": "With shot" }, "screenshotBytes": 64, "isPublicRepo": false, "expect": { "files": [ { "kind": "screenshot", "size": 64, "type": "image/jpeg" } ], "path": "/v2/feedback", "contentType": "application/json", "hasMedia": true } },
+      { "name": "audio with empty message", "input": { "type": "idea", "message": "", "dictated": true }, "audioBytes": 128, "audioDurationMs": 3200, "isPublicRepo": false, "expect": { "files": [ { "kind": "audio", "size": 128, "type": "audio/mp4" } ], "path": "/v2/feedback", "contentType": "application/json", "hasMedia": true } },
+      { "name": "video with empty message", "input": { "type": "other", "message": "" }, "videoBytes": 256, "videoDurationMs": 4000, "isPublicRepo": false, "expect": { "files": [ { "kind": "video", "size": 256, "type": "video/mp4" } ], "path": "/v2/feedback", "contentType": "application/json", "hasMedia": true } },
+      { "name": "screenshot audio and video", "input": { "type": "bug", "message": "All media" }, "screenshotBytes": 64, "audioBytes": 128, "audioDurationMs": 3200, "videoBytes": 256, "videoDurationMs": 4000, "isPublicRepo": false, "expect": { "files": [ { "kind": "screenshot", "size": 64, "type": "image/jpeg" }, { "kind": "audio", "size": 128, "type": "audio/mp4" }, { "kind": "video", "size": 256, "type": "video/mp4" } ], "path": "/v2/feedback", "contentType": "application/json", "hasMedia": true } },
+      { "name": "public repo drops every kind", "input": { "type": "bug", "message": "Public" }, "screenshotBytes": 64, "audioBytes": 128, "audioDurationMs": 3200, "videoBytes": 256, "videoDurationMs": 4000, "isPublicRepo": true, "expect": { "files": [], "path": "/v2/feedback", "contentType": "application/json", "hasMedia": false } }
+    ],
+    "status": [
+      { "name": "uploads 201 one file", "request": "uploads", "status": 201, "kinds": ["screenshot"], "body": "{\"ok\":true,\"uploads\":[{\"kind\":\"screenshot\",\"id\":\"11111111111111111111111111111111\",\"url\":\"https://account.r2.cloudflarestorage.com/shots/1.jpg\",\"method\":\"PUT\",\"headers\":{\"content-type\":\"image/jpeg\",\"content-length\":\"64\"},\"expiresAt\":\"2999-01-01T00:00:00.000Z\"}]}", "expect": { "kind": "ok", "kinds": ["screenshot"] } },
+      { "name": "uploads 201 unparsable", "request": "uploads", "status": 201, "kinds": ["screenshot"], "body": "{}", "expect": { "kind": "unexpected", "status": 201 } },
+      { "name": "uploads 201 missing kind", "request": "uploads", "status": 201, "kinds": ["screenshot"], "body": "{\"ok\":true,\"uploads\":[]}", "expect": { "kind": "unexpected", "status": 201 } },
+      { "name": "uploads 201 non-https url", "request": "uploads", "status": 201, "kinds": ["screenshot"], "body": "{\"ok\":true,\"uploads\":[{\"kind\":\"screenshot\",\"id\":\"11111111111111111111111111111111\",\"url\":\"http://account.r2.cloudflarestorage.com/shots/1.jpg\",\"method\":\"PUT\",\"headers\":{},\"expiresAt\":\"2999-01-01T00:00:00.000Z\"}]}", "expect": { "kind": "unexpected", "status": 201 } },
+      { "name": "uploads 201 wrong method", "request": "uploads", "status": 201, "kinds": ["screenshot"], "body": "{\"ok\":true,\"uploads\":[{\"kind\":\"screenshot\",\"id\":\"11111111111111111111111111111111\",\"url\":\"https://account.r2.cloudflarestorage.com/shots/1.jpg\",\"method\":\"POST\",\"headers\":{},\"expiresAt\":\"2999-01-01T00:00:00.000Z\"}]}", "expect": { "kind": "unexpected", "status": 201 } },
+      { "name": "uploads 400 invalid kind", "request": "uploads", "status": 400, "kinds": ["video"], "body": "{\"error\":\"invalid:video\"}", "expect": { "kind": "rejected", "field": "video" } },
+      { "name": "uploads 400 without kind", "request": "uploads", "status": 400, "kinds": ["screenshot"], "body": "{\"error\":\"invalid_body\"}", "expect": { "kind": "rejected", "field": null } },
+      { "name": "uploads 403 private repo only", "request": "uploads", "status": 403, "kinds": ["screenshot"], "body": "{\"error\":\"private_repo_only\"}", "expect": { "kind": "disabled" } },
+      { "name": "uploads 403 app not allowed", "request": "uploads", "status": 403, "kinds": ["screenshot"], "body": "{\"error\":\"app_not_allowed\"}", "expect": { "kind": "disabled" } },
+      { "name": "uploads 429 with header", "request": "uploads", "status": 429, "retryAfter": "30", "kinds": ["screenshot"], "body": "", "expect": { "kind": "retry", "retryAfter": 30 } },
+      { "name": "uploads 429 without header", "request": "uploads", "status": 429, "kinds": ["screenshot"], "body": "", "expect": { "kind": "retry", "retryAfter": 60 } },
+      { "name": "uploads 503 not configured", "request": "uploads", "status": 503, "kinds": ["screenshot"], "body": "{\"error\":\"uploads_not_configured\"}", "expect": { "kind": "mediaUnavailable" } },
+      { "name": "uploads 503 other", "request": "uploads", "status": 503, "kinds": ["screenshot"], "body": "", "expect": { "kind": "retry", "retryAfter": null } },
+      { "name": "uploads 502 upstream", "request": "uploads", "status": 502, "kinds": ["screenshot"], "body": "{\"error\":\"upstream_failed\"}", "expect": { "kind": "retry", "retryAfter": null } },
+      { "name": "uploads 404", "request": "uploads", "status": 404, "kinds": ["screenshot"], "body": "", "expect": { "kind": "unexpected", "status": 404 } },
+      { "name": "put 200", "request": "put", "status": 200, "expect": { "kind": "putOk" } },
+      { "name": "put 201", "request": "put", "status": 201, "expect": { "kind": "putOk" } },
+      { "name": "put 204", "request": "put", "status": 204, "expect": { "kind": "putOk" } },
+      { "name": "put 412 object exists", "request": "put", "status": 412, "expect": { "kind": "putOk" } },
+      { "name": "put 403 expired url", "request": "put", "status": 403, "expect": { "kind": "putReupload" } },
+      { "name": "put 500", "request": "put", "status": 500, "expect": { "kind": "retry" } },
+      { "name": "put 503", "request": "put", "status": 503, "expect": { "kind": "retry" } },
+      { "name": "put 400", "request": "put", "status": 400, "expect": { "kind": "unexpected", "status": 400 } },
+      { "name": "put 404", "request": "put", "status": 404, "expect": { "kind": "unexpected", "status": 404 } }
+    ],
+    "report": [
+      { "name": "report 201 delivered", "status": 201, "body": "{}", "expect": { "kind": "delivered" } },
+      { "name": "report 400 missing video", "status": 400, "body": "{\"error\":\"missing:video\"}", "expect": { "kind": "missing", "media": "video" } },
+      { "name": "report 400 missing audio", "status": 400, "body": "{\"error\":\"missing:audio\"}", "expect": { "kind": "missing", "media": "audio" } },
+      { "name": "report 400 missing screenshot", "status": 400, "body": "{\"error\":\"missing:screenshot\"}", "expect": { "kind": "missing", "media": "screenshot" } },
+      { "name": "report 400 invalid email", "status": 400, "body": "{\"error\":\"invalid:email\"}", "expect": { "kind": "rejected", "field": "email" } },
+      { "name": "report 400 missing without kind", "status": 400, "body": "{\"error\":\"missing:\"}", "expect": { "kind": "rejected", "field": null } }
+    ]
+  },
   "status": [
     { "name": "201 private", "status": 201, "body": "{\"reportId\":\"3f6c2a9e-8d1b-4c7a-9e2f-1a2b3c4d5e6f\"}", "expect": { "kind": "delivered", "issueUrl": null } },
     { "name": "201 public", "status": 201, "body": "{\"reportId\":\"3f6c2a9e-8d1b-4c7a-9e2f-1a2b3c4d5e6f\",\"issueUrl\":\"https://github.com/o/r/issues/7\"}", "expect": { "kind": "delivered", "issueUrl": "https://github.com/o/r/issues/7" } },

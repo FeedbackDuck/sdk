@@ -1,15 +1,8 @@
 @testable import FeedbackDuck
 import Foundation
 
-struct MultipartPart: Equatable {
-    let name: String
-    let filename: String?
-    let contentType: String
-    let data: Data
-}
-
 enum TestSupportError: Error {
-    case invalidMultipart(String)
+    case invalidBody(String)
 }
 
 /// Shared constants and test helpers. Tests never call a real network.
@@ -17,84 +10,72 @@ enum TestSupport {
     /// A neutral https base URL for configs and clients. It never resolves in tests.
     static let endpoint = URL(string: "https://feedback.example.com")!
 
-    static func parseMultipart(contentType: String?, body: Data?) throws -> [MultipartPart] {
-        guard
-            let contentType,
-            let body,
-            let range = contentType.range(of: "multipart/form-data; boundary=")
-        else {
-            throw TestSupportError.invalidMultipart("Missing multipart content-type or body")
-        }
-        let boundary = String(contentType[range.upperBound...]).trimmingCharacters(in: .whitespaces)
-        let boundaryPrefix = Data("--\(boundary)\r\n".utf8)
-        let closingMarker = Data("--\(boundary)--\r\n".utf8)
-        let headerSeparator = Data("\r\n\r\n".utf8)
-        let crlf = Data("\r\n".utf8)
+    /// A far-future `expiresAt` for presigned upload URLs.
+    static let uploadExpiry = "2999-01-01T00:00:00.000Z"
 
-        var cursor = body.startIndex
-        var parts: [MultipartPart] = []
-
-        while cursor < body.endIndex {
-            if body[cursor...].starts(with: closingMarker) {
-                let afterClose = body.index(cursor, offsetBy: closingMarker.count)
-                if afterClose == body.endIndex {
-                    return parts
-                }
-                throw TestSupportError.invalidMultipart("Trailing bytes after closing boundary")
-            }
-            guard body[cursor...].starts(with: boundaryPrefix) else {
-                throw TestSupportError.invalidMultipart("Expected boundary marker at offset \(cursor)")
-            }
-            cursor = body.index(cursor, offsetBy: boundaryPrefix.count)
-            guard let headerEnd = body.range(of: headerSeparator, in: cursor ..< body.endIndex),
-                  let headerText = String(bytes: body[cursor ..< headerEnd.lowerBound], encoding: .utf8)
-            else {
-                throw TestSupportError.invalidMultipart("Missing header separator")
-            }
-            let dataStart = headerEnd.upperBound
-            let nextBoundary = body.range(of: Data("\r\n--\(boundary)".utf8), in: dataStart ..< body.endIndex)
-            guard let nextBoundary else {
-                throw TestSupportError.invalidMultipart("Missing part terminator")
-            }
-            let partData = Data(body[dataStart ..< nextBoundary.lowerBound])
-            cursor = nextBoundary.lowerBound + crlf.count
-            try parts.append(parseHeaders(headerText, data: partData))
+    /// Decodes a JSON request body into a dictionary.
+    static func json(_ body: Data?) throws -> [String: Any] {
+        guard let body, let object = try JSONSerialization.jsonObject(with: body) as? [String: Any] else {
+            throw TestSupportError.invalidBody("Missing or non-object JSON body")
         }
-        throw TestSupportError.invalidMultipart("Missing closing boundary")
+        return object
     }
 
-    static func decodeReportPart(contentType: String?, body: Data?) throws -> FeedbackReport {
-        let parts = try parseMultipart(contentType: contentType, body: body)
-        guard let reportPart = parts.first(where: { $0.name == "report" }) else {
-            throw TestSupportError.invalidMultipart("Missing report part")
+    /// Decodes the `POST /v2/feedback` body into a report.
+    static func decodeReport(_ body: Data?) throws -> FeedbackReport {
+        guard let body else {
+            throw TestSupportError.invalidBody("Missing report body")
         }
-        return try JSONDecoder().decode(FeedbackReport.self, from: reportPart.data)
+        return try JSONDecoder().decode(FeedbackReport.self, from: body)
     }
 
-    private static func parseHeaders(_ headerText: String, data: Data) throws -> MultipartPart {
-        var name: String?
-        var filename: String?
-        var partType: String?
-        for line in headerText.components(separatedBy: "\r\n") {
-            if line.lowercased().hasPrefix("content-disposition:") {
-                name = extractQuotedParam("name", in: line)
-                filename = extractQuotedParam("filename", in: line)
-            } else if line.lowercased().hasPrefix("content-type:") {
-                partType = String(line.dropFirst("content-type:".count)).trimmingCharacters(in: .whitespaces)
-            }
-        }
-        guard let name, let partType else {
-            throw TestSupportError.invalidMultipart("Incomplete part headers: \(headerText)")
-        }
-        return MultipartPart(name: name, filename: filename, contentType: partType, data: data)
+    /// The `media` object of a report body, or nil when the key is absent.
+    static func media(in json: [String: Any]) -> [String: String]? {
+        json["media"] as? [String: String]
     }
 
-    private static func extractQuotedParam(_ param: String, in header: String) -> String? {
-        let token = "\(param)=\""
-        guard
-            let start = header.range(of: token)?.upperBound,
-            let end = header[start...].firstIndex(of: "\"")
-        else { return nil }
-        return String(header[start ..< end])
+    /// A 32-character hex ID for one media kind.
+    static func uploadID(_ kind: String) -> String {
+        String(repeating: String(kind.prefix(1)), count: 32)
+    }
+
+    /// A presigned upload URL on the R2 host, not on the Worker host.
+    static func uploadURL(_ kind: String) -> String {
+        "https://account.r2.cloudflarestorage.com/" + uploadPath(kind)
+    }
+
+    /// The exact content type of one media kind.
+    static func uploadContentType(_ kind: String) -> String {
+        switch kind {
+        case "screenshot": "image/jpeg"
+        case "audio": "audio/mp4"
+        default: "video/mp4"
+        }
+    }
+
+    private static func uploadPath(_ kind: String) -> String {
+        switch kind {
+        case "screenshot": "shots/s.jpg"
+        case "audio": "voice/a.m4a"
+        default: "video/v.mp4"
+        }
+    }
+
+    /// Builds a `201` body for `POST /v2/uploads`, one entry per kind, in the given order.
+    static func uploadsBody(_ kinds: [String], suffix: String = "") -> String {
+        let uploads: [[String: Any]] = kinds.map { kind in
+            var entry: [String: Any] = ["kind": kind, "id": uploadID(kind)]
+            entry["url"] = uploadURL(kind) + suffix
+            entry["method"] = "PUT"
+            let headers = ["content-type": uploadContentType(kind), "x-amz-signature": "abc"]
+            entry["headers"] = headers
+            entry["expiresAt"] = uploadExpiry
+            return entry
+        }
+        let root: [String: Any] = ["ok": true, "uploads": uploads]
+        guard let data = try? JSONSerialization.data(withJSONObject: root) else {
+            return "{}"
+        }
+        return String(bytes: data, encoding: .utf8) ?? "{}"
     }
 }

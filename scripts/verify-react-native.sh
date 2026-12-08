@@ -77,9 +77,15 @@ required = [
     "ios/Vendor/FeedbackDuck/Core/FeedbackDuckBundle.swift",
     "ios/Vendor/FeedbackDuck/FeedbackDuck.swift",
     "ios/Vendor/FeedbackDuck/Resources/Localizable.xcstrings",
+    "ios/Vendor/FeedbackDuck/Core/FeedbackDuckVideoRecorder.swift",
+    "ios/Vendor/FeedbackDuck/Core/FeedbackDuckVideoAssetWriter.swift",
+    "ios/Vendor/FeedbackDuck/UI/FeedbackDuckVideoSession.swift",
     "android/build.gradle",
     "android/src/main/java/com/eslamx/feedbackduck/reactnative/FeedbackDuckModule.kt",
     "android/src/vendor/kotlin/com/eslamx/feedbackduck/FeedbackDuck.kt",
+    "android/src/vendor/kotlin/com/eslamx/feedbackduck/FeedbackDuckSurfaceCompositor.kt",
+    "android/src/vendor/kotlin/com/eslamx/feedbackduck/FeedbackDuckScreenVideoSession.kt",
+    "android/src/vendor/kotlin/com/eslamx/feedbackduck/FeedbackDuckScreenVideoEncoder.kt",
     "README.md",
     "CHANGELOG.md",
     "LICENSE",
@@ -227,12 +233,15 @@ PY
 )"
     echo "[verify-react-native] Building workspace=$WORKSPACE scheme=$SCHEME"
     IOS_CONFIGURATION="${RN_IOS_CONFIGURATION:-Debug}"
+    IOS_ARCHS="${RN_IOS_ARCHS:-$(uname -m)}"
     IOS_ARGS=(-workspace "$WORKSPACE" -scheme "$SCHEME" -configuration "$IOS_CONFIGURATION" -sdk iphonesimulator -destination "generic/platform=iOS Simulator")
     if [[ -n "${RN_IOS_DERIVED_DATA_PATH:-}" ]]; then
       IOS_ARGS+=(-derivedDataPath "$RN_IOS_DERIVED_DATA_PATH")
     fi
-    run_with_timeout 900 xcodebuild build \
+    run_with_timeout "${RN_IOS_BUILD_TIMEOUT_SEC:-1200}" xcodebuild build \
       ${IOS_ARGS[@]+"${IOS_ARGS[@]}"} \
+      ARCHS="$IOS_ARCHS" \
+      ONLY_ACTIVE_ARCH=YES \
       CODE_SIGNING_ALLOWED=NO \
       -quiet
   )

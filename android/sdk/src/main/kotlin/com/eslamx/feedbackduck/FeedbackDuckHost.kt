@@ -2,10 +2,13 @@ package com.eslamx.feedbackduck
 
 import android.content.Context
 import android.hardware.SensorManager
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -40,8 +43,14 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -53,6 +62,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /**
  * Wraps the host app's root composable to provide the floating feedback bubble
@@ -103,7 +113,8 @@ internal fun FeedbackDuckOverlayContent(
     val density = LocalDensity.current
     val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val config = remember(configVersion) { FeedbackDuck.currentConfig() }
-    val shouldShowBubble = config != null && sdkState.bubbleEnabled && !sdkState.isPresented && !imeVisible
+    val shouldShowBubble = config != null && sdkState.bubbleEnabled && !sdkState.isPresented &&
+        !sdkState.isRecordingScreen && !imeVisible
     val shouldDetectShake = config != null && sdkState.shakeEnabled && !sdkState.isPresented
 
     SideEffect {
@@ -171,6 +182,9 @@ internal fun FeedbackDuckOverlayContent(
                     FeedbackDuck.present(overlayContext, FeedbackDuckOpenTrigger.Bubble)
                 }
             },
+            onRecordScreen = {
+                FeedbackDuck.startScreenRecordingFromBubble(overlayContext)
+            },
             onBubbleBoundsChanged = { left, top, right, bottom ->
                 onBubbleBoundsChanged?.invoke(left, top, right, bottom, true)
             },
@@ -178,11 +192,13 @@ internal fun FeedbackDuckOverlayContent(
     }
 }
 
+@Suppress("LongMethod")
 @Composable
 private fun FeedbackBubbleOverlay(
     config: FeedbackDuckConfig,
     darkTheme: Boolean,
     onClick: () -> Unit,
+    onRecordScreen: () -> Unit,
     onBubbleBoundsChanged: ((left: Float, top: Float, right: Float, bottom: Float) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
@@ -226,6 +242,29 @@ private fun FeedbackBubbleOverlay(
         var dragX by remember { mutableFloatStateOf(0f) }
         var dragY by remember { mutableFloatStateOf(0f) }
 
+        val onOpenForm = onClick
+        val canRecordFromBubble = config.effectiveFields.video == FeedbackDuckVideoMode.Optional
+        val longPressMoveThresholdPx = with(density) {
+            ScreenVideoEntryRules.MOVE_CANCEL_DP.dp.toPx()
+        }
+        val recordLabel = stringResource(R.string.feedback_video_bubble_action)
+        val view = LocalView.current
+        var pressActive by remember { mutableStateOf(false) }
+        var pressMoved by remember { mutableStateOf(false) }
+        var longPressFired by remember { mutableStateOf(false) }
+
+        LaunchedEffect(pressActive, pressMoved, canRecordFromBubble) {
+            if (!pressActive || pressMoved || !canRecordFromBubble) return@LaunchedEffect
+            withFrameNanos { }
+            delay(ScreenVideoEntryRules.LONG_PRESS_MS)
+            if (pressActive && !pressMoved) {
+                longPressFired = true
+                pressActive = false
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                onRecordScreen()
+            }
+        }
+
         val resolvedOffset = BubbleSnapMath.resolveOffset(savedPosition, bounds)
         val displayX = if (isDragging) dragX else resolvedOffset.first
         val displayY = if (isDragging) dragY else resolvedOffset.second
@@ -245,6 +284,55 @@ private fun FeedbackBubbleOverlay(
                 .semantics {
                     testTag = "feedback.bubble"
                     contentDescription = bubbleLabel
+                    role = Role.Button
+                    onClick(label = bubbleLabel) {
+                        onOpenForm()
+                        true
+                    }
+                    if (canRecordFromBubble) {
+                        customActions = listOf(
+                            CustomAccessibilityAction(recordLabel) {
+                                onRecordScreen()
+                                true
+                            },
+                        )
+                    }
+                }
+                .pointerInput(bounds, longPressMoveThresholdPx, canRecordFromBubble) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startX = down.position.x
+                        val startY = down.position.y
+                        pressActive = true
+                        pressMoved = false
+                        longPressFired = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            val distance = ScreenVideoEntryRules.distancePx(
+                                startX = startX,
+                                startY = startY,
+                                x = change.position.x,
+                                y = change.position.y,
+                            )
+                            if (!change.pressed) {
+                                val isTap = !longPressFired &&
+                                    !ScreenVideoEntryRules.shouldCancelLongPress(
+                                        distance,
+                                        longPressMoveThresholdPx,
+                                    )
+                                pressActive = false
+                                if (isTap) onOpenForm()
+                                break
+                            }
+                            if (ScreenVideoEntryRules.shouldCancelLongPress(distance, longPressMoveThresholdPx)) {
+                                // A move of 6 dp or more keeps the drag and cancels the long-press.
+                                pressMoved = true
+                                pressActive = false
+                            }
+                        }
+                        pressActive = false
+                    }
                 }
                 .pointerInput(bounds) {
                     detectDragGestures(
@@ -278,11 +366,6 @@ private fun FeedbackBubbleOverlay(
                         },
                     )
                 }
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = bubbleLabel,
-                    onClick = onClick,
-                ),
         ) {
             FeedbackBubbleMarkContent(tint = palette.onAccent)
         }

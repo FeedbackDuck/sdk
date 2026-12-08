@@ -147,6 +147,33 @@ struct BubbleAndStringsTests {
         #expect(abs(clampedRight.y - 684) < 0.001)
     }
 
+    @Test("Drag mirrors in RTL without inverting the finger movement")
+    func bubbleDragMirrorsInRTL() {
+        let width: CGFloat = 390
+        let margins = BubbleGeometry.SafeMargins(top: 59, left: 0, bottom: 34, right: 0)
+        // RTL trailing rests on the physical left edge (x = 38).
+        let restedPhysical = BubbleGeometry.snappedX(
+            for: .trailing,
+            containerWidth: width,
+            safeMargins: margins,
+            isRTL: true
+        )
+        #expect(abs(restedPhysical - 38) < 0.001)
+
+        // SwiftUI .position() flips logical x in RTL: physical 38 needs logical 352.
+        let restedLayout = BubbleGeometry.layoutX(restedPhysical, containerWidth: width, isRTL: true)
+        #expect(abs(restedLayout - (width - 38)) < 0.001)
+        let ltrLayout = BubbleGeometry.layoutX(restedPhysical, containerWidth: width, isRTL: false)
+        #expect(abs(ltrLayout - restedPhysical) < 0.001)
+
+        // A finger dragging right by +40 pt increases physical x to 78 and shifts layout x by -40
+        // so SwiftUI's RTL mirror places the rendered bubble 40 pt to the right.
+        let movedPhysical = restedPhysical + 40
+        let movedLayout = BubbleGeometry.layoutX(movedPhysical, containerWidth: width, isRTL: true)
+        #expect(abs(movedPhysical - 78) < 0.001)
+        #expect(abs(movedLayout - (restedLayout - 40)) < 0.001)
+    }
+
     @Test("Preferences persist bubble position under feedbackDuck keys")
     func preferencesPersistence() throws {
         let suite = "com.eslamx.feedbackduck.tests.prefs.\(UUID().uuidString)"

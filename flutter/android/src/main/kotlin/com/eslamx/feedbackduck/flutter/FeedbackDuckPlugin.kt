@@ -21,6 +21,7 @@ import com.eslamx.feedbackduck.FeedbackDuckTheme
 import com.eslamx.feedbackduck.FeedbackDuckTrigger
 import com.eslamx.feedbackduck.FeedbackDuckTypeKind
 import com.eslamx.feedbackduck.FeedbackDuckTypeOption
+import com.eslamx.feedbackduck.FeedbackDuckVideoMode
 import com.eslamx.feedbackduck.FeedbackDuckVoiceMode
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -251,12 +252,18 @@ private fun WireVoiceMode.toNative(): FeedbackDuckVoiceMode = when (this) {
     WireVoiceMode.OPTIONAL -> FeedbackDuckVoiceMode.Optional
 }
 
+private fun WireVideoMode.toNative(): FeedbackDuckVideoMode = when (this) {
+    WireVideoMode.OFF -> FeedbackDuckVideoMode.Off
+    WireVideoMode.OPTIONAL -> FeedbackDuckVideoMode.Optional
+}
+
 private fun WireFields.toNative(): FeedbackDuckFields = FeedbackDuckFields(
     title = title.toNative(),
     email = email.toNative(),
     screenshot = screenshot.toNative(),
     markup = markup,
     voice = voice.toNative(),
+    video = video.toNative(),
 )
 
 private fun WireTypeKind.toNative(): FeedbackDuckTypeKind = when (this) {

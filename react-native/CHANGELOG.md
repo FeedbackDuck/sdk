@@ -2,6 +2,13 @@
 
 All notable changes to `@feedback-duck/react-native`.
 
+## 3.2.0 - 2026-12-08
+
+### Added
+
+- `fields.video` with `FeedbackDuckVideoMode` (`'off'` or `'optional'`). Private repos only: it shows native H.264 screen video capture up to 30 s, with no audio track. `publicRepo` forces it off, the same as `email`, `screenshot`, and `voice`.
+- `FeedbackDuckVideoMode` type export from the package root.
+
 ## 3.1.0 - 2026-12-06
 
 ### Added

@@ -1,10 +1,19 @@
 package com.eslamx.feedbackduck
 
+import java.io.File
+
 /** Wire values for the feedback type. The server rejects unknown values. */
 internal enum class FeedbackType(val wire: String) {
     BUG("bug"),
     IDEA("idea"),
     OTHER("other"),
+}
+
+/** Media kinds. Declaration order is the wire order: screenshot, audio, video. */
+internal enum class MediaKind(val wire: String, val contentType: String) {
+    SCREENSHOT("screenshot", "image/jpeg"),
+    AUDIO("audio", "audio/mp4"),
+    VIDEO("video", "video/mp4"),
 }
 
 /** Contract limits. The server enforces the same values. */
@@ -21,6 +30,8 @@ internal object FeedbackLimits {
     const val MAX_SCREENSHOT_SIDE = 2048
     const val MAX_AUDIO_BYTES = 524_288
     const val MAX_AUDIO_DURATION_MS = 120_000
+    const val MAX_VIDEO_BYTES = 4_194_304
+    const val MAX_VIDEO_DURATION_MS = 30_000
     const val CAPTURE_MAX_LONG_SIDE = 1600
     const val MAX_DRAFT_LABEL = 40
     const val PLATFORM_ANDROID = "android"
@@ -98,7 +109,32 @@ internal class VoiceNote(
     }
 }
 
-/** One feedback report. The wire form is [toJson] (excludes [screenshotBytes] and [voiceNote]). */
+/**
+ * One recorded video clip attached to a report. The bytes stay in [file] and the upload
+ * streams them, so a clip never sits in memory. The clip is not part of the report JSON.
+ */
+internal class VideoClip(
+    val file: File,
+    val durationMs: Long,
+    val sizeBytes: Long,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is VideoClip &&
+                file == other.file &&
+                durationMs == other.durationMs &&
+                sizeBytes == other.sizeBytes
+            )
+
+    override fun hashCode(): Int {
+        var result = file.hashCode()
+        result = 31 * result + durationMs.hashCode()
+        result = 31 * result + sizeBytes.hashCode()
+        return result
+    }
+}
+
+/** One feedback report. The wire form is [toJson] (excludes [screenshotBytes], [voiceNote], [videoClip]). */
 internal data class FeedbackReport(
     val appId: String,
     val reportId: String,
@@ -111,6 +147,7 @@ internal data class FeedbackReport(
     val dictated: Boolean? = null,
     val screenshotBytes: ByteArray? = null,
     val voiceNote: VoiceNote? = null,
+    val videoClip: VideoClip? = null,
 ) {
     /** Trim text and drop empty optional values. Call this before you save or send. */
     fun normalized(): FeedbackReport = copy(
@@ -125,9 +162,16 @@ internal data class FeedbackReport(
     /** A copy without the contact address. Call this when the target repo is public. */
     fun withoutEmail(): FeedbackReport = copy(email = null)
 
-    /** Apply the repo policy. A public repo strips email, dictated flag, screenshot, and voice note. */
+    /** Apply the repo policy. A public repo strips email, dictated flag, screenshot, voice note, and video. */
     fun forRepo(isPublicRepo: Boolean): FeedbackReport =
-        if (isPublicRepo) copy(email = null, dictated = null, screenshotBytes = null, voiceNote = null) else this
+        if (isPublicRepo) {
+            copy(email = null, dictated = null, screenshotBytes = null, voiceNote = null, videoClip = null)
+        } else {
+            this
+        }
+
+    /** True when at least one media file goes straight to storage. */
+    fun hasMedia(): Boolean = screenshotBytes != null || voiceNote != null || videoClip != null
 
     /** Return the first problem, or null when the report is valid. */
     @Suppress("ReturnCount")
@@ -144,8 +188,16 @@ internal data class FeedbackReport(
             if (voice.m4aBytes.size > FeedbackLimits.MAX_AUDIO_BYTES) return FeedbackProblem.AUDIO_TOO_LARGE
             if (voice.durationMs > FeedbackLimits.MAX_AUDIO_DURATION_MS) return FeedbackProblem.AUDIO_TOO_LONG
         }
+        val video = clean.videoClip
+        if (video != null) {
+            if (video.sizeBytes <= 0 || video.durationMs <= 0) return FeedbackProblem.VIDEO_INVALID
+            if (video.sizeBytes > FeedbackLimits.MAX_VIDEO_BYTES) return FeedbackProblem.VIDEO_TOO_LARGE
+            if (video.durationMs > FeedbackLimits.MAX_VIDEO_DURATION_MS) return FeedbackProblem.VIDEO_INVALID
+        }
         val messageLength = FeedbackLimits.codePointCount(clean.message)
-        if (messageLength == 0 && clean.voiceNote == null) return FeedbackProblem.EMPTY_MESSAGE
+        if (messageLength == 0 && clean.voiceNote == null && clean.videoClip == null) {
+            return FeedbackProblem.EMPTY_MESSAGE
+        }
         if (messageLength > FeedbackLimits.MAX_MESSAGE) return FeedbackProblem.MESSAGE_TOO_LONG
         val title = clean.title
         if (title != null && FeedbackLimits.codePointCount(title) > FeedbackLimits.MAX_TITLE) {
@@ -164,8 +216,23 @@ internal data class FeedbackReport(
         return null
     }
 
-    /** Encoded JSON size in UTF-8 bytes (16384-byte rule covers wire JSON only). */
-    fun bodySizeBytes(): Int = toJson().toByteArray(Charsets.UTF_8).size
+    /**
+     * Encoded JSON size in UTF-8 bytes. The 16384-byte rule covers the JSON body only:
+     * the report plus its media IDs. Media bytes never count against it (decision 19).
+     * Each present kind adds a full-length placeholder ID, so the check is an upper bound.
+     */
+    fun bodySizeBytes(): Int =
+        FeedbackJson.encodeReport(normalized(), mediaIdPlaceholders()).toByteArray(Charsets.UTF_8).size
+
+    /** The media kinds this report uploads, in wire order. */
+    fun mediaKinds(): List<MediaKind> = buildList {
+        if (screenshotBytes != null) add(MediaKind.SCREENSHOT)
+        if (voiceNote != null) add(MediaKind.AUDIO)
+        if (videoClip != null) add(MediaKind.VIDEO)
+    }
+
+    private fun mediaIdPlaceholders(): Map<MediaKind, String>? =
+        if (!hasMedia()) null else mediaKinds().associateWith { MEDIA_ID_PLACEHOLDER }
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -180,7 +247,8 @@ internal data class FeedbackReport(
             diagnostics == other.diagnostics &&
             dictated == other.dictated &&
             screenshotBytes.contentEqualsNullable(other.screenshotBytes) &&
-            voiceNote == other.voiceNote
+            voiceNote == other.voiceNote &&
+            videoClip == other.videoClip
     }
 
     override fun hashCode(): Int {
@@ -195,6 +263,7 @@ internal data class FeedbackReport(
         result = 31 * result + (dictated?.hashCode() ?: 0)
         result = 31 * result + (screenshotBytes?.contentHashCode() ?: 0)
         result = 31 * result + (voiceNote?.hashCode() ?: 0)
+        result = 31 * result + (videoClip?.hashCode() ?: 0)
         return result
     }
 
@@ -226,6 +295,9 @@ internal data class FeedbackReport(
     }
 
     companion object {
+        /** A full-length media ID. The 16384-byte check uses it as an upper bound. */
+        private const val MEDIA_ID_PLACEHOLDER = "00000000000000000000000000000000"
+
         /** True when the email matches the contract pattern and length limit. */
         fun isEmailValid(email: String): Boolean =
             FeedbackLimits.codePointCount(email) <= FeedbackLimits.MAX_EMAIL && EMAIL_PATTERN.matches(email)
@@ -251,6 +323,8 @@ internal enum class FeedbackProblem {
     AUDIO_TOO_LARGE,
     AUDIO_TOO_LONG,
     AUDIO_INVALID,
+    VIDEO_TOO_LARGE,
+    VIDEO_INVALID,
 }
 
 private fun ByteArray?.contentEqualsNullable(other: ByteArray?): Boolean = when {
@@ -300,6 +374,11 @@ internal sealed interface FeedbackDuckResult {
 
     /** 403. The app is unknown or disabled. Keep the draft. */
     data object Disabled : FeedbackDuckResult {
+        override val isRetryable: Boolean get() = false
+    }
+
+    /** `/v2/uploads` 503 `uploads_not_configured`. This Worker cannot take media. Keep the draft. */
+    data object MediaUnavailable : FeedbackDuckResult {
         override val isRetryable: Boolean get() = false
     }
 
@@ -364,7 +443,8 @@ internal sealed interface JsonValue {
 
 /** JSON encoding and decoding for the wire body and the local draft. */
 internal object FeedbackJson {
-    fun encodeReport(report: FeedbackReport): String = stringify(reportValue(report))
+    fun encodeReport(report: FeedbackReport, media: Map<MediaKind, String>? = null): String =
+        stringify(reportValue(report, media))
 
     /** The exact preview text. It keeps sorted keys and drops identifiers. */
     fun previewText(report: FeedbackReport): String {
@@ -374,8 +454,8 @@ internal object FeedbackJson {
         return prettyStringify(JsonValue.ObjectValue(fields))
     }
 
-    /** The wire object for one report. The local draft reuses it. */
-    fun reportValue(report: FeedbackReport): JsonValue.ObjectValue {
+    /** The wire object for one report. The local draft reuses it (with no media IDs). */
+    fun reportValue(report: FeedbackReport, media: Map<MediaKind, String>? = null): JsonValue.ObjectValue {
         val fields = linkedMapOf<String, JsonValue>(
             "v" to JsonValue.IntValue(FeedbackLimits.VERSION.toLong()),
             "appId" to JsonValue.TextValue(report.appId),
@@ -397,6 +477,15 @@ internal object FeedbackJson {
         report.email?.let { fields["email"] = JsonValue.TextValue(it) }
         if (report.dictated == true) {
             fields["dictated"] = JsonValue.BoolValue(true)
+        }
+        if (!media.isNullOrEmpty()) {
+            val ids = linkedMapOf<String, JsonValue>()
+            for (kind in MediaKind.entries) {
+                media[kind]?.let { ids[kind.wire] = JsonValue.TextValue(it) }
+            }
+            if (ids.isNotEmpty()) {
+                fields["media"] = JsonValue.ObjectValue(ids)
+            }
         }
         return JsonValue.ObjectValue(fields)
     }
@@ -467,6 +556,13 @@ internal object FeedbackJson {
         val error = textField(body, "error") ?: return null
         if (!error.startsWith("invalid:")) return null
         return error.removePrefix("invalid:").takeIf { it.isNotEmpty() }
+    }
+
+    /** The media kind after `missing:`. Any other error text yields null. */
+    fun missingField(body: String): String? {
+        val error = textField(body, "error") ?: return null
+        if (!error.startsWith("missing:")) return null
+        return error.removePrefix("missing:").takeIf { it.isNotEmpty() }
     }
 
     fun objectField(value: JsonValue?, key: String): JsonValue? =

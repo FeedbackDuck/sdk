@@ -2,7 +2,8 @@
 
 In-app feedback for iOS and Android. Each report becomes a GitHub issue
 through the Feedback Duck Worker. No third-party runtime dependency.
-No analytics. Text, optional screenshot, and optional voice note.
+No analytics. Text, optional screenshot, optional voice note, and optional
+screen video.
 
 - API contract: `docs/API.md`
 - Wire contract and shared test vectors: `contract/`
@@ -86,7 +87,7 @@ Maven Central coordinates come later.
 Install `@feedback-duck/react-native` from the release tarball (Expo SDK 58 / React Native 0.88, dev build required):
 
 ```bash
-npx expo install https://github.com/FeedbackDuck/sdk/releases/download/v3.1.0/feedback-duck-react-native-3.1.0.tgz
+npx expo install https://github.com/FeedbackDuck/sdk/releases/download/v3.2.0/feedback-duck-react-native-3.2.0.tgz
 ```
 
 Read [react-native/README.md](react-native/README.md) for plugin setup, bare React Native steps, and usage.
@@ -101,7 +102,7 @@ dependencies:
     git:
       url: https://github.com/FeedbackDuck/sdk
       path: flutter
-      ref: v3.1.0
+      ref: v3.2.0
 ```
 
 Read `flutter/README.md` for iOS 17, Android minSdk 26, and permission setup.
@@ -110,7 +111,7 @@ Read `flutter/README.md` for iOS 17, Android minSdk 26, and permission setup.
 
 The Gradle module is now `:sdk`. It was `:feedbackduck`.
 
-- Change your dependency to `com.eslamx.feedbackduck:sdk:3.1.0`.
+- Change your dependency to `com.eslamx.feedbackduck:sdk:3.2.0`.
 - Pass your base Worker URL in `FeedbackDuckConfig.endpoint` (the SDK posts to `<endpoint>/v2/feedback`).
 
 ## Configure
@@ -192,9 +193,10 @@ The config has grouped options with the same names on iOS and Android:
 ### Fields
 
 `title`, `email`, and `screenshot` can be `off`, `optional`, or `required`.
-`voice` can be `off` (default) or `optional`.
-The message is always required unless a voice note is attached. A required field blocks Preview until the
-user fills it. On a public repo `email`, `screenshot`, and `voice` are always off.
+`voice` and `video` can each be `off` (default) or `optional`.
+The message is always required unless a voice note or a screen video is
+attached. A required field blocks Preview until the user fills it. On a public
+repo `email`, `screenshot`, `voice`, and `video` are always off.
 
 ```swift
 let config = FeedbackDuckConfig(
@@ -206,7 +208,8 @@ let config = FeedbackDuckConfig(
         email: .off,
         screenshot: .optional,
         markup: true,
-        voice: .optional
+        voice: .optional,
+        video: .optional
     )
 )
 ```
@@ -222,8 +225,37 @@ val config = FeedbackDuckConfig(
         screenshot = FeedbackDuckFieldMode.Optional,
         markup = true,
         voice = FeedbackDuckVoiceMode.Optional,
+        video = FeedbackDuckVideoMode.Optional,
     ),
 )
+```
+
+### Screen video
+
+With `video = optional` on a private repo, the form shows **Record screen**,
+and a long-press on the bubble starts a recording. The form hides while
+recording and a stop pill shows the timer. Stop returns to the form with a
+thumbnail, the duration, play, and delete.
+
+- Up to 30 seconds, H.264 `.mp4`, 720 px short side, 1 Mbps, no audio track.
+- The clip stops and keeps on background, a call, screen lock, rotation, or
+  three capture errors in a row. A clip under 1 second is dropped.
+- Over 4 MiB: one re-encode at 700 kbps, then an offer to trim to the last
+  20 seconds.
+- Only the app windows are recorded. iOS uses the app-level ReplayKit capture
+  and the Android compositor. The SDK bubble hides while recording. The iOS
+  stop pill is a separate window. ReplayKit has no documented window
+  exclusion, so check a device build if the pill must never appear.
+- The video is kept for 90 days, like every other media type.
+- No permission is needed. ReplayKit consent is a system alert on the first
+  recording.
+
+```swift
+fields: FeedbackDuckFields(video: .optional)
+```
+
+```kotlin
+fields = FeedbackDuckFields(video = FeedbackDuckVideoMode.Optional),
 ```
 
 ### Types
@@ -303,7 +335,7 @@ publicRepo: FeedbackDuckPublicRepo(slug: "my-org/my-app")
 publicRepo = FeedbackDuckPublicRepo("my-org/my-app"),
 ```
 
-## Screenshots, voice notes, and privacy
+## Screenshots, voice notes, videos, and privacy
 
 The screenshot field is on by default. When it is not off, add **Photos**
 (optional, user-initiated) to your App Store privacy form and your Play Data
@@ -321,8 +353,13 @@ Apple **Audio Data** and Google Play **Voice or sound recordings** (optional,
 user-initiated, app functionality, not linked, no tracking). On-device
 transcription alone adds no store privacy label.
 
-State on your privacy page that Feedback Duck stores attached screenshots and
-voice notes in Cloudflare R2 for 180 days.
+When `fields.video` is `optional`, add Apple **Photos or Videos** and Google
+Play **Videos** (optional, user-initiated, app functionality, no tracking).
+"No audio track" means the clip carries no microphone audio. "Not linked to
+identity" is true only when the email field is empty.
+
+State on your privacy page that Feedback Duck stores attached screenshots,
+voice notes, and videos in Cloudflare R2 for 90 days.
 
 ## Brand
 

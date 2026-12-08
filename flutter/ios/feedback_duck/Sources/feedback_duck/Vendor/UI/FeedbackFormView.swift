@@ -7,7 +7,7 @@ struct FeedbackDuckRootView: View {
     let theme: FeedbackDuckTheme
 
     init(runtime: FeedbackDuckRuntime) {
-        _model = State(initialValue: FeedbackDuckFormModel(runtime: runtime))
+        _model = State(initialValue: runtime.makeOrResumeFormModel())
         theme = runtime.config.theme
     }
 
@@ -94,6 +94,12 @@ struct FeedbackFormView: View {
                     messageField
                     if model.hasVoiceNoteRow || model.voiceError != nil {
                         FeedbackFormVoiceSectionView(model: model, theme: theme, palette: palette)
+                    }
+                    if model.hasVideoRow || model.hasVideoNotice {
+                        FeedbackFormVideoSectionView(model: model, theme: theme, palette: palette)
+                    }
+                    if model.canShowRecordButton, !model.hasVideoRow {
+                        FeedbackRecordScreenButton(model: model, theme: theme, palette: palette)
                     }
                     if model.fields.email != .off {
                         emailField

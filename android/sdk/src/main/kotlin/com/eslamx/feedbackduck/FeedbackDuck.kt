@@ -14,6 +14,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.PixelCopy
+import android.view.SurfaceView
 import android.view.Window
 import android.view.WindowManager
 import androidx.core.graphics.createBitmap
@@ -39,10 +40,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-
-internal fun interface WindowPixelCopyRequester {
-    fun request(window: Window, destBitmap: Bitmap, handler: Handler, onResult: (Int) -> Unit)
-}
 
 /** How the form was asked to open. Only a user action plays the open quack. */
 internal enum class FeedbackDuckOpenTrigger {
@@ -85,8 +82,24 @@ object FeedbackDuck {
     private val hostBubbleVisible = AtomicBoolean(false)
     private val openSoundPending = AtomicBoolean(false)
 
-    private val defaultPixelCopyRequester = WindowPixelCopyRequester { window, destBitmap, handler, onResult ->
-        PixelCopy.request(window, destBitmap, { copyResult -> onResult(copyResult) }, handler)
+    private val defaultPixelCopyRequester = object : SurfacePixelCopyRequester {
+        override fun requestWindow(
+            window: Window,
+            destBitmap: Bitmap,
+            handler: Handler,
+            onResult: (Int) -> Unit,
+        ) {
+            PixelCopy.request(window, destBitmap, { copyResult -> onResult(copyResult) }, handler)
+        }
+
+        override fun requestSurface(
+            surfaceView: SurfaceView,
+            destBitmap: Bitmap,
+            handler: Handler,
+            onResult: (Int) -> Unit,
+        ) {
+            PixelCopy.request(surfaceView, destBitmap, { copyResult -> onResult(copyResult) }, handler)
+        }
     }
 
     private val defaultFrameWaiter = CaptureFrameWaiter { signal, onReady ->
@@ -98,7 +111,10 @@ object FeedbackDuck {
     }
 
     @Volatile
-    internal var pixelCopyRequester: WindowPixelCopyRequester = defaultPixelCopyRequester
+    internal var pixelCopyRequester: SurfacePixelCopyRequester = defaultPixelCopyRequester
+
+    @Volatile
+    internal var surfaceLayerProvider: SurfaceLayerProvider = DefaultSurfaceLayerProvider
 
     @Volatile
     internal var captureFrameWaiter: CaptureFrameWaiter = defaultFrameWaiter
@@ -114,6 +130,16 @@ object FeedbackDuck {
 
     @Volatile
     private var resumedHostActivity: WeakReference<Activity>? = null
+
+    /** The last host activity, kept while the SDK form covers it (screen video capture). */
+    @Volatile
+    private var lastHostActivity: WeakReference<Activity>? = null
+
+    @Volatile
+    private var activeVideoSession: ScreenVideoSession? = null
+
+    @Volatile
+    private var formActivity: WeakReference<Activity>? = null
 
     private val activityStates = WeakHashMap<Activity, Lifecycle.State>()
 
@@ -148,6 +174,7 @@ object FeedbackDuck {
         override fun onActivityResumed(activity: Activity) {
             if (activity !is FeedbackDuckActivity) {
                 resumedHostActivity = WeakReference(activity)
+                lastHostActivity = WeakReference(activity)
                 activityStates[activity] = Lifecycle.State.RESUMED
                 FeedbackDuckOverlayManager.onActivityLifecycleStateChanged(activity, Lifecycle.State.RESUMED)
             }
@@ -167,6 +194,8 @@ object FeedbackDuck {
             if (activity !is FeedbackDuckActivity) {
                 activityStates[activity] = Lifecycle.State.CREATED
                 FeedbackDuckOverlayManager.onActivityLifecycleStateChanged(activity, Lifecycle.State.CREATED)
+                // The host left the screen. Keep the clip so far (decision 6).
+                activeVideoSession?.onInterruption(ScreenVideoStopReason.Background)
             }
         }
 
@@ -175,6 +204,10 @@ object FeedbackDuck {
         override fun onActivityDestroyed(activity: Activity) {
             if (resumedHostActivity?.get() === activity) {
                 resumedHostActivity = null
+            }
+            if (lastHostActivity?.get() === activity) {
+                activeVideoSession?.onInterruption(ScreenVideoStopReason.HostDestroyed)
+                lastHostActivity = null
             }
             activityStates.remove(activity)
             if (activity !is FeedbackDuckActivity) {
@@ -795,8 +828,13 @@ object FeedbackDuck {
             return
         }
 
+        val (destWidth, destHeight) = ScreenshotBitmapCodec.scaledSize(
+            width = decor.width,
+            height = decor.height,
+            maxLongSide = FeedbackLimits.CAPTURE_MAX_LONG_SIDE,
+        )
         val rawBitmap = try {
-            createBitmap(decor.width, decor.height)
+            createBitmap(destWidth, destHeight)
         } catch (_: IllegalArgumentException) {
             onFinished(null)
             return
@@ -808,7 +846,16 @@ object FeedbackDuck {
         }
 
         try {
-            pixelCopyRequester.request(window, rawBitmap, mainHandler) { copyResult ->
+            FeedbackDuckSurfaceCompositor.capture(
+                window = window,
+                decorView = decor,
+                dest = rawBitmap,
+                handler = mainHandler,
+                requester = pixelCopyRequester,
+                layerProvider = surfaceLayerProvider,
+                buffers = null,
+                isCancelled = isCaptureDead,
+            ) { copyResult ->
                 if (copyResult != PixelCopy.SUCCESS || isCaptureDead()) {
                     if (!rawBitmap.isRecycled) {
                         rawBitmap.recycle()
@@ -818,7 +865,7 @@ object FeedbackDuck {
                     } else {
                         onHardCapDisposed()
                     }
-                    return@request
+                    return@capture
                 }
                 val handedOff = AtomicBoolean(false)
                 val scaledRef = AtomicReference<Bitmap?>(null)
@@ -981,6 +1028,8 @@ object FeedbackDuck {
                 _state.update { it.copy(isPresented = false) }
                 activeFormModel?.markClosed()
                 activeFormModel = null
+                activeVideoSession = null
+                _state.update { it.copy(isRecordingScreen = false) }
                 runtime?.capturedScreenshot = null
             }
         }
@@ -1016,6 +1065,15 @@ object FeedbackDuck {
             } else {
                 null
             }
+        val videoEnabled = currentRuntime.config.effectiveFields.video != FeedbackDuckVideoMode.Off
+        val videoSession = if (videoEnabled) {
+            AndroidScreenVideoSession(
+                context = currentRuntime.appContext,
+                hostActivityProvider = { lastHostActivity?.get() ?: resumedHostActivity?.get() },
+            ).also { created -> activeVideoSession = created }
+        } else {
+            null
+        }
         return FeedbackDuckFormModel(
             config = currentRuntime.config,
             strings = currentRuntime.strings,
@@ -1040,9 +1098,51 @@ object FeedbackDuck {
             hostDeclaresRecordAudio = currentRuntime.hostDeclaresRecordAudio,
             recordAudioPermission = { appHoldsRecordAudio(currentRuntime.appContext) },
             voiceEngineFactory = voiceEngineFactory,
+            screenVideoSession = videoSession,
+            videoThumbnailLoader = AndroidScreenVideoThumbnails::load,
+            videoTrimmer = { clip, trimToLastMillis ->
+                AndroidScreenVideoReencoder.reencode(
+                    clip = clip,
+                    bitrateBps = ScreenVideoRules.REDUCED_BITRATE_BPS,
+                    trimToLastMillis = trimToLastMillis,
+                )
+            },
+            onScreenRecordingFinished = {
+                present(currentRuntime.appContext, FeedbackDuckOpenTrigger.Bubble)
+            },
+            onScreenRecordingActive = { recording -> setScreenVideoRecording(recording) },
             initialCapture = initialCapture,
             sendExecutor = currentRuntime.sendExecutor,
         )
+    }
+
+    /**
+     * Start a screen recording from the bubble (decision 3). No form is open, so the form
+     * opens when the clip is ready (decision 4).
+     */
+    internal fun startScreenRecordingFromBubble(context: Context): Boolean {
+        if (_state.value.isPresented) return false
+        val model = obtainFormModel() ?: return false
+        if (!model.uiState.value.canRecordScreen) return false
+        return model.beginScreenRecording(openFormAfterStop = true)
+    }
+
+    /** The open form activity. The stop pill anchors to it, above the captured host window. */
+    internal fun currentFormActivity(): Activity? = formActivity?.get()
+
+    internal fun registerFormActivity(activity: Activity) {
+        formActivity = WeakReference(activity)
+    }
+
+    internal fun unregisterFormActivity(activity: Activity) {
+        if (formActivity?.get() === activity) {
+            formActivity = null
+        }
+    }
+
+    /** Hide the bubble while a clip records so it never appears in the video. */
+    internal fun setScreenVideoRecording(recording: Boolean) {
+        _state.update { if (it.isRecordingScreen == recording) it else it.copy(isRecordingScreen = recording) }
     }
 
     internal fun resetForTesting() {
@@ -1059,6 +1159,8 @@ object FeedbackDuck {
         }
         activeFormModel?.markClosed()
         activeFormModel = null
+        activeVideoSession = null
+        formActivity = null
         hostDarkTheme = null
         resumedHostActivity = null
         activityStates.clear()
@@ -1070,6 +1172,7 @@ object FeedbackDuck {
         _captureSignal.value = null
         _isCapturing.value = false
         pixelCopyRequester = defaultPixelCopyRequester
+        surfaceLayerProvider = DefaultSurfaceLayerProvider
         captureFrameWaiter = defaultFrameWaiter
         nanoClock = SystemClock::elapsedRealtimeNanos
         inFlightIds.clear()

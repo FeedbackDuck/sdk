@@ -28,7 +28,15 @@ public enum FeedbackDuckVoiceMode: String, Sendable, Equatable, CaseIterable {
     case optional
 }
 
-/// Visibility rules for the optional form fields. The message is required unless a voice note is attached.
+/// Controls whether the optional "Record screen" entry points are shown.
+public enum FeedbackDuckVideoMode: String, Sendable, Equatable, CaseIterable {
+    /// Screen recording is hidden.
+    case off
+    /// The form shows "Record screen", and a long-press on the bubble starts a recording.
+    case optional
+}
+
+/// Visibility rules for the optional form fields. The message is required unless a voice note or a video is attached.
 public struct FeedbackDuckFields: Sendable, Equatable {
     public var title: FeedbackDuckFieldMode
     public var email: FeedbackDuckFieldMode
@@ -36,19 +44,23 @@ public struct FeedbackDuckFields: Sendable, Equatable {
     /// When false, the screenshot row has no Mark up button.
     public var markup: Bool
     public var voice: FeedbackDuckVoiceMode
+    /// Screen video recording. Private repos only. Default `.off`.
+    public var video: FeedbackDuckVideoMode
 
     public init(
         title: FeedbackDuckFieldMode = .optional,
         email: FeedbackDuckFieldMode = .optional,
         screenshot: FeedbackDuckFieldMode = .optional,
         markup: Bool = true,
-        voice: FeedbackDuckVoiceMode = .off
+        voice: FeedbackDuckVoiceMode = .off,
+        video: FeedbackDuckVideoMode = .off
     ) {
         self.title = title
         self.email = email
         self.screenshot = screenshot
         self.markup = markup
         self.voice = voice
+        self.video = video
     }
 
     public static let `default` = FeedbackDuckFields()
@@ -303,7 +315,7 @@ extension FeedbackDuckConfig {
         publicRepo != nil
     }
 
-    /// The field modes after the public-repo policy. Public repos hide email, screenshots, and voice.
+    /// The field modes after the public-repo policy. Public repos hide email, screenshots, voice, and video.
     var effectiveFields: FeedbackDuckFields {
         var result = fields
         if isPublic {
@@ -311,6 +323,7 @@ extension FeedbackDuckConfig {
             result.screenshot = .off
             result.markup = false
             result.voice = .off
+            result.video = .off
         }
         return result
     }

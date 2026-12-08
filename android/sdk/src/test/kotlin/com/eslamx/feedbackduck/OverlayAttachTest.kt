@@ -243,7 +243,7 @@ class OverlayAttachTest {
         decor.layout(0, 0, 400, 800)
 
         var pixelCopyCalls = 0
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             pixelCopyCalls += 1
             destBitmap.eraseColor(Color.WHITE)
             onResult(PixelCopy.SUCCESS)

@@ -7,11 +7,12 @@ enum FeedbackDuckOpenTrigger: Sendable {
     case bubble
     case shake
     case programmatic
+    case video
 
     var playsOpenSound: Bool {
         switch self {
         case .bubble, .shake: true
-        case .programmatic: false
+        case .programmatic, .video: false
         }
     }
 }

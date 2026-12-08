@@ -14,6 +14,7 @@ enum FeedbackResultKind: Equatable {
     case rejected
     case tooLarge
     case disabled
+    case mediaUnavailable
     case unexpected
 
     init(result: FeedbackDuckResult) {
@@ -28,6 +29,8 @@ enum FeedbackResultKind: Equatable {
             self = .tooLarge
         case .disabled:
             self = .disabled
+        case .mediaUnavailable:
+            self = .mediaUnavailable
         case .unexpected, .encodingFailed:
             self = .unexpected
         }
@@ -40,6 +43,7 @@ enum FeedbackResultKind: Equatable {
         case .rejected: "feedback.status.rejected"
         case .tooLarge: "feedback.status.tooLarge"
         case .disabled: "feedback.status.disabled"
+        case .mediaUnavailable: "feedback.status.mediaUnavailable"
         case .unexpected: "feedback.status.unexpected"
         }
     }
@@ -173,6 +177,21 @@ final class FeedbackDuckFormModel {
     var attachedScreenshotData: Data?
     var isEncodingScreenshot = false
 
+    /// One screen recording attached to this report. No attach toggle: a clip that exists is sent.
+    var recordedVideoClip: VideoClip? {
+        didSet {
+            videoError = nil
+            messageError = nil
+            bodySizeError = nil
+        }
+    }
+
+    var videoError: String?
+    var videoThumbnail: UIImage?
+    /// Over 4 MiB after the first re-encode. The form offers the 20 s trim.
+    var videoNeedsTrim = false
+    var isTrimmingVideo = false
+
     var waitingDraft: FeedbackReport?
     var preparedReport: FeedbackReport?
     var lastSentReport: FeedbackReport?
@@ -193,11 +212,13 @@ final class FeedbackDuckFormModel {
     let sendManager: FeedbackDuckSendManager
     let voiceRecorder: FeedbackDuckVoiceRecorder
     let voicePlayer: FeedbackDuckAudioPlayer
-    private let store: FeedbackDuckDraftStore
+    let videoSession: any FeedbackDuckVideoSessionControlling
+    let store: FeedbackDuckDraftStore
     private let client: FeedbackDuckClient
     private let onDelivered: @MainActor () -> Void
     private let onHasWaitingDraftChanged: @MainActor (Bool) -> Void
     private let onClearCapturedScreenshot: @MainActor () -> Void
+    let onHideForRecording: @MainActor () -> Void
     private let onDismiss: @MainActor () -> Void
 
     init(
@@ -217,9 +238,12 @@ final class FeedbackDuckFormModel {
         sendManager: FeedbackDuckSendManager = FeedbackDuckSendManager(),
         voiceRecorder: FeedbackDuckVoiceRecorder = FeedbackDuckVoiceRecorder(),
         voicePlayer: FeedbackDuckAudioPlayer = FeedbackDuckAudioPlayer(),
+        videoSession: (any FeedbackDuckVideoSessionControlling)? = nil,
+        videoOutcome: FeedbackDuckVideoOutcome? = nil,
         onDelivered: @escaping @MainActor () -> Void = {},
         onHasWaitingDraftChanged: @escaping @MainActor (Bool) -> Void = { _ in },
         onClearCapturedScreenshot: @escaping @MainActor () -> Void = {},
+        onHideForRecording: @escaping @MainActor () -> Void = {},
         onDismiss: @escaping @MainActor () -> Void = {}
     ) {
         self.appId = appId
@@ -253,10 +277,13 @@ final class FeedbackDuckFormModel {
         self.sendManager = sendManager
         self.voiceRecorder = voiceRecorder
         self.voicePlayer = voicePlayer
+        self.videoSession = videoSession ?? FeedbackDuckDisabledVideoSession()
         self.onDelivered = onDelivered
         self.onHasWaitingDraftChanged = onHasWaitingDraftChanged
         self.onClearCapturedScreenshot = onClearCapturedScreenshot
+        self.onHideForRecording = onHideForRecording
         self.onDismiss = onDismiss
+        applyVideoOutcome(videoOutcome)
     }
 
     convenience init(runtime: FeedbackDuckRuntime) {
@@ -275,6 +302,8 @@ final class FeedbackDuckFormModel {
             store: runtime.store,
             client: runtime.client,
             sendManager: runtime.sendManager,
+            videoSession: runtime.videoSession,
+            videoOutcome: runtime.takePendingVideoOutcome(),
             onDelivered: {
                 runtime.playSentSound()
             },
@@ -283,6 +312,9 @@ final class FeedbackDuckFormModel {
             },
             onClearCapturedScreenshot: {
                 runtime.clearCapturedScreenshot()
+            },
+            onHideForRecording: {
+                runtime.hideFormForVideoRecording()
             },
             onDismiss: {
                 runtime.dismiss()
@@ -326,7 +358,10 @@ final class FeedbackDuckFormModel {
     var canPreview: Bool {
         let hasMessage = !FeedbackDuckText.trim(message).isEmpty
         let hasVoice = !isPublicRepo && voiceNote != nil
-        guard hasMessage || hasVoice, !isEncodingScreenshot, !isRecordingVoice else { return false }
+        let hasVideo = !isPublicRepo && recordedVideoClip != nil
+        guard hasMessage || hasVoice || hasVideo, !isEncodingScreenshot, !isRecordingVoice, !isTrimmingVideo else {
+            return false
+        }
         if fields.title == .required, FeedbackDuckText.trim(title).isEmpty {
             return false
         }
@@ -413,7 +448,7 @@ final class FeedbackDuckFormModel {
             return .sendNow
         case .rejected, .tooLarge:
             return .edit
-        case .disabled, .unexpected:
+        case .mediaUnavailable, .disabled, .unexpected:
             return .discard
         }
     }
@@ -453,6 +488,7 @@ final class FeedbackDuckFormModel {
                 dictated: dictated,
                 screenshotData: screenshotData,
                 voiceNote: isPublicRepo ? nil : voiceNote,
+                videoClip: isPublicRepo ? nil : recordedVideoClip,
                 diagnostics: diagnostics,
                 installId: installId
             )
@@ -594,6 +630,7 @@ extension FeedbackDuckFormModel {
         emailError = nil
         screenshotError = nil
         voiceError = nil
+        videoError = nil
         bodySizeError = nil
     }
 
@@ -610,6 +647,8 @@ extension FeedbackDuckFormModel {
             screenshotError = hint
         case .audioTooLarge, .audioTooLong, .audioInvalid:
             voiceError = hint
+        case .videoTooLarge, .videoInvalid:
+            videoError = hint
         case .bodyTooLarge, .appIdInvalid, .diagnosticsTooLong:
             bodySizeError = hint
         }

@@ -456,21 +456,27 @@ class FeedbackDuckScreenshotTest {
             ),
         )
 
-        var resentRequest: FeedbackHttpRequest? = null
+        val worker = FakeWorker(
+            reportResponse = {
+                FeedbackHttpResponse(201, "{\"reportId\":\"${report.reportId}\"}")
+            },
+        )
         FeedbackDuck.configureInternal(
             context = context,
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "test-app", appName = "Test App"),
-            transport = FeedbackTransport { request ->
-                resentRequest = request
-                FeedbackHttpResponse(201, "{\"reportId\":\"${report.reportId}\"}")
-            },
+            transport = worker,
             ioDispatcher = Dispatchers.Unconfined,
         ).join()
 
-        val parts = parseMultipart(resentRequest!!)
-        assertFalse(reportJsonObject(resentRequest!!).has("screenshot"))
-        val screenshotPart = parts.first { it.name == "screenshot" }
-        assertTrue(dummyScreenshot.contentEquals(screenshotPart.data))
+        // The media goes straight to storage with the exact bytes, and the report names its ID.
+        val screenshotPut = worker.putRequestsFor("screenshot").single()
+        assertTrue(dummyScreenshot.contentEquals(screenshotPut.body))
+        val reportJson = worker.lastReportJson()
+        assertFalse(reportJson.has("screenshot"))
+        assertEquals(
+            worker.issuedIds.first().getValue("screenshot"),
+            reportJson.getJSONObject("media").getString("screenshot"),
+        )
         assertEquals(FeedbackDuckDraftLoad.Missing, store.load())
     }
 
@@ -550,7 +556,7 @@ class FeedbackDuckScreenshotTest {
         ).join()
 
         var pixelCopyCalls = 0
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             pixelCopyCalls += 1
             destBitmap.eraseColor(Color.GREEN)
             onResult(PixelCopy.SUCCESS)
@@ -590,7 +596,7 @@ class FeedbackDuckScreenshotTest {
         // 1. Timeout at 500ms launches without capture; callback past 3000ms drops and recycles rawBitmap.
         var capturedBitmap: Bitmap? = null
         var lateCallback: ((Int) -> Unit)? = null
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             capturedBitmap = destBitmap
             lateCallback = onResult
         }
@@ -620,7 +626,7 @@ class FeedbackDuckScreenshotTest {
         var fakeNanos = 1_000_000_000L
         FeedbackDuck.nanoClock = { fakeNanos }
         var syncOverCapBitmap: Bitmap? = null
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             syncOverCapBitmap = destBitmap
             fakeNanos += 3_001_000_000L
             onResult(PixelCopy.SUCCESS)
@@ -636,7 +642,7 @@ class FeedbackDuckScreenshotTest {
         // 3. Full-window bitmap larger than 1600px is recycled after scaling when scaled !== rawBitmap.
         FeedbackDuck.nanoClock = { 2_000_000_000L }
         var largeRawBitmap: Bitmap? = null
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             largeRawBitmap = destBitmap
             destBitmap.eraseColor(Color.RED)
             onResult(PixelCopy.SUCCESS)
@@ -663,7 +669,7 @@ class FeedbackDuckScreenshotTest {
         ).join()
 
         var pixelCopyCalls = 0
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             pixelCopyCalls += 1
             destBitmap.eraseColor(Color.CYAN)
             onResult(PixelCopy.SUCCESS)
@@ -725,23 +731,21 @@ class FeedbackDuckScreenshotTest {
     @Test
     fun editorMarksPersistAcrossToggleAndCancelDiscardsVisitWhileRetryResendsScreenshot() = runBlocking {
         val store = FeedbackDuckDraftStore(Files.createTempDirectory("fb-shot-flow").toFile())
-        val sentRequests = mutableListOf<FeedbackHttpRequest>()
-        var attempt = 0
+        var reportAttempt = 0
         var clearedRuntimeCapture = false
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val client = FeedbackDuckClient(
-            FeedbackTransport { request ->
-                sentRequests += request
-                attempt += 1
+        val worker = FakeWorker(
+            reportResponse = { request ->
+                reportAttempt += 1
                 val reportId = reportJsonObject(request).getString("reportId")
-                when (attempt) {
+                when (reportAttempt) {
                     1 -> FeedbackHttpResponse(500, "")
                     2 -> FeedbackHttpResponse(400, "{\"error\":\"invalid:screenshot\"}")
                     else -> FeedbackHttpResponse(201, "{\"reportId\":\"$reportId\"}")
                 }
             },
-            endpoint = TEST_ENDPOINT,
         )
+        val client = FeedbackDuckClient(worker, endpoint = TEST_ENDPOINT)
         val capture = Bitmap.createBitmap(200, 400, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.WHITE)
         }
@@ -803,13 +807,20 @@ class FeedbackDuckScreenshotTest {
         assertEquals(FeedbackDuckResult.Retry(null), model.uiState.value.result)
         val storedDraft = (store.load() as FeedbackDuckDraftLoad.Found).draft
         assertNotNull(storedDraft.report.screenshotBytes)
+        assertEquals(1, worker.uploadsCalls)
+        assertEquals(1, worker.putCalls)
 
-        // Attempt 2: Send now resends stored screenshot -> 400 invalid:screenshot.
+        // Attempt 2: Send now reuses the uploaded ID -> 400 invalid:screenshot, no second upload.
         model.onSendWaitingDraftTapped().join()
         assertEquals(FeedbackDuckResult.Rejected(400, "screenshot"), model.uiState.value.result)
-        val shotPart0 = parseMultipart(sentRequests[0]).first { it.name == "screenshot" }.data
-        val shotPart1 = parseMultipart(sentRequests[1]).first { it.name == "screenshot" }.data
-        assertTrue(shotPart0.contentEquals(shotPart1))
+        assertEquals(1, worker.uploadsCalls)
+        assertEquals(1, worker.putCalls)
+        val screenshotPut = worker.putRequestsFor("screenshot").single()
+        assertTrue(storedDraft.report.screenshotBytes!!.contentEquals(screenshotPut.body))
+        assertEquals(
+            worker.issuedIds.first().getValue("screenshot"),
+            worker.lastReportJson().getJSONObject("media").getString("screenshot"),
+        )
 
         // Edit after rejected(screenshot): row stays, switch ON, Mark up decodes sent JPEG with empty marks.
         model.onEditFromResult()
@@ -843,7 +854,8 @@ class FeedbackDuckScreenshotTest {
         assertNull(model.uiState.value.preview?.screenshotBitmap)
         model.onSendTapped().join()
         assertTrue(model.uiState.value.result is FeedbackDuckResult.Delivered)
-        assertTrue(parseMultipart(sentRequests[2]).none { it.name == "screenshot" })
+        assertFalse(worker.lastReportJson().has("media"))
+        assertEquals(1, worker.uploadsCalls)
         assertEquals(FeedbackDuckDraftLoad.Missing, store.load())
         scope.cancel()
     }
@@ -858,7 +870,7 @@ class FeedbackDuckScreenshotTest {
             defaultDispatcher = Dispatchers.Unconfined,
         ).join()
 
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             destBitmap.eraseColor(Color.GREEN)
             onResult(PixelCopy.SUCCESS)
         }
@@ -1033,7 +1045,7 @@ class FeedbackDuckScreenshotTest {
                 defaultDispatcher = Dispatchers.Default,
             ).join()
             var rawCaptured: Bitmap? = null
-            FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+            FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
                 rawCaptured = destBitmap
                 destBitmap.eraseColor(Color.YELLOW)
                 onResult(PixelCopy.SUCCESS)
@@ -1072,7 +1084,7 @@ class FeedbackDuckScreenshotTest {
 
         var rawBitmap: Bitmap? = null
         var lateCallback: ((Int) -> Unit)? = null
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             rawBitmap = destBitmap
             destBitmap.eraseColor(Color.CYAN)
             lateCallback = onResult
@@ -1145,7 +1157,7 @@ class FeedbackDuckScreenshotTest {
 
         var rawBitmap: Bitmap? = null
         var lateCallback: ((Int) -> Unit)? = null
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             rawBitmap = destBitmap
             destBitmap.eraseColor(Color.GREEN)
             lateCallback = onResult
@@ -1193,7 +1205,7 @@ class FeedbackDuckScreenshotTest {
 
         var firstRawBitmap: Bitmap? = null
         var firstLateCallback: ((Int) -> Unit)? = null
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             firstRawBitmap = destBitmap
             destBitmap.eraseColor(Color.MAGENTA)
             firstLateCallback = onResult
@@ -1233,7 +1245,7 @@ class FeedbackDuckScreenshotTest {
         // Launch token change guard: close form #2, open form #3, then stale #2 callback drops & recycles.
         var staleBitmap: Bitmap? = null
         var staleCallback: ((Int) -> Unit)? = null
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             staleBitmap = destBitmap
             staleCallback = onResult
         }
@@ -1248,7 +1260,7 @@ class FeedbackDuckScreenshotTest {
         secondController.stop().destroy()
 
         // Open form #3 with a pending PixelCopy (no capture yet).
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, _, _, _ -> }
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { _, _ -> }
         FeedbackDuck.present(hostActivity)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
@@ -1285,7 +1297,7 @@ class FeedbackDuckScreenshotTest {
             frameWaitReady = onReady
         }
         var pixelCopyCalls = 0
-        FeedbackDuck.pixelCopyRequester = WindowPixelCopyRequester { _, destBitmap, _, onResult ->
+        FeedbackDuck.pixelCopyRequester = windowCopyRequester { destBitmap, onResult ->
             pixelCopyCalls += 1
             destBitmap.eraseColor(Color.BLUE)
             onResult(PixelCopy.SUCCESS)
