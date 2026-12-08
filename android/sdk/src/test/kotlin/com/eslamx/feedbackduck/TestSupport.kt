@@ -1,9 +1,57 @@
 package com.eslamx.feedbackduck
 
+import android.graphics.Bitmap
+import android.os.Handler
+import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.Window
 import org.json.JSONObject
 
 /** A neutral https base URL for tests. Tests use a fake transport and never call a real network. */
 internal const val TEST_ENDPOINT: String = "https://feedback.example.com"
+
+/**
+ * Fake copy requester. Each callback fills or checks its bitmap and returns a copy code.
+ * The defaults succeed and leave the bitmaps untouched.
+ */
+internal class FakePixelCopyRequester(
+    private val onWindow: (destBitmap: Bitmap, onResult: (Int) -> Unit) -> Unit = { _, onResult ->
+        onResult(PixelCopy.SUCCESS)
+    },
+    private val onSurface: (surfaceView: SurfaceView, destBitmap: Bitmap, onResult: (Int) -> Unit) -> Unit =
+        { _, _, onResult -> onResult(PixelCopy.SUCCESS) },
+) : SurfacePixelCopyRequester {
+    var windowCopyCount = 0
+        private set
+
+    var surfaceCopyCount = 0
+        private set
+
+    override fun requestWindow(
+        window: Window,
+        destBitmap: Bitmap,
+        handler: Handler,
+        onResult: (Int) -> Unit,
+    ) {
+        windowCopyCount += 1
+        onWindow(destBitmap, onResult)
+    }
+
+    override fun requestSurface(
+        surfaceView: SurfaceView,
+        destBitmap: Bitmap,
+        handler: Handler,
+        onResult: (Int) -> Unit,
+    ) {
+        surfaceCopyCount += 1
+        onSurface(surfaceView, destBitmap, onResult)
+    }
+}
+
+/** A fake requester whose window copy runs [onWindow]. Surface copies succeed untouched. */
+internal fun windowCopyRequester(
+    onWindow: (destBitmap: Bitmap, onResult: (Int) -> Unit) -> Unit,
+): SurfacePixelCopyRequester = FakePixelCopyRequester(onWindow = onWindow)
 
 internal class MultipartPart(
     val name: String,
