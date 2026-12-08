@@ -195,7 +195,9 @@ internal data class FeedbackReport(
             if (video.durationMs > FeedbackLimits.MAX_VIDEO_DURATION_MS) return FeedbackProblem.VIDEO_INVALID
         }
         val messageLength = FeedbackLimits.codePointCount(clean.message)
-        if (messageLength == 0 && clean.voiceNote == null) return FeedbackProblem.EMPTY_MESSAGE
+        if (messageLength == 0 && clean.voiceNote == null && clean.videoClip == null) {
+            return FeedbackProblem.EMPTY_MESSAGE
+        }
         if (messageLength > FeedbackLimits.MAX_MESSAGE) return FeedbackProblem.MESSAGE_TOO_LONG
         val title = clean.title
         if (title != null && FeedbackLimits.codePointCount(title) > FeedbackLimits.MAX_TITLE) {
