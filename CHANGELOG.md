@@ -2,7 +2,7 @@
 
 All notable changes to the Feedback Duck SDK.
 
-## 3.2.0 - Unreleased
+## 3.2.0 - 2026-12-08
 
 Media now goes straight to R2 with presigned URLs. The Worker reads no media bytes. This is a clean break: the SDK no longer sends `multipart/form-data`, and it needs **Worker v4.0.0 or later**.
 
