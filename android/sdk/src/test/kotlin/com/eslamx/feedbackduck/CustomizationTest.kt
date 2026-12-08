@@ -61,6 +61,30 @@ class CustomizationTest {
     }
 
     @Test
+    fun videoModeDefaultsToOffAndIsForcedOffOnPublicRepos() {
+        val defaults = FeedbackDuckConfig(appId = "demo", appName = "Demo", endpoint = TEST_ENDPOINT)
+        assertEquals(FeedbackDuckVideoMode.Off, defaults.fields.video)
+        assertEquals(FeedbackDuckVideoMode.Off, defaults.effectiveFields.video)
+
+        val videoEnabled = FeedbackDuckConfig(
+            appId = "demo",
+            appName = "Demo",
+            endpoint = TEST_ENDPOINT,
+            fields = FeedbackDuckFields(video = FeedbackDuckVideoMode.Optional),
+        )
+        assertEquals(FeedbackDuckVideoMode.Optional, videoEnabled.effectiveFields.video)
+
+        val publicWithVideo = FeedbackDuckConfig(
+            appId = "demo",
+            appName = "Demo",
+            endpoint = TEST_ENDPOINT,
+            fields = FeedbackDuckFields(video = FeedbackDuckVideoMode.Optional),
+            publicRepo = FeedbackDuckPublicRepo("FeedbackDuck/demo"),
+        )
+        assertEquals(FeedbackDuckVideoMode.Off, publicWithVideo.effectiveFields.video)
+    }
+
+    @Test
     fun previewPlacementDefaultsToInlineAndReachesUiState() {
         val config = FeedbackDuckConfig(appId = "demo", appName = "Demo", endpoint = TEST_ENDPOINT)
         assertEquals(FeedbackDuckPreviewPlacement.Inline, config.previewPlacement)
