@@ -32,6 +32,10 @@ concurrency:
 
 env:
   FLUTTER_VERSION: 3.50.2
+  SWIFTFORMAT_VERSION: 0.64.7
+  SWIFTFORMAT_SHA256: e82e224325cbd3403fc7b68caf6c917926dc106de3af875fca4b87e3c4634038
+  SWIFTLINT_VERSION: 0.65.1
+  SWIFTLINT_SHA256: c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0
 
 jobs:
   changes:
@@ -265,19 +269,36 @@ jobs:
         if: needs.changes.outputs.ios == 'true' || needs.changes.outputs.run_ios_smoke == 'true'
         run: bash .github/scripts/ios-sim-preboot.sh
 
+      - name: Cache Swift lint tools
+        if: needs.changes.outputs.ios == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/swift-tools
+          key: swift-tools-macos-${{ env.SWIFTFORMAT_VERSION }}-${{ env.SWIFTLINT_VERSION }}
+
       - name: Install Swift lint tools and run fast-fail lint
         if: needs.changes.outputs.ios == 'true'
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-          HOMEBREW_NO_INSTALL_CLEANUP: '1'
-          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
         run: |
-          missing=()
-          command -v swiftformat >/dev/null 2>&1 || missing+=(swiftformat)
-          command -v swiftlint >/dev/null 2>&1 || missing+=(swiftlint)
-          if [ "${#missing[@]}" -gt 0 ]; then
-            brew install "${missing[@]}"
+          tools_dir="$HOME/.local/swift-tools"
+          mkdir -p "$tools_dir"
+          if [ ! -x "$tools_dir/swiftformat" ]; then
+            curl -fsSL --retry 3 -o /tmp/swiftformat.zip \
+              "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/swiftformat.zip"
+            echo "${SWIFTFORMAT_SHA256}  /tmp/swiftformat.zip" | shasum -a 256 -c -
+            unzip -oq /tmp/swiftformat.zip swiftformat -d "$tools_dir"
+            chmod +x "$tools_dir/swiftformat"
+            rm -f /tmp/swiftformat.zip
           fi
+          if ! command -v swiftlint >/dev/null 2>&1 && [ ! -x "$tools_dir/swiftlint" ]; then
+            curl -fsSL --retry 3 -o /tmp/swiftlint.zip \
+              "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/portable_swiftlint.zip"
+            echo "${SWIFTLINT_SHA256}  /tmp/swiftlint.zip" | shasum -a 256 -c -
+            unzip -oq /tmp/swiftlint.zip swiftlint -d "$tools_dir"
+            chmod +x "$tools_dir/swiftlint"
+            rm -f /tmp/swiftlint.zip
+          fi
+          echo "$tools_dir" >> "$GITHUB_PATH"
+          export PATH="$tools_dir:$PATH"
           swiftformat --version
           swiftlint version
           swiftformat Sources Tests --swift-version 6.0 --lint
