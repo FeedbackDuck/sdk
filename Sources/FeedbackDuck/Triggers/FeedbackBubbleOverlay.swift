@@ -1,110 +1,13 @@
 import SwiftUI
 
-/// Pure geometry math for the 52 pt floating bubble, edge snapping, and clamping.
-enum BubbleGeometry {
-    static let diameter: CGFloat = 52
-    static let radius: CGFloat = diameter / 2
-    static let edgeMargin: CGFloat = 12
-    static let topMargin: CGFloat = 12
-    static let markBoxSize: CGFloat = 36.5
-    static let markOpticalOffset = CGPoint(x: -0.7, y: 0.55)
-
-    struct SafeMargins: Sendable, Equatable {
-        let top: CGFloat
-        let left: CGFloat
-        let bottom: CGFloat
-        let right: CGFloat
-
-        static let zero = SafeMargins(top: 0, left: 0, bottom: 0, right: 0)
-    }
-
-    static func center(
-        for position: BubblePosition,
-        containerSize: CGSize,
-        safeMargins: SafeMargins,
-        bottomInset: CGFloat,
-        isRTL: Bool
-    ) -> CGPoint {
-        let centerX = snappedX(
-            for: position.edge,
-            containerWidth: containerSize.width,
-            safeMargins: safeMargins,
-            isRTL: isRTL
-        )
-        let rawY = containerSize.height * CGFloat(position.verticalFraction)
-        let centerY = clampedY(
-            rawY,
-            containerHeight: containerSize.height,
-            safeMargins: safeMargins,
-            bottomInset: bottomInset
-        )
-        return CGPoint(x: centerX, y: centerY)
-    }
-
-    static func clampedDragCenter(
-        _ point: CGPoint,
-        containerSize: CGSize,
-        safeMargins: SafeMargins,
-        bottomInset: CGFloat
-    ) -> CGPoint {
-        let minX = safeMargins.left + edgeMargin + radius
-        let maxX = max(minX, containerSize.width - safeMargins.right - edgeMargin - radius)
-        let clampedX = min(max(point.x, minX), maxX)
-        let clampedPosY = clampedY(
-            point.y,
-            containerHeight: containerSize.height,
-            safeMargins: safeMargins,
-            bottomInset: bottomInset
-        )
-        return CGPoint(x: clampedX, y: clampedPosY)
-    }
-
-    static func snap(
-        center: CGPoint,
-        containerSize: CGSize,
-        safeMargins: SafeMargins,
-        bottomInset: CGFloat,
-        isRTL: Bool
-    ) -> BubblePosition {
-        let minX = safeMargins.left + edgeMargin + radius
-        let maxX = max(minX, containerSize.width - safeMargins.right - edgeMargin - radius)
-        let isLeftHalf = abs(center.x - minX) <= abs(center.x - maxX)
-        let edge: BubbleEdge = if isRTL {
-            isLeftHalf ? .trailing : .leading
-        } else {
-            isLeftHalf ? .leading : .trailing
-        }
-        let clampedPosY = clampedY(
-            center.y,
-            containerHeight: containerSize.height,
-            safeMargins: safeMargins,
-            bottomInset: bottomInset
-        )
-        let fraction = containerSize.height > 0 ? Double(clampedPosY / containerSize.height) : 0.55
-        return BubblePosition(edge: edge, verticalFraction: min(max(fraction, 0), 1))
-    }
-
-    static func snappedX(
-        for edge: BubbleEdge,
-        containerWidth: CGFloat,
-        safeMargins: SafeMargins,
-        isRTL: Bool
-    ) -> CGFloat {
-        let isPhysicalLeft = isRTL ? (edge == .trailing) : (edge == .leading)
-        let minX = safeMargins.left + edgeMargin + radius
-        let maxX = max(minX, containerWidth - safeMargins.right - edgeMargin - radius)
-        return isPhysicalLeft ? minX : maxX
-    }
-
-    static func clampedY(
-        _ rawY: CGFloat,
-        containerHeight: CGFloat,
-        safeMargins: SafeMargins,
-        bottomInset: CGFloat
-    ) -> CGFloat {
-        let minY = safeMargins.top + topMargin + radius
-        let maxY = max(minY, containerHeight - safeMargins.bottom - bottomInset - radius)
-        return min(max(rawY, minY), maxY)
+/// Interaction rules for the floating bubble: a tap opens the form, a drag moves
+/// the bubble, and a still long-press starts a screen recording when the host allows it.
+enum FeedbackBubbleInteraction {
+    /// Movement that cancels the tap and the long-press timer.
+    static let dragThreshold: CGFloat = 6
+    /// True once the finger moved far enough to count as a drag.
+    static func isDrag(_ translation: CGSize) -> Bool {
+        hypot(translation.width, translation.height) >= dragThreshold
     }
 }
 
@@ -146,7 +49,10 @@ struct FeedbackBubbleOverlay: View {
     var onBubbleFrameChange: ((CGRect) -> Void)?
 
     @State private var savedPosition: BubblePosition
+    /// Window-space center while the finger moves the bubble. Nil at rest.
     @State private var dragCenter: CGPoint?
+    @State private var isDragging = false
+    @State private var touchActive = false
 
     init(
         theme: FeedbackDuckTheme,
@@ -183,65 +89,151 @@ struct FeedbackBubbleOverlay: View {
                 bottomInset: bottomInset,
                 isRTL: isRTL
             )
-            let currentCenter = dragCenter ?? restedCenter
-            let layoutCenter = CGPoint(
-                x: isRTL ? (proxy.size.width - currentCenter.x) : currentCenter.x,
-                y: currentCenter.y
+            let physicalRested = CGPoint(
+                x: BubbleGeometry.physicalX(
+                    restedCenter.x,
+                    containerWidth: proxy.size.width,
+                    isRTL: isRTL
+                ),
+                y: restedCenter.y
             )
+            let physicalCenter = dragCenter ?? physicalRested
 
-            Button(action: onTap) {
-                FeedbackBubbleGlyph(palette: palette)
-                    .background(
-                        GeometryReader { bubbleProxy in
-                            Color.clear
-                                .onAppear {
-                                    onBubbleFrameChange?(bubbleProxy.frame(in: .global))
-                                }
-                                .onChange(of: bubbleProxy.frame(in: .global)) { _, frame in
-                                    onBubbleFrameChange?(frame)
-                                }
-                        }
+            bubbleGlyph(palette: palette)
+                .position(physicalCenter)
+                .contentShape(Circle())
+                .gesture(
+                    dragGesture(
+                        physicalRested: physicalRested,
+                        containerSize: proxy.size,
+                        safeMargins: safeMargins,
+                        isRTL: isRTL
                     )
-            }
-            .buttonStyle(.plain)
-            .position(layoutCenter)
-            .gesture(
-                DragGesture(minimumDistance: 6, coordinateSpace: .global)
-                    .onChanged { value in
-                        let proposed = CGPoint(
-                            x: restedCenter.x + value.translation.width,
-                            y: restedCenter.y + value.translation.height
-                        )
-                        dragCenter = BubbleGeometry.clampedDragCenter(
-                            proposed,
-                            containerSize: proxy.size,
-                            safeMargins: safeMargins,
-                            bottomInset: bottomInset
-                        )
-                    }
-                    .onEnded { value in
-                        let proposed = CGPoint(
-                            x: restedCenter.x + value.translation.width,
-                            y: restedCenter.y + value.translation.height
-                        )
-                        let next = BubbleGeometry.snap(
-                            center: proposed,
-                            containerSize: proxy.size,
-                            safeMargins: safeMargins,
-                            bottomInset: bottomInset,
-                            isRTL: isRTL
-                        )
-                        withAnimation(.snappy(duration: 0.22)) {
-                            savedPosition = next
-                            dragCenter = nil
-                        }
-                        preferences.setBubblePosition(next)
-                    }
-            )
-            .accessibilityLabel(label)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("feedback.bubble")
+                )
+                .onAppear {
+                    reportBubbleFrame(center: physicalCenter)
+                }
+                .onChange(of: physicalCenter) { _, center in
+                    // The pass-through window tests this rect on every touch. Keep it on the
+                    // finger without triggering a second SwiftUI layout pass.
+                    reportBubbleFrame(center: center)
+                }
         }
         .ignoresSafeArea(.all)
+        .onDisappear {
+            onBubbleFrameChange?(.zero)
+        }
+    }
+
+    private func bubbleGlyph(palette: FeedbackDuckPalette) -> some View {
+        FeedbackBubbleGlyph(palette: palette)
+            .frame(width: BubbleGeometry.diameter, height: BubbleGeometry.diameter)
+            .accessibilityElement()
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { onTap() }
+            .accessibilityIdentifier("feedback.bubble")
+    }
+
+    private func dragGesture(
+        physicalRested: CGPoint,
+        containerSize: CGSize,
+        safeMargins: BubbleGeometry.SafeMargins,
+        isRTL: Bool
+    ) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .onChanged { value in
+                handleDragChanged(
+                    value,
+                    physicalRested: physicalRested,
+                    containerSize: containerSize,
+                    safeMargins: safeMargins
+                )
+            }
+            .onEnded { value in
+                handleDragEnded(
+                    value,
+                    physicalRested: physicalRested,
+                    containerSize: containerSize,
+                    safeMargins: safeMargins,
+                    isRTL: isRTL
+                )
+            }
+    }
+
+    private func handleDragChanged(
+        _ value: DragGesture.Value,
+        physicalRested: CGPoint,
+        containerSize: CGSize,
+        safeMargins: BubbleGeometry.SafeMargins
+    ) {
+        touchActive = true
+        guard FeedbackBubbleInteraction.isDrag(value.translation) else { return }
+        isDragging = true
+        // 1:1 tracking: no clamp easing and no animation while the finger is down.
+        dragCenter = BubbleGeometry.clampedDragCenter(
+            CGPoint(
+                x: physicalRested.x + value.translation.width,
+                y: physicalRested.y + value.translation.height
+            ),
+            containerSize: containerSize,
+            safeMargins: safeMargins,
+            bottomInset: bottomInset
+        )
+    }
+
+    private func handleDragEnded(
+        _ value: DragGesture.Value,
+        physicalRested: CGPoint,
+        containerSize: CGSize,
+        safeMargins: BubbleGeometry.SafeMargins,
+        isRTL: Bool
+    ) {
+        defer {
+            touchActive = false
+            isDragging = false
+        }
+        guard isDragging else {
+            onTap()
+            return
+        }
+        // Convert the physical drag back to the logical space that `snap` uses,
+        // so RTL mirrors the movement instead of inverting it.
+        let physical = CGPoint(
+            x: physicalRested.x + value.translation.width,
+            y: physicalRested.y + value.translation.height
+        )
+        let logical = CGPoint(
+            x: BubbleGeometry.logicalX(
+                physical.x,
+                containerWidth: containerSize.width,
+                isRTL: isRTL
+            ),
+            y: physical.y
+        )
+        let next = BubbleGeometry.snap(
+            center: logical,
+            containerSize: containerSize,
+            safeMargins: safeMargins,
+            bottomInset: bottomInset,
+            isRTL: isRTL
+        )
+        withAnimation(.snappy(duration: 0.22)) {
+            savedPosition = next
+            dragCenter = nil
+        }
+        preferences.setBubblePosition(next)
+    }
+
+    private func reportBubbleFrame(center: CGPoint) {
+        guard let onBubbleFrameChange else { return }
+        onBubbleFrameChange(
+            CGRect(
+                x: center.x - BubbleGeometry.radius,
+                y: center.y - BubbleGeometry.radius,
+                width: BubbleGeometry.diameter,
+                height: BubbleGeometry.diameter
+            )
+        )
     }
 }

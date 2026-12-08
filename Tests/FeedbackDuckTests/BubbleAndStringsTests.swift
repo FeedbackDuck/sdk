@@ -147,6 +147,29 @@ struct BubbleAndStringsTests {
         #expect(abs(clampedRight.y - 684) < 0.001)
     }
 
+    @Test("Drag mirrors in RTL without inverting the finger movement")
+    func bubbleDragMirrorsInRTL() {
+        let width: CGFloat = 390
+        let logicalLeft = BubbleGeometry.snappedX(
+            for: .leading,
+            containerWidth: width,
+            safeMargins: BubbleGeometry.SafeMargins(top: 59, left: 0, bottom: 34, right: 0),
+            isRTL: false
+        )
+        let physicalLeftInRTL = BubbleGeometry.physicalX(logicalLeft, containerWidth: width, isRTL: true)
+        #expect(abs(physicalLeftInRTL - (width - logicalLeft)) < 0.001)
+        let roundTrip = BubbleGeometry.logicalX(physicalLeftInRTL, containerWidth: width, isRTL: true)
+        #expect(abs(roundTrip - logicalLeft) < 0.001)
+        #expect(abs(BubbleGeometry.physicalX(logicalLeft, containerWidth: width, isRTL: false) - logicalLeft) < 0.001)
+
+        // A finger moving right by 40 pt must move the bubble right on screen.
+        let restedPhysical = BubbleGeometry.physicalX(38, containerWidth: width, isRTL: true)
+        let movedPhysical = restedPhysical + 40
+        let movedLogical = BubbleGeometry.logicalX(movedPhysical, containerWidth: width, isRTL: true)
+        #expect(movedPhysical > restedPhysical)
+        #expect(movedLogical == 38 - 40)
+    }
+
     @Test("Preferences persist bubble position under feedbackDuck keys")
     func preferencesPersistence() throws {
         let suite = "com.eslamx.feedbackduck.tests.prefs.\(UUID().uuidString)"
