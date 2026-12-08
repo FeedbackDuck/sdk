@@ -58,6 +58,7 @@ check_manifest() {
     "android.permission.INTERNET" \
     "android.speech.RecognitionService" \
     "com.eslamx.feedbackduck.FeedbackDuckActivity" \
+    "orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" \
     "@style/Theme.FeedbackDuck"; do
     if ! grep -q "$token" "$ANDROID_MANIFEST_RN"; then
       echo "[sync-react-native] ERROR: ${ANDROID_MANIFEST_RN} is missing required entry '${token}' from ${ANDROID_MANIFEST_SRC}" >&2
