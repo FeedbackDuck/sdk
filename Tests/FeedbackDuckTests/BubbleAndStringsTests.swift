@@ -150,24 +150,28 @@ struct BubbleAndStringsTests {
     @Test("Drag mirrors in RTL without inverting the finger movement")
     func bubbleDragMirrorsInRTL() {
         let width: CGFloat = 390
-        let logicalLeft = BubbleGeometry.snappedX(
-            for: .leading,
+        let margins = BubbleGeometry.SafeMargins(top: 59, left: 0, bottom: 34, right: 0)
+        // RTL trailing rests on the physical left edge (x = 38).
+        let restedPhysical = BubbleGeometry.snappedX(
+            for: .trailing,
             containerWidth: width,
-            safeMargins: BubbleGeometry.SafeMargins(top: 59, left: 0, bottom: 34, right: 0),
-            isRTL: false
+            safeMargins: margins,
+            isRTL: true
         )
-        let physicalLeftInRTL = BubbleGeometry.physicalX(logicalLeft, containerWidth: width, isRTL: true)
-        #expect(abs(physicalLeftInRTL - (width - logicalLeft)) < 0.001)
-        let roundTrip = BubbleGeometry.logicalX(physicalLeftInRTL, containerWidth: width, isRTL: true)
-        #expect(abs(roundTrip - logicalLeft) < 0.001)
-        #expect(abs(BubbleGeometry.physicalX(logicalLeft, containerWidth: width, isRTL: false) - logicalLeft) < 0.001)
+        #expect(abs(restedPhysical - 38) < 0.001)
 
-        // A finger moving right by 40 pt must move the bubble right on screen.
-        let restedPhysical = BubbleGeometry.physicalX(38, containerWidth: width, isRTL: true)
+        // SwiftUI .position() flips logical x in RTL: physical 38 needs logical 352.
+        let restedLayout = BubbleGeometry.layoutX(restedPhysical, containerWidth: width, isRTL: true)
+        #expect(abs(restedLayout - (width - 38)) < 0.001)
+        let ltrLayout = BubbleGeometry.layoutX(restedPhysical, containerWidth: width, isRTL: false)
+        #expect(abs(ltrLayout - restedPhysical) < 0.001)
+
+        // A finger dragging right by +40 pt increases physical x to 78 and shifts layout x by -40
+        // so SwiftUI's RTL mirror places the rendered bubble 40 pt to the right.
         let movedPhysical = restedPhysical + 40
-        let movedLogical = BubbleGeometry.logicalX(movedPhysical, containerWidth: width, isRTL: true)
-        #expect(movedPhysical > restedPhysical)
-        #expect(movedLogical == 38 - 40)
+        let movedLayout = BubbleGeometry.layoutX(movedPhysical, containerWidth: width, isRTL: true)
+        #expect(abs(movedPhysical - 78) < 0.001)
+        #expect(abs(movedLayout - (restedLayout - 40)) < 0.001)
     }
 
     @Test("Preferences persist bubble position under feedbackDuck keys")

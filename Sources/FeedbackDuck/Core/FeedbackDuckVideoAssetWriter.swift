@@ -107,9 +107,15 @@ final class FeedbackDuckVideoAssetWriter: @unchecked Sendable {
         ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = true
-        guard writer.canAdd(input) else { return false }
+        guard writer.canAdd(input) else {
+            try? FileManager.default.removeItem(at: url)
+            return false
+        }
         writer.add(input)
-        guard writer.startWriting() else { return false }
+        guard writer.startWriting() else {
+            try? FileManager.default.removeItem(at: url)
+            return false
+        }
         // ReplayKit timestamps come from the host clock, so the session starts at the
         // first buffer and not at zero.
         writer.startSession(atSourceTime: presentation)

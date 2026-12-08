@@ -7,7 +7,7 @@ struct FeedbackDuckRootView: View {
     let theme: FeedbackDuckTheme
 
     init(runtime: FeedbackDuckRuntime) {
-        _model = State(initialValue: FeedbackDuckFormModel(runtime: runtime))
+        _model = State(initialValue: runtime.makeOrResumeFormModel())
         theme = runtime.config.theme
     }
 

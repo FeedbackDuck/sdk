@@ -43,6 +43,11 @@ final class FeedbackDuckVideoTranscoder: FeedbackDuckVideoTranscoding {
         reader.add(readerOutput)
         reader.timeRange = timeRange
         guard reader.startReading() else { return nil }
+        defer {
+            if reader.status == .reading {
+                reader.cancelReading()
+            }
+        }
 
         // The SDK writer always writes identity-orientation frames, so the natural size
         // is already upright. Do not apply `preferredTransform` or it rotates twice.
@@ -62,9 +67,15 @@ final class FeedbackDuckVideoTranscoder: FeedbackDuckVideoTranscoding {
         // swiftlint:enable trailing_comma
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
-        guard writer.canAdd(input) else { return nil }
+        guard writer.canAdd(input) else {
+            try? FileManager.default.removeItem(at: outputURL)
+            return nil
+        }
         writer.add(input)
-        guard writer.startWriting() else { return nil }
+        guard writer.startWriting() else {
+            try? FileManager.default.removeItem(at: outputURL)
+            return nil
+        }
         writer.startSession(atSourceTime: .zero)
 
         while let sample = readerOutput.copyNextSampleBuffer() {

@@ -314,7 +314,7 @@ final class FeedbackDuckFormModel {
                 runtime.clearCapturedScreenshot()
             },
             onHideForRecording: {
-                runtime.dismiss()
+                runtime.hideFormForVideoRecording()
             },
             onDismiss: {
                 runtime.dismiss()

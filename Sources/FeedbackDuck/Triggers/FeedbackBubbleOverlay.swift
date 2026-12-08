@@ -104,31 +104,31 @@ struct FeedbackBubbleOverlay: View {
                 bottomInset: bottomInset,
                 isRTL: isRTL
             )
-            let physicalRested = CGPoint(
-                x: BubbleGeometry.physicalX(
-                    restedCenter.x,
+            let currentCenter = dragCenter ?? restedCenter
+            let layoutCenter = CGPoint(
+                x: BubbleGeometry.layoutX(
+                    currentCenter.x,
                     containerWidth: proxy.size.width,
                     isRTL: isRTL
                 ),
-                y: restedCenter.y
+                y: currentCenter.y
             )
-            let physicalCenter = dragCenter ?? physicalRested
 
             bubbleGlyph(palette: palette)
-                .position(physicalCenter)
+                .position(layoutCenter)
                 .contentShape(Circle())
                 .gesture(
                     dragGesture(
-                        physicalRested: physicalRested,
+                        restedCenter: restedCenter,
                         containerSize: proxy.size,
                         safeMargins: safeMargins,
                         isRTL: isRTL
                     )
                 )
                 .onAppear {
-                    reportBubbleFrame(center: physicalCenter)
+                    reportBubbleFrame(center: currentCenter)
                 }
-                .onChange(of: physicalCenter) { _, center in
+                .onChange(of: currentCenter) { _, center in
                     // The pass-through window tests this rect on every touch. Keep it on the
                     // finger without triggering a second SwiftUI layout pass.
                     reportBubbleFrame(center: center)
@@ -159,7 +159,7 @@ struct FeedbackBubbleOverlay: View {
     }
 
     private func dragGesture(
-        physicalRested: CGPoint,
+        restedCenter: CGPoint,
         containerSize: CGSize,
         safeMargins: BubbleGeometry.SafeMargins,
         isRTL: Bool
@@ -168,7 +168,7 @@ struct FeedbackBubbleOverlay: View {
             .onChanged { value in
                 handleDragChanged(
                     value,
-                    physicalRested: physicalRested,
+                    restedCenter: restedCenter,
                     containerSize: containerSize,
                     safeMargins: safeMargins
                 )
@@ -176,7 +176,7 @@ struct FeedbackBubbleOverlay: View {
             .onEnded { value in
                 handleDragEnded(
                     value,
-                    physicalRested: physicalRested,
+                    restedCenter: restedCenter,
                     containerSize: containerSize,
                     safeMargins: safeMargins,
                     isRTL: isRTL
@@ -186,7 +186,7 @@ struct FeedbackBubbleOverlay: View {
 
     private func handleDragChanged(
         _ value: DragGesture.Value,
-        physicalRested: CGPoint,
+        restedCenter: CGPoint,
         containerSize: CGSize,
         safeMargins: BubbleGeometry.SafeMargins
     ) {
@@ -200,11 +200,11 @@ struct FeedbackBubbleOverlay: View {
             isDragging = true
             cancelLongPress()
         }
-        // 1:1 tracking: no clamp easing and no animation while the finger is down.
+        // 1:1 tracking in physical window coordinates: no easing or animation while dragging.
         dragCenter = BubbleGeometry.clampedDragCenter(
             CGPoint(
-                x: physicalRested.x + value.translation.width,
-                y: physicalRested.y + value.translation.height
+                x: restedCenter.x + value.translation.width,
+                y: restedCenter.y + value.translation.height
             ),
             containerSize: containerSize,
             safeMargins: safeMargins,
@@ -214,7 +214,7 @@ struct FeedbackBubbleOverlay: View {
 
     private func handleDragEnded(
         _ value: DragGesture.Value,
-        physicalRested: CGPoint,
+        restedCenter: CGPoint,
         containerSize: CGSize,
         safeMargins: BubbleGeometry.SafeMargins,
         isRTL: Bool
@@ -230,22 +230,12 @@ struct FeedbackBubbleOverlay: View {
             }
             return
         }
-        // Convert the physical drag back to the logical space that `snap` uses,
-        // so RTL mirrors the movement instead of inverting it.
-        let physical = CGPoint(
-            x: physicalRested.x + value.translation.width,
-            y: physicalRested.y + value.translation.height
-        )
-        let logical = CGPoint(
-            x: BubbleGeometry.logicalX(
-                physical.x,
-                containerWidth: containerSize.width,
-                isRTL: isRTL
-            ),
-            y: physical.y
+        let proposed = CGPoint(
+            x: restedCenter.x + value.translation.width,
+            y: restedCenter.y + value.translation.height
         )
         let next = BubbleGeometry.snap(
-            center: logical,
+            center: proposed,
             containerSize: containerSize,
             safeMargins: safeMargins,
             bottomInset: bottomInset,

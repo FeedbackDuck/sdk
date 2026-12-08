@@ -43,14 +43,18 @@ struct FeedbackDuckDraftClips: FeedbackDuckDraftClipStoring {
     }
 
     func url(for name: String) -> URL? {
-        guard !name.isEmpty, !name.contains("/") else { return nil }
+        guard Self.isSafeFileName(name) else { return nil }
         let url = directory.appendingPathComponent(name, isDirectory: false)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     func remove(_ name: String) {
-        guard !name.isEmpty, !name.contains("/") else { return }
+        guard Self.isSafeFileName(name) else { return }
         try? FileManager.default.removeItem(at: directory.appendingPathComponent(name, isDirectory: false))
+    }
+
+    private static func isSafeFileName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && !name.contains("/") && !name.contains("\\") && !name.contains("..")
     }
 }
 

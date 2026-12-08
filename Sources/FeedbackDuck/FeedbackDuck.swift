@@ -140,6 +140,7 @@ final class FeedbackDuckRuntime {
     let videoSession: FeedbackDuckVideoSession
     var capturedScreenshot: UIImage?
     var pendingVideoOutcome: FeedbackDuckVideoOutcome?
+    var pausedFormModelForVideo: FeedbackDuckFormModel?
     let betaCheck: @Sendable () async -> Bool
     private let presenter: any FeedbackDuckPresenting
     private let screenshotCapturer: any FeedbackDuckScreenshotCapturing
@@ -216,6 +217,7 @@ final class FeedbackDuckRuntime {
         cancelActiveVoiceWork()
         videoSession.cancel()
         pendingVideoOutcome = nil
+        pausedFormModelForVideo = nil
         isPresenting = false
         state.isCapturingScreenshot = false
         state.isRecordingVideo = false

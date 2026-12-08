@@ -107,14 +107,10 @@ enum BubbleGeometry {
         return min(max(rawY, minY), maxY)
     }
 
-    /// Converts a logical (leading-to-trailing) x into a physical window x.
-    /// A right-to-left layout mirrors the bubble on the screen.
-    static func physicalX(_ logicalX: CGFloat, containerWidth: CGFloat, isRTL: Bool) -> CGFloat {
-        isRTL ? containerWidth - logicalX : logicalX
-    }
-
-    /// Converts a physical window x back into the logical space that `snap` uses.
-    static func logicalX(_ physicalX: CGFloat, containerWidth: CGFloat, isRTL: Bool) -> CGFloat {
+    /// Converts a physical window x into the logical x that SwiftUI `.position()` expects.
+    /// SwiftUI mirrors `.position()` in right-to-left layouts, while `center()`, `snap()`,
+    /// `DragGesture(.global)`, and UIKit hit testing all use physical window coordinates.
+    static func layoutX(_ physicalX: CGFloat, containerWidth: CGFloat, isRTL: Bool) -> CGFloat {
         isRTL ? containerWidth - physicalX : physicalX
     }
 }

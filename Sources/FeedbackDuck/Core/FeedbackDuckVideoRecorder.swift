@@ -84,14 +84,16 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
                 guard let self else { return }
                 handle(sampleBuffer: sampleBuffer, type: bufferType, error: error)
             }, completionHandler: { [weak self] error in
-                let code = (error as NSError?)?.code
+                let nsError = error as NSError?
+                let declined = nsError?.domain == RPRecordingErrorDomain
+                    && nsError?.code == RPRecordingErrorCode.userDeclined.rawValue
+                let hasError = error != nil
                 Task { @MainActor in
                     guard let self else { return }
-                    if let code {
+                    if hasError {
                         self.isCapturing = false
                         self.removeObservers()
                         self.endOrientationNotifications()
-                        let declined = code == RPRecordingErrorCode.userDeclined.rawValue
                         continuation.resume(returning: declined ? .declined : .failed)
                     } else {
                         self.isCapturing = true
@@ -107,6 +109,8 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
     }
 
     func stop() async -> FeedbackDuckVideoStopOutcome {
+        let taskID = beginFinishBackgroundTask()
+        defer { endFinishBackgroundTask(taskID) }
         guard isCapturing else {
             removeObservers()
             endOrientationNotifications()
@@ -125,9 +129,13 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
         didRequestStop = true
         removeObservers()
         endOrientationNotifications()
-        Task { @MainActor [weak self] in
-            await self?.stopCapture()
-            self?.writer.cancel()
+        // Capture recorder and writer strongly so teardown/reconfigure never leaves
+        // ReplayKit capturing after this wrapper deallocates.
+        let activeRecorder = recorder
+        let activeWriter = writer
+        Task { @MainActor in
+            await Self.stopCapture(on: activeRecorder)
+            activeWriter.cancel()
         }
     }
 
@@ -157,11 +165,35 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
     }
 
     private func stopCapture() async {
+        await Self.stopCapture(on: recorder)
+    }
+
+    private static func stopCapture(on recorder: RPScreenRecorder) async {
         await withCheckedContinuation { continuation in
             recorder.stopCapture { _ in
                 continuation.resume()
             }
         }
+    }
+
+    private func beginFinishBackgroundTask() -> UIBackgroundTaskIdentifier {
+        let app = UIApplication.shared
+        var taskID = UIBackgroundTaskIdentifier.invalid
+        taskID = app.beginBackgroundTask(withName: "FeedbackDuckVideoFinish") {
+            let expired = taskID
+            taskID = .invalid
+            if expired != .invalid {
+                Task { @MainActor in
+                    UIApplication.shared.endBackgroundTask(expired)
+                }
+            }
+        }
+        return taskID
+    }
+
+    private func endFinishBackgroundTask(_ taskID: UIBackgroundTaskIdentifier) {
+        guard taskID != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(taskID)
     }
 
     // MARK: - Interruptions
@@ -184,6 +216,10 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
                 guard let self else { return nil }
                 let current = UIDevice.current.orientation
                 guard current.isValidInterfaceOrientation else { return nil }
+                if !startOrientation.isValidInterfaceOrientation {
+                    startOrientation = current
+                    return nil
+                }
                 return current == startOrientation ? nil : .rotation
             }
         )

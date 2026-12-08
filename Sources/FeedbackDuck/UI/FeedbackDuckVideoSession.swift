@@ -71,7 +71,13 @@ final class FeedbackDuckVideoSession: FeedbackDuckVideoSessionControlling {
     var onOutcome: @MainActor (FeedbackDuckVideoOutcome) -> Void
     private var startedAt: ContinuousClock.Instant?
     private var stopPillWindow: FeedbackDuckRecordingWindow?
+    private var isStarting = false
     private var isStopping = false
+
+    /// True while starting, capturing, or finalizing a clip.
+    var isBusy: Bool {
+        isRecording || isStarting || isStopping
+    }
 
     init(
         recorder: any FeedbackDuckVideoRecording,
@@ -106,10 +112,13 @@ final class FeedbackDuckVideoSession: FeedbackDuckVideoSessionControlling {
 
     /// Records a clip from the form or the bubble. The caller hides the form first.
     func start(source: FeedbackDuckVideoSource) async {
+        guard !isStarting else { return }
         guard canStart else {
             present(.unavailable)
             return
         }
+        isStarting = true
+        defer { isStarting = false }
         isStopping = false
         // A crash or a kill can leave a half-written clip in the cache.
         FeedbackDuckVideoFiles.removeAbandonedTemporaryClips()

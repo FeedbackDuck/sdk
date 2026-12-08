@@ -335,26 +335,29 @@ struct IdentifiableURL: Identifiable {
 /// In-SDK playback. No new dependency.
 struct FeedbackVideoPlayerSheet: View {
     @Environment(\.dismiss) private var dismiss
-    let url: URL
+    @State private var player: AVPlayer
+
+    init(url: URL) {
+        _player = State(initialValue: AVPlayer(url: url))
+    }
 
     var body: some View {
         NavigationStack {
-            VideoPlayer(player: AVPlayer(url: url))
+            VideoPlayer(player: player)
                 .ignoresSafeArea()
                 .navigationTitle("")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            dismiss()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.body.weight(.semibold))
+                        Button { dismiss() } label: {
+                            Image(systemName: "xmark").font(.body.weight(.semibold))
                         }
+                        .accessibilityLabel("Close")
                         .accessibilityIdentifier("feedback.video.player.close")
                     }
                 }
         }
+        .onDisappear { player.pause() }
         .accessibilityIdentifier("feedback.video.player")
     }
 }
