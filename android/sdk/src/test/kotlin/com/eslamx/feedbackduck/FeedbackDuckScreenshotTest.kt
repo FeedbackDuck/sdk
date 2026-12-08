@@ -456,21 +456,27 @@ class FeedbackDuckScreenshotTest {
             ),
         )
 
-        var resentRequest: FeedbackHttpRequest? = null
+        val worker = FakeWorker(
+            reportResponse = {
+                FeedbackHttpResponse(201, "{\"reportId\":\"${report.reportId}\"}")
+            },
+        )
         FeedbackDuck.configureInternal(
             context = context,
             config = FeedbackDuckConfig(endpoint = TEST_ENDPOINT, appId = "test-app", appName = "Test App"),
-            transport = FeedbackTransport { request ->
-                resentRequest = request
-                FeedbackHttpResponse(201, "{\"reportId\":\"${report.reportId}\"}")
-            },
+            transport = worker,
             ioDispatcher = Dispatchers.Unconfined,
         ).join()
 
-        val parts = parseMultipart(resentRequest!!)
-        assertFalse(reportJsonObject(resentRequest!!).has("screenshot"))
-        val screenshotPart = parts.first { it.name == "screenshot" }
-        assertTrue(dummyScreenshot.contentEquals(screenshotPart.data))
+        // The media goes straight to storage with the exact bytes, and the report names its ID.
+        val screenshotPut = worker.putRequestsFor("screenshot").single()
+        assertTrue(dummyScreenshot.contentEquals(screenshotPut.body))
+        val reportJson = worker.lastReportJson()
+        assertFalse(reportJson.has("screenshot"))
+        assertEquals(
+            worker.issuedIds.first().getValue("screenshot"),
+            reportJson.getJSONObject("media").getString("screenshot"),
+        )
         assertEquals(FeedbackDuckDraftLoad.Missing, store.load())
     }
 
@@ -725,23 +731,21 @@ class FeedbackDuckScreenshotTest {
     @Test
     fun editorMarksPersistAcrossToggleAndCancelDiscardsVisitWhileRetryResendsScreenshot() = runBlocking {
         val store = FeedbackDuckDraftStore(Files.createTempDirectory("fb-shot-flow").toFile())
-        val sentRequests = mutableListOf<FeedbackHttpRequest>()
-        var attempt = 0
+        var reportAttempt = 0
         var clearedRuntimeCapture = false
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val client = FeedbackDuckClient(
-            FeedbackTransport { request ->
-                sentRequests += request
-                attempt += 1
+        val worker = FakeWorker(
+            reportResponse = { request ->
+                reportAttempt += 1
                 val reportId = reportJsonObject(request).getString("reportId")
-                when (attempt) {
+                when (reportAttempt) {
                     1 -> FeedbackHttpResponse(500, "")
                     2 -> FeedbackHttpResponse(400, "{\"error\":\"invalid:screenshot\"}")
                     else -> FeedbackHttpResponse(201, "{\"reportId\":\"$reportId\"}")
                 }
             },
-            endpoint = TEST_ENDPOINT,
         )
+        val client = FeedbackDuckClient(worker, endpoint = TEST_ENDPOINT)
         val capture = Bitmap.createBitmap(200, 400, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.WHITE)
         }
@@ -803,13 +807,20 @@ class FeedbackDuckScreenshotTest {
         assertEquals(FeedbackDuckResult.Retry(null), model.uiState.value.result)
         val storedDraft = (store.load() as FeedbackDuckDraftLoad.Found).draft
         assertNotNull(storedDraft.report.screenshotBytes)
+        assertEquals(1, worker.uploadsCalls)
+        assertEquals(1, worker.putCalls)
 
-        // Attempt 2: Send now resends stored screenshot -> 400 invalid:screenshot.
+        // Attempt 2: Send now reuses the uploaded ID -> 400 invalid:screenshot, no second upload.
         model.onSendWaitingDraftTapped().join()
         assertEquals(FeedbackDuckResult.Rejected(400, "screenshot"), model.uiState.value.result)
-        val shotPart0 = parseMultipart(sentRequests[0]).first { it.name == "screenshot" }.data
-        val shotPart1 = parseMultipart(sentRequests[1]).first { it.name == "screenshot" }.data
-        assertTrue(shotPart0.contentEquals(shotPart1))
+        assertEquals(1, worker.uploadsCalls)
+        assertEquals(1, worker.putCalls)
+        val screenshotPut = worker.putRequestsFor("screenshot").single()
+        assertTrue(storedDraft.report.screenshotBytes!!.contentEquals(screenshotPut.body))
+        assertEquals(
+            worker.issuedIds.first().getValue("screenshot"),
+            worker.lastReportJson().getJSONObject("media").getString("screenshot"),
+        )
 
         // Edit after rejected(screenshot): row stays, switch ON, Mark up decodes sent JPEG with empty marks.
         model.onEditFromResult()
@@ -843,7 +854,8 @@ class FeedbackDuckScreenshotTest {
         assertNull(model.uiState.value.preview?.screenshotBitmap)
         model.onSendTapped().join()
         assertTrue(model.uiState.value.result is FeedbackDuckResult.Delivered)
-        assertTrue(parseMultipart(sentRequests[2]).none { it.name == "screenshot" })
+        assertFalse(worker.lastReportJson().has("media"))
+        assertEquals(1, worker.uploadsCalls)
         assertEquals(FeedbackDuckDraftLoad.Missing, store.load())
         scope.cancel()
     }

@@ -1418,6 +1418,7 @@ private fun FeedbackResultScreen(
                     is FeedbackDuckResult.Rejected,
                     FeedbackDuckResult.TooLarge,
                     FeedbackDuckResult.Disabled,
+                    FeedbackDuckResult.MediaUnavailable,
                     is FeedbackDuckResult.Unexpected,
                     -> AlertCircleIcon(tint = palette.ink)
                 }
@@ -1519,6 +1520,7 @@ private fun FeedbackResultScreen(
                 )
                 is FeedbackDuckResult.Rejected,
                 FeedbackDuckResult.TooLarge,
+                FeedbackDuckResult.MediaUnavailable,
                 -> SecondaryButton(
                     label = stringResource(R.string.feedback_status_edit),
                     isDanger = false,
@@ -2305,6 +2307,10 @@ private fun resultCopy(
     FeedbackDuckResult.Disabled -> ResultCopy(
         title = stringResource(R.string.feedback_status_disabled_title),
         body = stringResource(R.string.feedback_status_disabled_body, appName),
+    )
+    FeedbackDuckResult.MediaUnavailable -> ResultCopy(
+        title = stringResource(R.string.feedback_status_rejected_title),
+        body = stringResource(R.string.feedback_status_media_unavailable_body),
     )
     is FeedbackDuckResult.Unexpected -> ResultCopy(
         title = stringResource(R.string.feedback_status_unexpected_title),
