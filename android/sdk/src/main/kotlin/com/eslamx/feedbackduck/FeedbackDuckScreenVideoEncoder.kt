@@ -72,6 +72,8 @@ internal class EglH264FrameEncoder(
                 candidate.isEncoder && candidate.supportedTypes.contains(MediaFormat.MIMETYPE_VIDEO_AVC)
             }
         }.getOrNull()
+        // Some codecs reject KEY_BITRATE_MODE. Ask before you set it.
+        // https://developer.android.com/reference/android/media/MediaCodecInfo.EncoderCapabilities
         val cbr = encoderInfo != null && runCatching {
             encoderInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
                 .encoderCapabilities
@@ -154,6 +156,8 @@ internal class EglH264FrameEncoder(
         finished = true
         val encoder = codec ?: return false
         return try {
+            // The input surface needs an explicit end of stream before the drain.
+            // https://developer.android.com/reference/android/media/MediaCodec#signalEndOfInputStream()
             encoder.signalEndOfInputStream()
             val deadline = System.currentTimeMillis() + FINISH_TIMEOUT_MS
             while (!reachedEndOfStream() && System.currentTimeMillis() < deadline) {

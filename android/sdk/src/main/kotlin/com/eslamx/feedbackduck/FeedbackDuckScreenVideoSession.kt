@@ -515,7 +515,10 @@ internal class ScreenVideoStopLatch {
     }
 }
 
-/** The production copy requester over `PixelCopy`. */
+/**
+ * The production copy requester over `PixelCopy`. The callback runs on the given handler.
+ * https://developer.android.com/reference/android/view/PixelCopy
+ */
 internal object DefaultSurfacePixelCopyRequester : SurfacePixelCopyRequester {
     override fun requestWindow(
         window: Window,
