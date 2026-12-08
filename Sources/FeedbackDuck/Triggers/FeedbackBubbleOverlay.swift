@@ -114,8 +114,9 @@ struct FeedbackBubbleOverlay: View {
                 y: currentCenter.y
             )
 
+            // Keep hit-testing, gesture, and accessibility bounds on the 52 pt circle.
+            // Placing `.position` first expands `.contentShape(Circle())` to a screen-wide circle.
             bubbleGlyph(palette: palette)
-                .position(layoutCenter)
                 .contentShape(Circle())
                 .gesture(
                     dragGesture(
@@ -125,6 +126,7 @@ struct FeedbackBubbleOverlay: View {
                         isRTL: isRTL
                     )
                 )
+                .position(layoutCenter)
                 .onAppear {
                     reportBubbleFrame(center: currentCenter)
                 }
