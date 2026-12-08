@@ -176,12 +176,7 @@ final class FeedbackDuckVideoSession: FeedbackDuckVideoSessionControlling {
     // MARK: - Internals
 
     private var canStart: Bool {
-        guard isAvailable, !isRecording, let runtime = FeedbackDuck.runtime else { return false }
-        return FeedbackDuckVideoRules.canRecord(
-            fields: runtime.config.effectiveFields,
-            isPublicRepo: runtime.config.isPublic,
-            isAvailable: isAvailable
-        )
+        isAvailable && !isRecording && allowsRecording()
     }
 
     private func beginRunning() {

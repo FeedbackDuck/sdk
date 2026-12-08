@@ -76,6 +76,7 @@ struct StringsCatalogTests {
         "feedback.preview.private",
         "feedback.preview.private_screenshot",
         "feedback.preview.voice_note",
+        "feedback.preview.private_video",
         "feedback.preview.public",
         "feedback.preview.send",
         "feedback.draft.waiting",
@@ -150,6 +151,10 @@ struct StringsCatalogTests {
                 == "The video shows everything on the screen. It is kept for 90 days."
         )
         #expect(strings.string(for: "feedback.video.record") == "Record screen")
+        #expect(
+            strings.string(for: "feedback.preview.private_video")
+                == "Only the Demo team sees this. The video is kept for 90 days."
+        )
         #expect(
             strings.string(for: "feedback.draft.not_sent", replacements: ["{title}": "Crash"])
                 == "\"Crash\". Not sent yet."

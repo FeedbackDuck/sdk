@@ -146,6 +146,8 @@ struct FeedbackDuckStrings: Sendable {
         "feedback.preview.private_screenshot":
             "Only the {app} team sees this. The screenshot is kept for 90 days.",
         "feedback.preview.voice_note": "The voice note is kept for 90 days.",
+        "feedback.preview.private_video":
+            "Only the {app} team sees this. The video is kept for 90 days.",
         "feedback.video.record": "Record screen",
         "feedback.video.stop": "Stop recording",
         "feedback.video.recording": "Recording the screen",

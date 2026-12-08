@@ -267,6 +267,7 @@ to underscores.
 | `feedback.preview.language` | Language |
 | `feedback.preview.private` | Only the {app} team sees this. No photos, files, or other app data are sent. |
 | `feedback.preview.private_screenshot` | Only the {app} team sees this. The screenshot is kept for 90 days. |
+| `feedback.preview.private_video` | Only the {app} team sees this. The video is kept for 90 days. |
 | `feedback.preview.voice_note` | The voice note is kept for 90 days. |
 | `feedback.preview.public` | This will be posted publicly on GitHub. Do not include private data. |
 | `feedback.preview.github_link` | Post with my GitHub account |

@@ -1122,6 +1122,17 @@
           }
         }
       }
+    },
+    "feedback.preview.private_video" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only the {app} team sees this. The video is kept for 90 days."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

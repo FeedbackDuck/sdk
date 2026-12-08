@@ -58,6 +58,7 @@ struct FeedbackBubbleOverlay: View {
     /// Window-space center while the finger moves the bubble. Nil at rest.
     @State private var dragCenter: CGPoint?
     @State private var isDragging = false
+    /// True from the first change of one touch until it ends. Starts one long-press timer.
     @State private var touchActive = false
     @State private var didFireLongPress = false
     @State private var longPressTask: Task<Void, Never>?
@@ -261,6 +262,7 @@ struct FeedbackBubbleOverlay: View {
         guard canStartRecording, onRecord != nil, longPressTask == nil else { return }
         longPressTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(FeedbackBubbleInteraction.longPressDuration))
+            longPressTask = nil
             guard !Task.isCancelled, !isDragging else { return }
             didFireLongPress = true
             onRecord?()
