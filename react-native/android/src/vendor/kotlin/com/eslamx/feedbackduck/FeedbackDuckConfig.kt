@@ -29,6 +29,12 @@ enum class FeedbackDuckVoiceMode {
     Optional,
 }
 
+/** Controls whether the optional "Record screen" entry points are shown. */
+enum class FeedbackDuckVideoMode {
+    Off,
+    Optional,
+}
+
 /** Visibility rules for the optional form fields. */
 data class FeedbackDuckFields(
     val title: FeedbackDuckFieldMode = FeedbackDuckFieldMode.Optional,
@@ -36,6 +42,8 @@ data class FeedbackDuckFields(
     val screenshot: FeedbackDuckFieldMode = FeedbackDuckFieldMode.Optional,
     val markup: Boolean = true,
     val voice: FeedbackDuckVoiceMode = FeedbackDuckVoiceMode.Off,
+    /** Screen video recording. Private repos only. Default [FeedbackDuckVideoMode.Off]. */
+    val video: FeedbackDuckVideoMode = FeedbackDuckVideoMode.Off,
 )
 
 /** The wire feedback kinds. The server still receives `bug`, `idea`, or `other`. */
@@ -191,7 +199,7 @@ data class FeedbackDuckConfig(
     internal val isPublic: Boolean
         get() = publicRepo != null
 
-    /** The field modes after the public-repo policy. Public repos hide email, screenshots, and voice. */
+    /** The field modes after the public-repo policy. Public repos hide email, screenshots, voice, and video. */
     internal val effectiveFields: FeedbackDuckFields
         get() = if (isPublic) {
             fields.copy(
@@ -199,6 +207,7 @@ data class FeedbackDuckConfig(
                 screenshot = FeedbackDuckFieldMode.Off,
                 markup = false,
                 voice = FeedbackDuckVoiceMode.Off,
+                video = FeedbackDuckVideoMode.Off,
             )
         } else {
             fields
