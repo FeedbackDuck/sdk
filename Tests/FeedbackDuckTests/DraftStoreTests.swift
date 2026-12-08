@@ -169,8 +169,8 @@ struct DraftStoreTests {
         #expect(loadedV2.voiceNote == nil)
     }
 
-    @Test("Draft store writes v3 drafts with screenshot and voice note")
-    func draftV3AttachmentsPersistence() async throws {
+    @Test("Draft store writes v4 drafts with screenshot and voice note")
+    func draftV4AttachmentsPersistence() async throws {
         let memory = FeedbackDuckMemoryStore()
         let store = FeedbackDuckDraftStore(files: memory)
         let screenshot = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
@@ -195,7 +195,7 @@ struct DraftStoreTests {
         let persistedJSON = try #require(
             try JSONSerialization.jsonObject(with: persistedData) as? [String: Any]
         )
-        #expect(persistedJSON["schemaVersion"] as? Int == 3)
+        #expect(persistedJSON["schemaVersion"] as? Int == 4)
 
         let reopenedStore = FeedbackDuckDraftStore(files: memory)
         let loadedV3 = try #require(await reopenedStore.pendingDraft())
