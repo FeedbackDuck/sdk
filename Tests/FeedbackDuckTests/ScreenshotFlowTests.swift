@@ -19,10 +19,7 @@ struct ScreenshotFlowTests {
     func formModelDropsCaptureOnClose() throws {
         let store = FeedbackDuckDraftStore(files: FeedbackDuckMemoryStore())
         let client = FeedbackDuckClient(transport: FakeTransport(responses: []), endpoint: TestSupport.endpoint)
-        let cgImage = try #require(
-            ScreenshotEncoderTests.makeSolidCGImage(width: 300, height: 600, red: 255, green: 255, blue: 255)
-        )
-        let capture = UIImage(cgImage: cgImage, scale: 1.0, orientation: .up)
+        let capture = try ScreenshotFlowAssertions.capture(width: 300, height: 600)
 
         var clearCalls = 0
         let model = FeedbackDuckFormModel(
@@ -52,15 +49,14 @@ struct ScreenshotFlowTests {
     func formModelDropsCaptureAfterSendAndEditsRejectedShot() async throws {
         let store = FeedbackDuckDraftStore(files: FeedbackDuckMemoryStore())
         let transport = FakeTransport(responses: [
+            FakeTransport.http(status: 201, body: TestSupport.uploadsBody(["screenshot"])),
+            FakeTransport.http(status: 200),
             FakeTransport.http(status: 400, body: #"{"error":"invalid:screenshot"}"#),
             // swiftlint:disable:next trailing_comma
             FakeTransport.http(status: 201, body: "{}"),
         ])
         let client = FeedbackDuckClient(transport: transport, endpoint: TestSupport.endpoint)
-        let cgImage = try #require(
-            ScreenshotEncoderTests.makeSolidCGImage(width: 300, height: 600, red: 255, green: 255, blue: 255)
-        )
-        let capture = UIImage(cgImage: cgImage, scale: 1.0, orientation: .up)
+        let capture = try ScreenshotFlowAssertions.capture(width: 300, height: 600)
 
         var clearCalls = 0
         let model = FeedbackDuckFormModel(
@@ -103,15 +99,14 @@ struct ScreenshotFlowTests {
     func retryAndSendNowKeepScreenshot() async throws {
         let store = FeedbackDuckDraftStore(files: FeedbackDuckMemoryStore())
         let transport = FakeTransport(responses: [
+            FakeTransport.http(status: 201, body: TestSupport.uploadsBody(["screenshot"])),
+            FakeTransport.http(status: 200),
             FakeTransport.http(status: 500),
             // swiftlint:disable:next trailing_comma
             FakeTransport.http(status: 201, body: "{}"),
         ])
         let client = FeedbackDuckClient(transport: transport, endpoint: TestSupport.endpoint)
-        let cgImage = try #require(
-            ScreenshotEncoderTests.makeSolidCGImage(width: 200, height: 400, red: 200, green: 210, blue: 220)
-        )
-        let capture = UIImage(cgImage: cgImage, scale: 1.0, orientation: .up)
+        let capture = try ScreenshotFlowAssertions.capture(width: 200, height: 400)
 
         let model = FeedbackDuckFormModel(
             appId: "demo-ios",
@@ -137,12 +132,10 @@ struct ScreenshotFlowTests {
         await model.handleResultSecondary()
         #expect(model.resultKind == .delivered)
 
-        let requests = transport.recordedRequests()
-        #expect(requests.count == 2)
-        let firstParts = try TestSupport.parseMultipart(contentType: requests[0].contentType, body: requests[0].body)
-        let secondParts = try TestSupport.parseMultipart(contentType: requests[1].contentType, body: requests[1].body)
-        #expect(firstParts.first(where: { $0.name == "screenshot" })?.data == expectedScreenshot)
-        #expect(secondParts.first(where: { $0.name == "screenshot" })?.data == expectedScreenshot)
+        try ScreenshotFlowAssertions.uploadedOnceThenReportedTwice(
+            transport,
+            screenshot: expectedScreenshot
+        )
     }
 
     @Test("Public repo and screenshots=false hide the screenshot row")
@@ -353,5 +346,32 @@ private final class CapturingMockPresenter: FeedbackDuckPresenting {
     func dismiss(completion: @escaping @MainActor () -> Void) {
         onDismissed?()
         completion()
+    }
+}
+
+/// File-scope checks that keep the suite body small.
+enum ScreenshotFlowAssertions {
+    /// A solid white capture at the given size.
+    static func capture(width: Int, height: Int) throws -> UIImage {
+        let cgImage = try #require(
+            ScreenshotEncoderTests.makeSolidCGImage(width: width, height: height, red: 255, green: 255, blue: 255)
+        )
+        return UIImage(cgImage: cgImage, scale: 1.0, orientation: .up)
+    }
+
+    /// One uploads call and two report posts that reuse the cached media ID.
+    static func uploadedOnceThenReportedTwice(
+        _ transport: FakeTransport,
+        screenshot: Data
+    ) throws {
+        let requests = transport.recordedRequests()
+        #expect(requests.count == 4)
+        #expect(requests[0].url?.path == "/v2/uploads")
+        #expect(requests[1].body == screenshot)
+        let first = try TestSupport.json(requests[2].body)
+        let second = try TestSupport.json(requests[3].body)
+        let expected = TestSupport.uploadID("screenshot")
+        #expect(TestSupport.media(in: first)?["screenshot"] == expected)
+        #expect(TestSupport.media(in: second)?["screenshot"] == expected)
     }
 }

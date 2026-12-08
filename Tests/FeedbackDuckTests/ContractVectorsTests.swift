@@ -198,7 +198,7 @@ struct ContractVectorsTests {
     @Test("Validation vectors match contract")
     func validationVectors() throws {
         let vectors = try Self.loadVectors()
-        #expect(vectors.version == 2)
+        #expect(vectors.version == 3)
         #expect(!vectors.validation.isEmpty)
 
         for vector in vectors.validation {
@@ -389,8 +389,9 @@ struct ContractVectorsTests {
         .screenshotTooLarge: "screenshotTooLarge",
         .audioTooLarge: "audioTooLarge",
         .audioTooLong: "audioTooLong",
-        // swiftlint:disable:next trailing_comma
         .audioInvalid: "audioInvalid",
+        // swiftlint:disable:next trailing_comma
+        .videoTooLarge: "videoTooLarge", .videoInvalid: "videoInvalid",
     ]
 
     private static func errorName(_ error: FeedbackDuckValidationError) -> String {

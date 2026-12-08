@@ -142,7 +142,12 @@ struct VoiceFormAndTranscriptTests {
 
     @Test("Send allowed with empty message only when voice note is attached")
     func sendEnabledRulesAndPreviewDelete() async throws {
-        let transport = FakeTransport(responses: [FakeTransport.http(status: 201, body: "{}")])
+        let transport = FakeTransport(responses: [
+            FakeTransport.http(status: 201, body: TestSupport.uploadsBody(["audio"])),
+            FakeTransport.http(status: 200),
+            // swiftlint:disable:next trailing_comma
+            FakeTransport.http(status: 201, body: "{}"),
+        ])
         let model = makeFormModel(
             fields: FeedbackDuckFields(voice: .optional),
             transport: transport
@@ -184,10 +189,7 @@ struct VoiceFormAndTranscriptTests {
         await model.sendPreparedReport()
 
         #expect(model.resultKind == .delivered)
-        let recorded = try #require(transport.recordedRequests().first)
-        #expect(recorded.timeoutInterval == FeedbackDuckContract.mediaTimeout)
-        let parts = try TestSupport.parseMultipart(contentType: recorded.contentType, body: recorded.body)
-        #expect(parts.contains(where: { $0.name == "audio" && $0.contentType == "audio/mp4" }))
+        try VoiceUploadAssertions.uploadedVoiceNote(transport, bytes: 64, filledWith: 0xCD)
     }
 
     @Test("Denied speech permission falls back to audio-only recording without blocking typing")
@@ -275,5 +277,30 @@ struct VoiceFormAndTranscriptTests {
                 engine: FakePlaybackEngine()
             )
         )
+    }
+}
+
+/// File-scope checks that keep the suite body small.
+enum VoiceUploadAssertions {
+    /// Uploads, then one PUT of the audio bytes, then a report that names the ID.
+    static func uploadedVoiceNote(_ transport: FakeTransport, bytes: Int, filledWith: UInt8) throws {
+        let requests = transport.recordedRequests()
+        #expect(requests.count == 3)
+        #expect(requests[0].url?.path == "/v2/uploads")
+        #expect(requests[0].contentType == "application/json")
+        let uploadsJSON = try TestSupport.json(requests[0].body)
+        let files = try #require(uploadsJSON["files"] as? [[String: Any]])
+        #expect(files.count == 1)
+        #expect(files.first?["kind"] as? String == "audio")
+        #expect(files.first?["type"] as? String == "audio/mp4")
+        #expect(files.first?["size"] as? Int == bytes)
+
+        #expect(requests[1].method == "PUT")
+        #expect(requests[1].timeoutInterval == FeedbackDuckContract.mediaUploadTimeout)
+        #expect(requests[1].body == Data(repeating: filledWith, count: bytes))
+
+        #expect(requests[2].url?.path == "/v2/feedback")
+        let reportJSON = try TestSupport.json(requests[2].body)
+        #expect(TestSupport.media(in: reportJSON)?["audio"] == TestSupport.uploadID("audio"))
     }
 }
