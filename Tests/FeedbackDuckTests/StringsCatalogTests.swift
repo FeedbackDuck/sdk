@@ -40,6 +40,20 @@ struct StringsCatalogTests {
         "feedback.form.error.audio_invalid",
         "feedback.form.error.video_invalid",
         "feedback.form.error.too_large",
+        "feedback.video.record",
+        "feedback.video.stop",
+        "feedback.video.recording",
+        "feedback.video.title",
+        "feedback.video.delete",
+        "feedback.video.play",
+        "feedback.video.note",
+        "feedback.video.trim",
+        "feedback.video.trim_needed",
+        "feedback.video.error.declined",
+        "feedback.video.error.unavailable",
+        "feedback.video.error.failed",
+        "feedback.video.error.too_short",
+        "feedback.video.error.too_large",
         "feedback.editor.title",
         "feedback.editor.pen",
         "feedback.editor.box",
@@ -62,6 +76,7 @@ struct StringsCatalogTests {
         "feedback.preview.private",
         "feedback.preview.private_screenshot",
         "feedback.preview.voice_note",
+        "feedback.preview.private_video",
         "feedback.preview.public",
         "feedback.preview.send",
         "feedback.draft.waiting",
@@ -116,7 +131,7 @@ struct StringsCatalogTests {
         )
         #expect(
             strings.string(for: "feedback.preview.private_screenshot")
-                == "Only the Demo team sees this. The screenshot is kept for 180 days."
+                == "Only the Demo team sees this. The screenshot is kept for 90 days."
         )
         #expect(
             strings.string(for: "feedback.form.error.screenshot_invalid")
@@ -129,7 +144,16 @@ struct StringsCatalogTests {
         #expect(strings.string(for: "feedback.form.voice.attach") == "Attach my voice note")
         #expect(
             strings.string(for: "feedback.preview.voice_note")
-                == "The voice note is kept for 180 days."
+                == "The voice note is kept for 90 days."
+        )
+        #expect(
+            strings.string(for: "feedback.video.note")
+                == "The video shows everything on the screen. It is kept for 90 days."
+        )
+        #expect(strings.string(for: "feedback.video.record") == "Record screen")
+        #expect(
+            strings.string(for: "feedback.preview.private_video")
+                == "Only the Demo team sees this. The video is kept for 90 days."
         )
         #expect(
             strings.string(for: "feedback.draft.not_sent", replacements: ["{title}": "Crash"])

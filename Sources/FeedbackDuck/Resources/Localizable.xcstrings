@@ -623,7 +623,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Only the {app} team sees this. The screenshot is kept for 180 days."
+            "value" : "Only the {app} team sees this. The screenshot is kept for 90 days."
           }
         }
       }
@@ -678,7 +678,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The voice note is kept for 180 days."
+            "value" : "The voice note is kept for 90 days."
           }
         }
       }
@@ -965,6 +965,171 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Other"
+          }
+        }
+      }
+    },
+    "feedback.video.record" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Record screen"
+          }
+        }
+      }
+    },
+    "feedback.video.stop" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop recording"
+          }
+        }
+      }
+    },
+    "feedback.video.recording" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recording the screen"
+          }
+        }
+      }
+    },
+    "feedback.video.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Screen video"
+          }
+        }
+      }
+    },
+    "feedback.video.delete" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete"
+          }
+        }
+      }
+    },
+    "feedback.video.play" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Play video"
+          }
+        }
+      }
+    },
+    "feedback.video.note" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The video shows everything on the screen. It is kept for 90 days."
+          }
+        }
+      }
+    },
+    "feedback.video.trim" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trim to the last 20 s"
+          }
+        }
+      }
+    },
+    "feedback.video.trim_needed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This video is too large. Trim it to the last 20 seconds."
+          }
+        }
+      }
+    },
+    "feedback.video.error.declined" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Screen recording was not allowed. You can try again."
+          }
+        }
+      }
+    },
+    "feedback.video.error.unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Screen recording is not available right now."
+          }
+        }
+      }
+    },
+    "feedback.video.error.failed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The screen recording failed. Try again."
+          }
+        }
+      }
+    },
+    "feedback.video.error.too_short" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The video was too short. Record at least 1 second."
+          }
+        }
+      }
+    },
+    "feedback.video.error.too_large" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The video is still too large. Try a shorter recording."
+          }
+        }
+      }
+    },
+    "feedback.preview.private_video" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only the {app} team sees this. The video is kept for 90 days."
           }
         }
       }

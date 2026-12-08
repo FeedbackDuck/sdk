@@ -24,10 +24,18 @@ struct FeedbackPreviewView: View {
                                 palette: palette
                             )
                         }
+                        if let clip = report.videoClip, !model.isPublicRepo {
+                            FeedbackPreviewVideoPanelView(
+                                model: model,
+                                clip: clip,
+                                theme: theme,
+                                palette: palette
+                            )
+                        }
                         if let screenshotImage = Self.screenshotImage(from: report) {
                             screenshotPanel(screenshotImage)
                         }
-                        privacyNote(hasScreenshot: report.screenshotData != nil)
+                        privacyNote(hasScreenshot: report.screenshotData != nil, hasVideo: report.videoClip != nil)
                         if let issueURL = model.prefilledIssueURL {
                             githubLink(issueURL)
                         }
@@ -203,7 +211,7 @@ struct FeedbackPreviewView: View {
         .padding(.horizontal, 4)
     }
 
-    private func privacyNote(hasScreenshot: Bool) -> some View {
+    private func privacyNote(hasScreenshot: Bool, hasVideo: Bool) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: model.isPublicRepo ? "globe" : "lock")
                 .font(.callout.weight(.medium))
@@ -215,6 +223,9 @@ struct FeedbackPreviewView: View {
                         .accessibilityIdentifier("feedback.preview.public")
                 } else if hasScreenshot {
                     Text(model.strings.string(for: "feedback.preview.private_screenshot"))
+                } else if hasVideo {
+                    Text(model.strings.string(for: "feedback.preview.private_video"))
+                        .accessibilityIdentifier("feedback.preview.private_video")
                 } else {
                     Text(model.strings.string(for: "feedback.preview.private"))
                 }
