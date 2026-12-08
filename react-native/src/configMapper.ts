@@ -8,6 +8,7 @@ import type {
   FeedbackDuckTheme,
   FeedbackDuckTrigger,
   FeedbackDuckTypeKind,
+  FeedbackDuckVideoMode,
   FeedbackDuckVoiceMode,
 } from './FeedbackDuck.types';
 
@@ -53,6 +54,7 @@ export interface NativeConfigPayload {
     screenshot: FeedbackDuckFieldMode;
     markup: boolean;
     voice: FeedbackDuckVoiceMode;
+    video: FeedbackDuckVideoMode;
   };
   types?: NativeTypeOptionPayload[];
   sounds: {
@@ -254,6 +256,7 @@ export function mapConfigToNative(
       screenshot: config.fields?.screenshot ?? 'optional',
       markup: config.fields?.markup ?? true,
       voice: config.fields?.voice ?? 'off',
+      video: config.fields?.video ?? 'off',
     },
     ...(types !== undefined ? { types } : {}),
     sounds: {
