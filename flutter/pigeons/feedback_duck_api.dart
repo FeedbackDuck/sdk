@@ -18,6 +18,8 @@ enum WireFieldMode { off, optional, required }
 
 enum WireVoiceMode { off, optional }
 
+enum WireVideoMode { off, optional }
+
 enum WireTypeKind { bug, idea, other }
 
 enum WirePreviewPlacement { inline, topBar }
@@ -31,6 +33,7 @@ class WireFields {
     required this.screenshot,
     required this.markup,
     required this.voice,
+    required this.video,
   });
 
   WireFieldMode title;
@@ -38,6 +41,8 @@ class WireFields {
   WireFieldMode screenshot;
   bool markup;
   WireVoiceMode voice;
+  // Appended after `voice` so existing wire field order does not move.
+  WireVideoMode video;
 }
 
 class WireTypeOption {

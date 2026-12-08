@@ -35,9 +35,19 @@ enum FeedbackDuckVoiceMode {
   optional,
 }
 
+/// Controls whether the optional "Record screen" entry points are shown.
+enum FeedbackDuckVideoMode {
+  /// Screen recording is hidden.
+  off,
+
+  /// The form shows "Record screen", and a long-press on the bubble starts a
+  /// recording.
+  optional,
+}
+
 /// Visibility rules for the optional form fields.
 ///
-/// The message is required unless a voice note is attached.
+/// The message is required unless a voice note or a video is attached.
 @immutable
 final class FeedbackDuckFields {
   /// Creates visibility rules for optional form fields.
@@ -47,6 +57,7 @@ final class FeedbackDuckFields {
     this.screenshot = FeedbackDuckFieldMode.optional,
     this.markup = true,
     this.voice = FeedbackDuckVoiceMode.off,
+    this.video = FeedbackDuckVideoMode.off,
   });
 
   /// Title field mode.
@@ -64,6 +75,9 @@ final class FeedbackDuckFields {
   /// Voice note recording mode.
   final FeedbackDuckVoiceMode voice;
 
+  /// Screen video recording mode. Private repos only.
+  final FeedbackDuckVideoMode video;
+
   @override
   bool operator ==(Object other) {
     return identical(this, other) ||
@@ -72,11 +86,13 @@ final class FeedbackDuckFields {
             other.email == email &&
             other.screenshot == screenshot &&
             other.markup == markup &&
-            other.voice == voice);
+            other.voice == voice &&
+            other.video == video);
   }
 
   @override
-  int get hashCode => Object.hash(title, email, screenshot, markup, voice);
+  int get hashCode =>
+      Object.hash(title, email, screenshot, markup, voice, video);
 }
 
 /// The wire feedback kinds. The server still receives `bug`, `idea`, or `other`.
@@ -415,7 +431,8 @@ final class FeedbackDuckConfig {
   /// Base Worker URL (`https://<domain>`). The SDK posts to `<endpoint>/v2/feedback`.
   final String endpoint;
 
-  /// Public GitHub repository target. Forces email, screenshot, and voice off.
+  /// Public GitHub repository target. Forces email, screenshot, voice, and
+  /// video off.
   final FeedbackDuckPublicRepo? publicRepo;
 
   /// Default behavior for the floating bubble toggle.

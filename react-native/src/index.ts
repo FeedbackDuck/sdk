@@ -16,5 +16,6 @@ export type {
   FeedbackDuckTypeIcon,
   FeedbackDuckTypeKind,
   FeedbackDuckTypeOption,
+  FeedbackDuckVideoMode,
   FeedbackDuckVoiceMode,
 } from './FeedbackDuck.types';

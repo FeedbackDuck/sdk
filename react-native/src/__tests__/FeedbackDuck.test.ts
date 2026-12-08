@@ -83,6 +83,7 @@ describe('config mapping', () => {
         screenshot: 'optional',
         markup: true,
         voice: 'off',
+        video: 'off',
       },
       sounds: {
         enabled: true,
@@ -113,6 +114,7 @@ describe('config mapping', () => {
           screenshot: 'optional',
           markup: false,
           voice: 'optional',
+          video: 'optional',
         },
         types: [
           {
@@ -162,6 +164,7 @@ describe('config mapping', () => {
         screenshot: 'optional',
         markup: false,
         voice: 'optional',
+        video: 'optional',
       },
       types: [
         {

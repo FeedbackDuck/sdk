@@ -4,6 +4,8 @@ export type FeedbackDuckFieldMode = 'off' | 'optional' | 'required';
 
 export type FeedbackDuckVoiceMode = 'off' | 'optional';
 
+export type FeedbackDuckVideoMode = 'off' | 'optional';
+
 export type FeedbackDuckTypeKind = 'bug' | 'idea' | 'other';
 
 export type FeedbackDuckPreviewPlacement = 'inline' | 'topBar';
@@ -14,6 +16,8 @@ export interface FeedbackDuckFields {
   screenshot?: FeedbackDuckFieldMode;
   markup?: boolean;
   voice?: FeedbackDuckVoiceMode;
+  /** Screen video recording. Private repos only. Default: `'off'`. */
+  video?: FeedbackDuckVideoMode;
 }
 
 export interface FeedbackDuckTypeIcon {

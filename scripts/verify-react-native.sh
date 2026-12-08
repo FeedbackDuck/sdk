@@ -80,6 +80,7 @@ required = [
     "android/build.gradle",
     "android/src/main/java/com/eslamx/feedbackduck/reactnative/FeedbackDuckModule.kt",
     "android/src/vendor/kotlin/com/eslamx/feedbackduck/FeedbackDuck.kt",
+    # TODO(3.2.0): add recorder files after slice 3 merges
     "README.md",
     "CHANGELOG.md",
     "LICENSE",

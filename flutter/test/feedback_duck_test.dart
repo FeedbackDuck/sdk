@@ -143,6 +143,49 @@ void main() {
     });
   });
 
+  group('FeedbackDuckFields equality', () {
+    test('defaults are equal and include video off', () {
+      const FeedbackDuckFields a = FeedbackDuckFields();
+      const FeedbackDuckFields b = FeedbackDuckFields();
+
+      expect(a.video, FeedbackDuckVideoMode.off);
+      expect(a, b);
+      expect(a.hashCode, b.hashCode);
+    });
+
+    test('video participates in == and hashCode', () {
+      const FeedbackDuckFields videoOff = FeedbackDuckFields();
+      const FeedbackDuckFields videoOptional = FeedbackDuckFields(
+        video: FeedbackDuckVideoMode.optional,
+      );
+      const FeedbackDuckFields videoOptionalTwin = FeedbackDuckFields(
+        video: FeedbackDuckVideoMode.optional,
+      );
+
+      expect(videoOff, isNot(videoOptional));
+      expect(videoOptional, videoOptionalTwin);
+      expect(videoOptional.hashCode, videoOptionalTwin.hashCode);
+      expect(<FeedbackDuckFields>{videoOff, videoOptional}.length, 2);
+    });
+
+    test('config equality sees fields.video', () {
+      const FeedbackDuckConfig videoOff = FeedbackDuckConfig(
+        appId: 'demo-app',
+        appName: 'Demo App',
+        endpoint: 'https://feedback.example.com',
+      );
+      const FeedbackDuckConfig videoOptional = FeedbackDuckConfig(
+        appId: 'demo-app',
+        appName: 'Demo App',
+        endpoint: 'https://feedback.example.com',
+        fields: FeedbackDuckFields(video: FeedbackDuckVideoMode.optional),
+      );
+
+      expect(videoOff, isNot(videoOptional));
+      expect(<FeedbackDuckConfig>{videoOff, videoOptional}.length, 2);
+    });
+  });
+
   group('Config mapping', () {
     test('maps default config values 1:1 to WireConfig', () async {
       await FeedbackDuck.configure(
@@ -172,6 +215,7 @@ void main() {
       expect(wire.fields.screenshot, WireFieldMode.optional);
       expect(wire.fields.markup, isTrue);
       expect(wire.fields.voice, WireVoiceMode.off);
+      expect(wire.fields.video, WireVideoMode.off);
 
       expect(wire.types.map((t) => t.kind), <WireTypeKind>[
         WireTypeKind.bug,
@@ -219,6 +263,7 @@ void main() {
               screenshot: FeedbackDuckFieldMode.required,
               markup: false,
               voice: FeedbackDuckVoiceMode.optional,
+              video: FeedbackDuckVideoMode.optional,
             ),
             types: <FeedbackDuckTypeOption>[
               FeedbackDuckTypeOption(
@@ -270,6 +315,7 @@ void main() {
         expect(wire.fields.screenshot, WireFieldMode.required);
         expect(wire.fields.markup, isFalse);
         expect(wire.fields.voice, WireVoiceMode.optional);
+        expect(wire.fields.video, WireVideoMode.optional);
 
         expect(wire.types.length, 2);
         expect(wire.types[0].kind, WireTypeKind.bug);

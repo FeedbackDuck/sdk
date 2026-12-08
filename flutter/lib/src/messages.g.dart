@@ -117,6 +117,8 @@ enum WireFieldMode { off, optional, required }
 
 enum WireVoiceMode { off, optional }
 
+enum WireVideoMode { off, optional }
+
 enum WireTypeKind { bug, idea, other }
 
 enum WirePreviewPlacement { inline, topBar }
@@ -130,6 +132,7 @@ class WireFields {
     required this.screenshot,
     required this.markup,
     required this.voice,
+    required this.video,
   });
 
   WireFieldMode title;
@@ -142,8 +145,10 @@ class WireFields {
 
   WireVoiceMode voice;
 
+  WireVideoMode video;
+
   List<Object?> _toList() {
-    return <Object?>[title, email, screenshot, markup, voice];
+    return <Object?>[title, email, screenshot, markup, voice, video];
   }
 
   Object encode() {
@@ -158,6 +163,7 @@ class WireFields {
       screenshot: result[2]! as WireFieldMode,
       markup: result[3]! as bool,
       voice: result[4]! as WireVoiceMode,
+      video: result[5]! as WireVideoMode,
     );
   }
 
@@ -174,7 +180,8 @@ class WireFields {
         _deepEquals(email, other.email) &&
         _deepEquals(screenshot, other.screenshot) &&
         _deepEquals(markup, other.markup) &&
-        _deepEquals(voice, other.voice);
+        _deepEquals(voice, other.voice) &&
+        _deepEquals(video, other.video);
   }
 
   @override
@@ -183,7 +190,7 @@ class WireFields {
 
   @override
   String toString() {
-    return 'WireFields(title: $title, email: $email, screenshot: $screenshot, markup: $markup, voice: $voice)';
+    return 'WireFields(title: $title, email: $email, screenshot: $screenshot, markup: $markup, voice: $voice, video: $video)';
   }
 }
 
@@ -711,38 +718,41 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is WireVoiceMode) {
       buffer.putUint8(131);
       writeValue(buffer, value.index);
-    } else if (value is WireTypeKind) {
+    } else if (value is WireVideoMode) {
       buffer.putUint8(132);
       writeValue(buffer, value.index);
-    } else if (value is WirePreviewPlacement) {
+    } else if (value is WireTypeKind) {
       buffer.putUint8(133);
       writeValue(buffer, value.index);
-    } else if (value is WireSoundSourceKind) {
+    } else if (value is WirePreviewPlacement) {
       buffer.putUint8(134);
       writeValue(buffer, value.index);
-    } else if (value is WireFields) {
+    } else if (value is WireSoundSourceKind) {
       buffer.putUint8(135);
-      writeValue(buffer, value.encode());
-    } else if (value is WireTypeOption) {
+      writeValue(buffer, value.index);
+    } else if (value is WireFields) {
       buffer.putUint8(136);
       writeValue(buffer, value.encode());
-    } else if (value is WireSoundSource) {
+    } else if (value is WireTypeOption) {
       buffer.putUint8(137);
       writeValue(buffer, value.encode());
-    } else if (value is WireSounds) {
+    } else if (value is WireSoundSource) {
       buffer.putUint8(138);
       writeValue(buffer, value.encode());
-    } else if (value is WirePalette) {
+    } else if (value is WireSounds) {
       buffer.putUint8(139);
       writeValue(buffer, value.encode());
-    } else if (value is WireTheme) {
+    } else if (value is WirePalette) {
       buffer.putUint8(140);
       writeValue(buffer, value.encode());
-    } else if (value is WireConfig) {
+    } else if (value is WireTheme) {
       buffer.putUint8(141);
       writeValue(buffer, value.encode());
-    } else if (value is WireState) {
+    } else if (value is WireConfig) {
       buffer.putUint8(142);
+      writeValue(buffer, value.encode());
+    } else if (value is WireState) {
+      buffer.putUint8(143);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -763,28 +773,31 @@ class _PigeonCodec extends StandardMessageCodec {
         return value == null ? null : WireVoiceMode.values[value];
       case 132:
         final value = readValue(buffer) as int?;
-        return value == null ? null : WireTypeKind.values[value];
+        return value == null ? null : WireVideoMode.values[value];
       case 133:
         final value = readValue(buffer) as int?;
-        return value == null ? null : WirePreviewPlacement.values[value];
+        return value == null ? null : WireTypeKind.values[value];
       case 134:
         final value = readValue(buffer) as int?;
-        return value == null ? null : WireSoundSourceKind.values[value];
+        return value == null ? null : WirePreviewPlacement.values[value];
       case 135:
-        return WireFields.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : WireSoundSourceKind.values[value];
       case 136:
-        return WireTypeOption.decode(readValue(buffer)!);
+        return WireFields.decode(readValue(buffer)!);
       case 137:
-        return WireSoundSource.decode(readValue(buffer)!);
+        return WireTypeOption.decode(readValue(buffer)!);
       case 138:
-        return WireSounds.decode(readValue(buffer)!);
+        return WireSoundSource.decode(readValue(buffer)!);
       case 139:
-        return WirePalette.decode(readValue(buffer)!);
+        return WireSounds.decode(readValue(buffer)!);
       case 140:
-        return WireTheme.decode(readValue(buffer)!);
+        return WirePalette.decode(readValue(buffer)!);
       case 141:
-        return WireConfig.decode(readValue(buffer)!);
+        return WireTheme.decode(readValue(buffer)!);
       case 142:
+        return WireConfig.decode(readValue(buffer)!);
+      case 143:
         return WireState.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
