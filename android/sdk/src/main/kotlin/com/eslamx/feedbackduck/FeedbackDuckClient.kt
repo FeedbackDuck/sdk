@@ -310,7 +310,8 @@ internal class FeedbackDuckClient(
             byKind[kind] = UploadTicket(kind, id, url, headers, expiresAtMillis)
         }
         if (!kinds.all { byKind.containsKey(it) }) return null
-        return byKind
+        // Only the kinds this request asked for. An extra entry changes nothing.
+        return kinds.mapNotNull { byKind[it] }.associateBy { it.kind }
     }
 
     /** The signed headers, minus `content-length`: the HTTP stack sets that one. */
