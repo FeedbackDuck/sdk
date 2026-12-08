@@ -233,12 +233,15 @@ PY
 )"
     echo "[verify-react-native] Building workspace=$WORKSPACE scheme=$SCHEME"
     IOS_CONFIGURATION="${RN_IOS_CONFIGURATION:-Debug}"
+    IOS_ARCHS="${RN_IOS_ARCHS:-$(uname -m)}"
     IOS_ARGS=(-workspace "$WORKSPACE" -scheme "$SCHEME" -configuration "$IOS_CONFIGURATION" -sdk iphonesimulator -destination "generic/platform=iOS Simulator")
     if [[ -n "${RN_IOS_DERIVED_DATA_PATH:-}" ]]; then
       IOS_ARGS+=(-derivedDataPath "$RN_IOS_DERIVED_DATA_PATH")
     fi
-    run_with_timeout 900 xcodebuild build \
+    run_with_timeout "${RN_IOS_BUILD_TIMEOUT_SEC:-1200}" xcodebuild build \
       ${IOS_ARGS[@]+"${IOS_ARGS[@]}"} \
+      ARCHS="$IOS_ARCHS" \
+      ONLY_ACTIVE_ARCH=YES \
       CODE_SIGNING_ALLOWED=NO \
       -quiet
   )
