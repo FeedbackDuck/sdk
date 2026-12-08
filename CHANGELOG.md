@@ -2,6 +2,12 @@
 
 All notable changes to the Feedback Duck SDK.
 
+## 3.2.0 (Unreleased)
+
+### Fixed
+
+- Android screenshots now include SurfaceView content (Flutter, video players, maps). FeedbackDuck/sdk#4.
+
 ## 3.1.0 - 2026-12-07
 
 ### Added
