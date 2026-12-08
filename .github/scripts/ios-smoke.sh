@@ -43,7 +43,9 @@ if [ ! -d "$app" ]; then
 fi
 echo "[ios-smoke] App: $app"
 
-udid="$(python3 - <<'PY'
+udid="${SIM_UDID:-}"
+if [ -z "$udid" ]; then
+  udid="$(python3 - <<'PY'
 import json
 import re
 import subprocess
@@ -60,6 +62,13 @@ def ios_version(key):
 available = {key: value for key, value in runtimes.items() if "iOS-" in key and value}
 if not available:
     raise SystemExit("No available iOS simulators")
+
+for runtime in sorted(available, key=ios_version, reverse=True):
+    for device in available[runtime]:
+        if device["name"].startswith("iPhone") and device.get("state") in ("Booted", "Booting"):
+            print(device["udid"])
+            raise SystemExit(0)
+
 runtime = max(available, key=ios_version)
 iphones = [device for device in available[runtime] if device["name"].startswith("iPhone")]
 if not iphones:
@@ -73,9 +82,10 @@ def model_rank(device):
 
 print(max(iphones, key=model_rank)["udid"])
 PY
-)"
+  )"
+fi
 
-echo "[ios-smoke] Booting simulator $udid"
+echo "[ios-smoke] Waiting for simulator $udid"
 xcrun simctl boot "$udid" 2>/dev/null || true
 python3 - "$udid" "${SIM_BOOT_TIMEOUT_SEC:-420}" <<'PY'
 import subprocess
@@ -94,9 +104,11 @@ mkdir -p artifacts
 cleanup() {
   rc=$?
   if [ "$rc" -ne 0 ]; then
-    xcrun simctl io "$udid" screenshot artifacts/ios-device.png || true
+    xcrun simctl io "$udid" screenshot "artifacts/ios-${wrapper}-device.png" || true
   fi
-  xcrun simctl shutdown "$udid" || true
+  if [ "${KEEP_SIM_BOOTED:-false}" != "true" ]; then
+    xcrun simctl shutdown "$udid" || true
+  fi
   exit "$rc"
 }
 trap cleanup EXIT
