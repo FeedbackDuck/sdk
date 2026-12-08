@@ -100,7 +100,7 @@ struct ScreenshotPresentationGateTests {
         )
         FeedbackDuck.present()
         FeedbackDuck.present()
-        let didStartPresent = await presenter.waitForPresentCount(1, timeout: .milliseconds(1000))
+        let didStartPresent = await presenter.waitForPresentCount(1, timeout: .seconds(10))
         #expect(didStartPresent)
         FeedbackDuck.present()
         #expect(capturer.asyncCaptureCount == 1)

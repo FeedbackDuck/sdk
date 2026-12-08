@@ -49,7 +49,7 @@ for attempt in 1 2 3; do
   sleep 10
 done
 if [ "$status" -ne 0 ]; then
-  adb exec-out screencap -p > "$GITHUB_WORKSPACE/artifacts/android-device.png" || true
-  adb logcat -d > "$GITHUB_WORKSPACE/artifacts/logcat.txt" || true
+  adb exec-out screencap -p > "$GITHUB_WORKSPACE/artifacts/android-${wrapper}-device.png" || true
+  adb logcat -d > "$GITHUB_WORKSPACE/artifacts/logcat-${wrapper}.txt" || true
 fi
 exit "$status"
