@@ -115,6 +115,8 @@ echo "[verify-react-native] 5/7 Installing example dependencies and running expo
   ./node_modules/.bin/tsc --noEmit
   if [[ "${SKIP_IOS_BUILD:-false}" == "true" ]]; then
     CI=1 run_with_timeout 600 npx expo prebuild --clean --platform android
+  elif [[ "${SKIP_ANDROID_BUILD:-false}" == "true" ]]; then
+    CI=1 run_with_timeout 600 npx expo prebuild --clean --platform ios
   else
     CI=1 run_with_timeout 600 npx expo prebuild --clean
   fi
@@ -143,11 +145,14 @@ else:
     assert plist.get("NSMicrophoneUsageDescription"), "Missing NSMicrophoneUsageDescription in Info.plist"
     assert plist.get("NSSpeechRecognitionUsageDescription"), "Missing NSSpeechRecognitionUsageDescription in Info.plist"
 
-gradle_props = Path("android/gradle.properties").read_text()
-assert "android.minSdkVersion=26" in gradle_props, "Missing android.minSdkVersion=26 in android/gradle.properties"
+if os.environ.get("SKIP_ANDROID_BUILD", "false") == "true":
+    print("[verify-react-native] SKIP_ANDROID_BUILD=true; checking iOS prebuild output only.")
+else:
+    gradle_props = Path("android/gradle.properties").read_text()
+    assert "android.minSdkVersion=26" in gradle_props, "Missing android.minSdkVersion=26 in android/gradle.properties"
 
-manifest = Path("android/app/src/main/AndroidManifest.xml").read_text()
-assert "android.permission.RECORD_AUDIO" in manifest, "Missing RECORD_AUDIO permission in generated AndroidManifest.xml"
+    manifest = Path("android/app/src/main/AndroidManifest.xml").read_text()
+    assert "android.permission.RECORD_AUDIO" in manifest, "Missing RECORD_AUDIO permission in generated AndroidManifest.xml"
 
 print("[verify-react-native] Config plugin prebuild assertions passed.")
 PY
