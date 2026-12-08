@@ -1,6 +1,6 @@
 # Feedback Duck SDK — API Contract (iOS + Android)
 
-- **Version:** 3.1.0
+- **Version:** 3.2.0
 - **Status:** Locked before parallel work (`qa.parity-contract-before-parallel-workers`)
 - **Wire and behavior rules:** contract v2 (`contract/feedback.v2.schema.json`). This file adds the public API, the UI, and the triggers.
 - **Shared test vectors:** `contract/vectors.json`. Both platforms load this file in unit tests. A vector that fails on one platform is a parity bug.
@@ -72,11 +72,12 @@ Beta build: iOS `AppTransaction.shared` verified with `environment` `.sandbox` (
 
 ### 2.1 Fields
 
-`FeedbackDuckFields` has `title`, `email`, `screenshot`, `markup`, and `voice`.
+`FeedbackDuckFields` has `title`, `email`, `screenshot`, `markup`, `voice`, and `video`.
 `title`, `email`, and `screenshot` use `FeedbackDuckFieldMode`: `off`,
 `optional`, or `required`. `voice` uses `FeedbackDuckVoiceMode`: `off` or
-`optional`. The defaults are `optional`, `markup: true`, and `voice: off`.
-`message` is required unless a voice note is attached.
+`optional`. `video` uses `FeedbackDuckVideoMode`: `off` or `optional`.
+The defaults are `optional`, `markup: true`, `voice: off`, and `video: off`.
+`message` is required unless a voice note or a screen video is attached.
 
 - `off` hides the field and omits its value from the report.
 - `optional` shows the field and allows an empty value.
@@ -84,8 +85,8 @@ Beta build: iOS `AppTransaction.shared` verified with `environment` `.sandbox` (
   SDK shows `feedback.form.error.required` when the user tries to continue.
 - A required screenshot blocks Preview until the user turns the attach switch
   on. If no capture exists, the check does nothing.
-- A public repo forces `email`, `screenshot`, and `voice` to `off` and
-  `markup` to `false`.
+- A public repo forces `email`, `screenshot`, `voice`, and `video` to `off`
+  and `markup` to `false`.
 
 
 ### 2.2 Types
@@ -173,8 +174,8 @@ Presentation:
 
 | Page | Content | Primary button | Other |
 | :--- | :--- | :--- | :--- |
-| Form | Back/close icon top start. Title "Send feedback". Lead. Waiting-draft panel (only when a draft exists). Segmented Bug / Idea / Other. Title (optional). What happened? (multiline, optional voice mic). Email (optional) unless `publicRepo`. Optional screenshot row. Inline validation hint under the failing field | Preview (disabled until message is filled or a voice note is attached) | |
-| Preview | Title "Preview". Lead. Panel 1: type label (small caps), title, message, email. Panel 2 "Also sent": Phone system, App version (`appVersion (build)`), Language. Note line (private) or public warning (`publicRepo`). Public repos with a slug also show the own-account GitHub link. | Send (shows progress, disabled while sending) | Back |
+| Form | Back/close icon top start. Title "Send feedback". Lead. Waiting-draft panel (only when a draft exists). Segmented Bug / Idea / Other. Title (optional). What happened? (multiline, optional voice mic). Optional "Record screen" button. Video row (thumbnail, duration, play, delete, retention note). Email (optional) unless `publicRepo`. Optional screenshot row. Inline validation hint under the failing field | Preview (disabled until message is filled, or a voice note or video is attached) | |
+| Preview | Title "Preview". Lead. Panel 1: type label (small caps), title, message, email. Voice panel when a note is attached. Video panel when a clip is attached (thumbnail, duration, play, delete, retention note). Panel 2 "Also sent": Phone system, App version (`appVersion (build)`), Language. Note line (private) or public warning (`publicRepo`). Public repos with a slug also show the own-account GitHub link. | Send (shows progress, disabled while sending) | Back |
 | Result | Icon in an inset square, title, body. One per result kind (section 5) | Done (closes) | Secondary per section 5 |
 
 Waiting-draft panel: "One note is waiting", the draft title or the first 40 code points of its message in quotes, then "Not sent yet." Buttons Send now (primary) and Discard (secondary). Send now opens Result with the new result. Discard clears the draft after no confirmation (it is the user's own text and the panel already shows it).
@@ -235,6 +236,20 @@ to underscores.
 | `feedback.form.voice.attach` | Attach my voice note |
 | `feedback.form.voice.title` | Voice note |
 | `feedback.form.voice.delete` | Delete |
+| `feedback.video.record` | Record screen |
+| `feedback.video.stop` | Stop recording |
+| `feedback.video.recording` | Recording the screen |
+| `feedback.video.title` | Screen video |
+| `feedback.video.play` | Play video |
+| `feedback.video.delete` | Delete |
+| `feedback.video.note` | The video shows everything on the screen. It is kept for 90 days. |
+| `feedback.video.trim` | Trim to the last 20 s |
+| `feedback.video.trim_needed` | This video is too large. Trim it to the last 20 seconds. |
+| `feedback.video.error.declined` | Screen recording was not allowed. You can try again. |
+| `feedback.video.error.unavailable` | Screen recording is not available right now. |
+| `feedback.video.error.failed` | The screen recording failed. Try again. |
+| `feedback.video.error.too_short` | The video was too short. Record at least 1 second. |
+| `feedback.video.error.too_large` | The video is still too large. Try a shorter recording. |
 | `feedback.form.error.audio_invalid` | Remove the voice note and try again. |
 | `feedback.form.error.video_invalid` | Remove the video and try again. |
 | `feedback.form.preview` | Preview |
@@ -251,7 +266,8 @@ to underscores.
 | `feedback.preview.app_version` | App version |
 | `feedback.preview.language` | Language |
 | `feedback.preview.private` | Only the {app} team sees this. No photos, files, or other app data are sent. |
-| `feedback.preview.voice_note` | The voice note is kept for 180 days. |
+| `feedback.preview.private_screenshot` | Only the {app} team sees this. The screenshot is kept for 90 days. |
+| `feedback.preview.voice_note` | The voice note is kept for 90 days. |
 | `feedback.preview.public` | This will be posted publicly on GitHub. Do not include private data. |
 | `feedback.preview.github_link` | Post with my GitHub account |
 | `feedback.preview.github_note` | The screenshot is not included. |
@@ -289,6 +305,8 @@ Extra keys: `feedback.status.edit` "Edit". Pages use the `feedback.common.done` 
 ## 6. Test IDs
 
 The contract test IDs plus: `feedback.bubble`, `feedback.result.title`, `feedback.result.done`, `feedback.result.secondary`, `feedback.draft.panel`, `feedback.form.close`.
+
+Video IDs (prefix `feedback.video.`): `record`, `stop`, `timer`, `row`, `thumbnail`, `duration`, `play`, `delete`, `note`, `trim`, `trim_offer`, `error`, `preview`, `player`, `player.close`.
 iOS: `accessibilityIdentifier`. Android: `Modifier.testTag` with `testTagsAsResourceId = true` on the SDK root.
 
 ## 7. Layout
@@ -323,7 +341,7 @@ These rules close the cross-model review findings. They win over earlier section
 12. **Shake focus.** iOS never calls `becomeFirstResponder` while the keyboard is visible or another responder is first responder. It tries again on `keyboardDidHide`.
 13. **Presentation state.** `isPresented` turns true only after the UI appears and false when it goes away (iOS presentation completion and dismissal, Android Activity `onStart`/`onDestroy` with `isFinishing`). A failed presentation leaves it false. Debug builds assert when `present()` runs before `configure`.
 14. **Accessibility.** Default fonts scale with Dynamic Type / font scale (iOS `Font.custom(_:size:relativeTo:)` or system styles, Android `sp`). Page titles have the heading trait / `semantics { heading() }`. Every text field has a semantic label equal to its visible label. The segmented control allows 2 lines.
-15. **iOS privacy manifest.** The package ships `Resources/PrivacyInfo.xcprivacy`: `NSPrivacyAccessedAPICategoryUserDefaults` reason `CA92.1`, the collected data types (user content, email, diagnostics, photos, audio), tracking `false`. `NSPrivacyCollectedDataTypeAudioData` (linked `false`, tracking `false`, app functionality) covers the optional voice note (v3.0.0).
+15. **iOS privacy manifest.** The package ships `Resources/PrivacyInfo.xcprivacy`: `NSPrivacyAccessedAPICategoryUserDefaults` reason `CA92.1`, the collected data types (user content, email, diagnostics, photos, audio), tracking `false`. `NSPrivacyCollectedDataTypeAudioData` (linked `false`, tracking `false`, app functionality) covers the optional voice note (v3.0.0). `NSPrivacyCollectedDataTypePhotosorVideos` (linked `false`, tracking `false`, app functionality) covers the optional screen video (v3.2.0).
 16. **Vector tests compare every key present in `expect`** (`message`, `title`, `email` with `null` meaning absent, `error`, `kind`, `field`, `retryAfter`, `issueUrl`, `status`). A missing comparison is a test bug.
 
 ## 9. Screenshots
@@ -394,7 +412,7 @@ Visual spec approved for the screenshots feature. These rules win over earlier s
 | `feedback.editor.hint` | Hide covers private parts in black before the image leaves this phone. |
 | `feedback.editor.canvas` | Screenshot. Drag to mark it. |
 | `feedback.preview.screenshot` | Screenshot |
-| `feedback.preview.private_screenshot` | Only the {app} team sees this. The screenshot is kept for 180 days. |
+| `feedback.preview.private_screenshot` | Only the {app} team sees this. The screenshot is kept for 90 days. |
 
 Test IDs (add to section 6): `feedback.form.screenshot`, `feedback.form.screenshot.thumb`, `feedback.form.screenshot.markup`, `feedback.editor.canvas`, `feedback.editor.pen`, `feedback.editor.box`, `feedback.editor.hide`, `feedback.editor.undo`, `feedback.editor.done`, `feedback.preview.screenshot`.
 
@@ -449,11 +467,10 @@ These rules win over the speech-bubble icon rule in section 3.
 Behavior spec for voice recording and on-device dictation.
 
 ### 10.1 Wire and config
-- Endpoint is `POST <endpoint>/v2/feedback` as `multipart/form-data`.
-- Part order: `report` (`application/json`), optional `screenshot` (`image/jpeg`), optional `audio` (`audio/mp4`).
-- `report` JSON sets `"v": 2`, removes `screenshot`, and adds optional `"dictated": true`.
-- `audio` carries raw `.m4a` bytes (AAC-LC, mono, 24 kbps, max 524288 bytes, max 120 s).
-- `message` may be empty only when `audio` is attached. Server responses are unchanged.
+- v3.2.0 sends media straight to R2. The flow is `POST <endpoint>/v2/uploads`, one `PUT` per file, then `POST <endpoint>/v2/feedback` as JSON with media IDs (`media.audio`). The multipart form stays for SDK v3.0 and v3.1 clients only.
+- `audio` carries raw `.m4a` bytes (`audio/mp4`, AAC-LC, mono, 24 kbps, max 524288 bytes, max 120 s).
+- `report` JSON keeps `"v": 2` and adds optional `"dictated": true`.
+- `message` may be empty only when audio or a video is attached. Server responses are unchanged.
 - New config option `fields.voice`: `off | optional`, default `off`. Same name on iOS and Android.
 
 ### 10.2 UI behavior spec
@@ -462,7 +479,7 @@ Behavior spec for voice recording and on-device dictation.
 - **c. Recording and live transcription:** During recording, the mic becomes a stop button with a live `M:SS` timer. Recording stops automatically at `2:00` with a soft haptic. Live partial transcripts appear in the message field when on-device transcription is available. iOS 26+ uses `SpeechAnalyzer` and `SpeechTranscriber`. Android API 33+ uses on-device `SpeechRecognizer` fed from an `AudioRecord` stream via `EXTRA_AUDIO_SOURCE`. Otherwise, record audio only.
 - **d. Single capture guarantee:** One recording produces both the transcript and the AAC `.m4a` file. Transcription never leaves the device.
 - **e. Post-recording toggle:** After stop, show an `"Attach my voice note"` toggle, default `off`. When text comes from dictation, set `"dictated": true` in `report`.
-- **f. Preview and retention:** The voice row shows play/pause, duration, delete, and the note `"The voice note is kept for 180 days."` Send is allowed with an empty message only when a voice note is attached.
+- **f. Preview and retention:** The voice row shows play/pause, duration, delete, and the note `"The voice note is kept for 90 days."` Send is allowed with an empty message only when a voice note is attached.
 - **g. Host app requirements:** iOS host apps must add `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` to `Info.plist`. Android host apps must declare `android.permission.RECORD_AUDIO`. The Android SDK manifest must not declare `RECORD_AUDIO`. When voice notes can be sent, host apps must declare Apple `"Audio Data"` and Google Play `"Voice or sound recordings"` as optional, user-initiated, app functionality, not linked, and no tracking. On-device transcription alone adds no store privacy label.
 
 ### 10.3 Voice string keys
@@ -476,7 +493,7 @@ Same keys on both platforms (Android replaces `.` with `_`).
 | `feedback.form.voice.attach` | Toggle to attach recorded audio | `Attach my voice note` |
 | `feedback.form.voice.title` | Voice note row title | `Voice note` |
 | `feedback.form.voice.delete` | Delete voice note action | `Delete` |
-| `feedback.preview.voice_note` | Retention note on preview | `The voice note is kept for 180 days.` |
+| `feedback.preview.voice_note` | Retention note on preview | `The voice note is kept for 90 days.` |
 | `feedback.form.error.audio_invalid` | Error hint when audio fails or is rejected | `Remove the voice note and try again.` |
 
 ## 11. Migrating from v2 to v3
@@ -493,3 +510,61 @@ SDK v3.0.0 is a clean breaking release with no aliases or fallback shims.
 | Empty message rule | Always rejected | Allowed only when `audio` is attached |
 | Android `FeedbackTransport` | `post(url: String, body: String, ...)` | Multipart byte payload and `Content-Type` header |
 | Draft file `schemaVersion` | `2` (legacy `screenshot` in report) | `3` (stores attachments outside `report`, reads v1, v2, v3) |
+
+## 12. Screen Video
+
+Opt-in screen recording for private repositories. Both platforms ship the same
+rules, keys, and limits.
+
+### 12.1 Config and entry points
+- `fields.video`: `off | optional`, default `off`. A public repo forces `off`.
+- The form shows `feedback.video.record` only when `fields.video == optional`,
+  the repo is private, and the platform can record (iOS
+  `RPScreenRecorder.isAvailable`, Android compositor available).
+- A long-press on the bubble without movement starts a recording with a
+  medium haptic. A move of 6 pt/dp cancels the long-press and keeps the drag.
+  The bubble also offers the accessibility action `feedback.video.record`.
+  With video off, the long-press does nothing.
+- The form hides while recording. A stop pill shows the `m:ss` timer and
+  `feedback.video.stop`. Stop returns to the form with the video row. A start
+  from the bubble opens the form after stop.
+- The recording stops and keeps the clip on: the 30 s cap (soft haptic),
+  background, an audio interruption, screen lock, rotation, a system stop, or
+  3 capture errors in a row. A clip under 1 s is dropped with
+  `feedback.video.error.too_short`.
+- A declined iOS consent alert returns to the form with
+  `feedback.video.error.declined`. It is never a dialog.
+
+### 12.2 Format and size guard
+- H.264 in `.mp4`, 720 px short side with the aspect ratio kept and even
+  dimensions, 1 Mbps target, up to 30 fps. iOS sets
+  `shouldOptimizeForNetworkUse = true` (`moov` first).
+- No audio track and no masking in v1.
+- Over 4 MiB after stop: one re-encode at 700 kbps. Still over: the form offers
+  `feedback.video.trim` (last 20 s, 700 kbps). Still over: reject with
+  `feedback.video.error.too_large`.
+- The video row and the preview show `feedback.video.note`.
+
+### 12.3 Report rules
+- A report with a video may have an empty message on a private repo.
+- The Worker builds the issue title. When the message is empty it uses
+  `<Type>: Screen video (0:24)`. When a voice note and a video both exist and
+  the message is empty, the voice-note title wins.
+- The waiting-draft label falls back to `Screen video (0:24)` and then to
+  `Voice note (0:20)`, with the voice note first when both exist.
+
+### 12.4 Drafts
+- `schemaVersion` 4. The clip is a sidecar `.mp4` in the draft folder. The JSON
+  keeps only the relative path, `durationMs`, and `sizeBytes`.
+- Schema versions 1 to 3 still load. A missing sidecar file drops the clip
+  silently.
+- Delete the sidecar on send success, on discard, and when the user deletes the
+  clip.
+
+### 12.5 Host app requirements
+- No new permission and no `Info.plist` key: ReplayKit in-app capture and the
+  Android window compositor ask for no permission.
+- Declare Apple **Photos or Videos** and Google Play **Videos** (optional,
+  user-initiated, app functionality, no tracking). "Not linked to identity" is
+  true only when the email field is empty.
+- Media retention is 90 days for screenshots, voice notes, and videos.

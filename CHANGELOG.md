@@ -19,15 +19,24 @@ Media now goes straight to R2 with presigned URLs. The Worker reads no media byt
 
 ### Added
 
+- Screen video recording, opt-in with `fields.video = optional` (default `off`, private repos only). Entry points: a "Record screen" button in the form and a still long-press on the bubble, plus the accessibility action "Record screen" on the bubble. The form hides while recording and a stop pill shows the `m:ss` timer. Stop returns to the form with a thumbnail, duration, play, and delete. Cap 30 s with a soft haptic. Background, an audio interruption, screen lock, rotation, a system stop, or 3 capture errors in a row stop the recording and keep the clip. A clip under 1 s is dropped with an inline notice.
+- iOS capture uses ReplayKit `startCapture` into `AVAssetWriter`: H.264 MP4, 720 px short side, 1 Mbps, up to 30 fps, `moov` at the start, no audio track. "Record screen" hides when `RPScreenRecorder.isAvailable` is false. A declined consent alert returns to the form with an inline notice. The bubble hides while recording. The stop pill lives in the SDK's own window.
+- Size guard: over 4 MiB, one re-encode at 700 kbps. Still over: "Trim to the last 20 s". Still over: an inline notice.
+- A report with a video may have an empty message on a private repo. The draft label falls back to `Screen video (0:24)`; when a voice note and a video both exist, the voice-note label wins.
+- New strings `feedback.video.*` (record, stop, timer label, title, play, delete, retention note, trim, and five error notices) in `Localizable.xcstrings`, with host overrides.
+- Draft `schemaVersion` 4: the clip is a sidecar `.mp4` in the draft folder. The JSON keeps only the relative path, duration, and size. Schema 1 to 3 still load. A missing sidecar drops the clip silently. Send success, discard, and clip delete remove the file.
+- Media retention is now 90 days for screenshots, voice notes, and videos (was 180). The Preview notes say 90.
+- `NSPrivacyCollectedDataTypePhotosorVideos` (linked `false`, tracking `false`, app functionality) in the iOS privacy manifest.
 - `mediaUnavailable` result for `503` `uploads_not_configured` from `/v2/uploads`. New strings `feedback.status.mediaUnavailable.title` and `.body`: "This app can't receive attachments right now. Remove them and send again." The draft stays, like `rejected`.
 - Optional video clip on the report model: `VideoClip` with `fileURL`, `durationMs`, and `sizeBytes` (iOS and Android). The video uploads from its file. Caps: `maximumVideoBytes` 4194304, `maximumVideoDurationMs` 30000. Validation errors: `videoTooLarge`, `videoInvalid`.
-- Video progress callback on send (iOS `send(report, onVideoProgress:)`), 0.0 to 1.0, at most about 10 calls per second. The video recorder and its UI come in a later release.
+- Video progress callback on send (iOS `send(report, onVideoProgress:)`), 0.0 to 1.0, at most about 10 calls per second.
 - Uploaded media IDs stay in memory per `reportId` for 75 minutes after the presigned URLs expire. A retry of the same report skips the uploads. `delivered`, `rejected`, `disabled`, and `mediaUnavailable` drop the entry.
 - Media PUT retry rules: a network error or 5xx retries the same URL twice (1 s, then 3 s). A `403` asks for new URLs once, for the failed kinds only. `412` counts as done. A report `400 missing:<kind>` re-uploads once inside the same send.
 - `contract/vectors.json` version 3: an `uploads` section replaces `multipart`, with one request example per media mix plus the upload status and report vectors.
 
 ### Fixed
 
+- iOS: the floating duck bubble follows the finger 1:1 while dragging, with no lag. The drag no longer competes with a `Button` tap, the pass-through window hit area updates without a second layout pass, and the drag direction is correct in RTL. A tap still opens the form. FeedbackDuck/sdk#6.
 - Android screenshots now include SurfaceView content (Flutter, video players, maps). FeedbackDuck/sdk#4.
 
 ### Removed
