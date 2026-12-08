@@ -2,6 +2,34 @@
 
 All notable changes to the Feedback Duck SDK.
 
+## 3.2.0 - Unreleased
+
+Media now goes straight to R2 with presigned URLs. The Worker reads no media bytes. This is a clean break: the SDK no longer sends `multipart/form-data`, and it needs **Worker v4.0.0 or later**.
+
+### Breaking changes
+
+| Concept | v3.1.0 | v3.2.0 |
+| :--- | :--- | :--- |
+| Report with media | `POST /v2/feedback` as `multipart/form-data` | `POST /v2/uploads`, then one `PUT` per file to `<account>.r2.cloudflarestorage.com`, then `POST /v2/feedback` with `"media"` IDs |
+| Report without media | `multipart/form-data` with one `report` part | `application/json` |
+| `POST /v2/feedback` body cap | 16384 bytes for the `report` part | 16384 bytes for the JSON body alone, media excluded |
+| Media kinds | screenshot, audio | screenshot, audio, video |
+| Upload URL check | none | `https` only, `PUT` only, host is not the endpoint host |
+| `POST /v2/feedback` timeout | 30 s with media, else 8 s | 8 s always |
+
+### Added
+
+- `mediaUnavailable` result for `503` `uploads_not_configured` from `/v2/uploads`. New strings `feedback.status.mediaUnavailable.title` and `.body`: "This app can't receive attachments right now. Remove them and send again." The draft stays, like `rejected`.
+- Optional video clip on the report model: `VideoClip` with `fileURL`, `durationMs`, and `sizeBytes` (iOS and Android). The video uploads from its file. Caps: `maximumVideoBytes` 4194304, `maximumVideoDurationMs` 30000. Validation errors: `videoTooLarge`, `videoInvalid`.
+- Video progress callback on send (iOS `send(report, onVideoProgress:)`), 0.0 to 1.0, at most about 10 calls per second. The video recorder and its UI come in a later release.
+- Uploaded media IDs stay in memory per `reportId` for 75 minutes after the presigned URLs expire. A retry of the same report skips the uploads. `delivered`, `rejected`, `disabled`, and `mediaUnavailable` drop the entry.
+- Media PUT retry rules: a network error or 5xx retries the same URL twice (1 s, then 3 s). A `403` asks for new URLs once, for the failed kinds only. `412` counts as done. A report `400 missing:<kind>` re-uploads once inside the same send.
+- `contract/vectors.json` version 3: an `uploads` section replaces `multipart`, with one request example per media mix plus the upload status and report vectors.
+
+### Removed
+
+- The multipart body builder, its content types, and the multipart contract vectors.
+
 ## 3.1.0 - 2026-12-07
 
 ### Added
