@@ -76,8 +76,8 @@
     <string name="feedback_editor_hint">Hide covers private parts in black before the image leaves this phone.</string>
     <string name="feedback_editor_canvas">Screenshot. Drag to mark it.</string>
     <string name="feedback_preview_screenshot">Screenshot</string>
-    <string name="feedback_preview_private_screenshot">Only the %1$s team sees this. The screenshot is kept for 180 days.</string>
-    <string name="feedback_preview_voice_note">The voice note is kept for 180 days.</string>
+    <string name="feedback_preview_private_screenshot">Only the %1$s team sees this. The screenshot is kept for 90 days.</string>
+    <string name="feedback_preview_voice_note">The voice note is kept for 90 days.</string>
     <string name="feedback_form_voice_mic">Record voice note</string>
     <string name="feedback_form_voice_stop">Stop recording</string>
     <string name="feedback_form_voice_permission_denied">Microphone access is off. You can still type your note.</string>
@@ -85,5 +85,18 @@
     <string name="feedback_form_voice_title">Voice note</string>
     <string name="feedback_form_voice_delete">Delete</string>
     <string name="feedback_form_error_audio_invalid">Remove the voice note and try again.</string>
+    <string name="feedback_form_video_record">Record screen</string>
+    <string name="feedback_form_video_title">Screen video</string>
+    <string name="feedback_form_video_delete">Delete</string>
+    <string name="feedback_form_video_play">Play video</string>
+    <string name="feedback_form_video_trim">Trim to the last 20 s</string>
+    <string name="feedback_form_video_notice_short">That clip was too short. Record at least one second.</string>
+    <string name="feedback_form_video_notice_failed">The screen could not be recorded. Try again.</string>
+    <string name="feedback_form_video_notice_large">The video is too large to send. Trim it to the last 20 seconds.</string>
+    <string name="feedback_form_error_video_invalid">Remove the video and try again.</string>
+    <string name="feedback_video_stop">Stop</string>
+    <string name="feedback_video_recording">Recording your screen</string>
+    <string name="feedback_video_bubble_action">Record screen</string>
+    <string name="feedback_preview_video_note">The video shows everything on the screen. It is kept for 90 days.</string>
     <string name="feedback_footer_brand">Sent with Feedback Duck</string>
 </resources>

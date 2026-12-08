@@ -251,7 +251,17 @@ struct FeedbackReport: Codable, Sendable, Equatable {
     }
 
     var draftLabel: String {
-        FeedbackDuckText.draftLabel(title: title, message: message)
+        let text = FeedbackDuckText.draftLabel(title: title, message: message)
+        guard text.isEmpty else { return text }
+        // Media-only reports get a readable label. The voice note wins when both exist,
+        // the same rule the Worker uses for the issue title.
+        if let voiceNote {
+            return "Voice note (\(FeedbackDuckVideoRules.clock(durationMs: voiceNote.durationMs)))"
+        }
+        if let videoClip {
+            return FeedbackDuckVideoRules.mediaLabel(durationMs: videoClip.durationMs)
+        }
+        return text
     }
 }
 

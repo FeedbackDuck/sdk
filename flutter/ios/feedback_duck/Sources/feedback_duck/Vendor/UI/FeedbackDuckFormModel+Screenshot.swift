@@ -92,6 +92,9 @@ extension FeedbackDuckFormModel {
             email = (isPublicRepo || fields.email == .off) ? "" : (report.email ?? "")
             voiceNote = isPublicRepo ? nil : report.voiceNote
             dictated = !isPublicRepo && (report.dictated == true || report.voiceNote?.dictated == true)
+            recordedVideoClip = isPublicRepo ? nil : report.videoClip
+            videoNeedsTrim = false
+            videoThumbnail = nil
             restoreScreenshotForEdit(from: report)
         }
         clearAllErrors()
@@ -119,6 +122,8 @@ extension FeedbackDuckFormModel {
             screenshotError = strings.string(for: "feedback.form.error.screenshot_invalid")
         case "audio":
             voiceError = strings.string(for: "feedback.form.error.audio_invalid")
+        case "video":
+            videoError = strings.string(for: "feedback.form.error.video_invalid")
         default:
             break
         }
@@ -133,6 +138,7 @@ extension FeedbackDuckFormModel {
         screenshotError = nil
         editorError = nil
         resetVoiceState()
+        resetVideoState(discardTemporaryFile: true)
         clearCapturedScreenshot()
     }
 }

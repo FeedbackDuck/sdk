@@ -242,4 +242,6 @@ data class FeedbackDuckState(
     val shakeEnabled: Boolean = false,
     val hasWaitingDraft: Boolean = false,
     val isPresented: Boolean = false,
+    /** True while a screen video records. The bubble hides so it is not in the clip. */
+    val isRecordingScreen: Boolean = false,
 )

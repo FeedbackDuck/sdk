@@ -131,6 +131,16 @@ object FeedbackDuck {
     @Volatile
     private var resumedHostActivity: WeakReference<Activity>? = null
 
+    /** The last host activity, kept while the SDK form covers it (screen video capture). */
+    @Volatile
+    private var lastHostActivity: WeakReference<Activity>? = null
+
+    @Volatile
+    private var activeVideoSession: ScreenVideoSession? = null
+
+    @Volatile
+    private var formActivity: WeakReference<Activity>? = null
+
     private val activityStates = WeakHashMap<Activity, Lifecycle.State>()
 
     @Volatile
@@ -164,6 +174,7 @@ object FeedbackDuck {
         override fun onActivityResumed(activity: Activity) {
             if (activity !is FeedbackDuckActivity) {
                 resumedHostActivity = WeakReference(activity)
+                lastHostActivity = WeakReference(activity)
                 activityStates[activity] = Lifecycle.State.RESUMED
                 FeedbackDuckOverlayManager.onActivityLifecycleStateChanged(activity, Lifecycle.State.RESUMED)
             }
@@ -183,6 +194,8 @@ object FeedbackDuck {
             if (activity !is FeedbackDuckActivity) {
                 activityStates[activity] = Lifecycle.State.CREATED
                 FeedbackDuckOverlayManager.onActivityLifecycleStateChanged(activity, Lifecycle.State.CREATED)
+                // The host left the screen. Keep the clip so far (decision 6).
+                activeVideoSession?.onInterruption(ScreenVideoStopReason.Background)
             }
         }
 
@@ -191,6 +204,10 @@ object FeedbackDuck {
         override fun onActivityDestroyed(activity: Activity) {
             if (resumedHostActivity?.get() === activity) {
                 resumedHostActivity = null
+            }
+            if (lastHostActivity?.get() === activity) {
+                activeVideoSession?.onInterruption(ScreenVideoStopReason.HostDestroyed)
+                lastHostActivity = null
             }
             activityStates.remove(activity)
             if (activity !is FeedbackDuckActivity) {
@@ -1011,6 +1028,8 @@ object FeedbackDuck {
                 _state.update { it.copy(isPresented = false) }
                 activeFormModel?.markClosed()
                 activeFormModel = null
+                activeVideoSession = null
+                _state.update { it.copy(isRecordingScreen = false) }
                 runtime?.capturedScreenshot = null
             }
         }
@@ -1046,6 +1065,15 @@ object FeedbackDuck {
             } else {
                 null
             }
+        val videoEnabled = currentRuntime.config.effectiveFields.video != FeedbackDuckVideoMode.Off
+        val videoSession = if (videoEnabled) {
+            AndroidScreenVideoSession(
+                context = currentRuntime.appContext,
+                hostActivityProvider = { lastHostActivity?.get() ?: resumedHostActivity?.get() },
+            ).also { created -> activeVideoSession = created }
+        } else {
+            null
+        }
         return FeedbackDuckFormModel(
             config = currentRuntime.config,
             strings = currentRuntime.strings,
@@ -1070,9 +1098,51 @@ object FeedbackDuck {
             hostDeclaresRecordAudio = currentRuntime.hostDeclaresRecordAudio,
             recordAudioPermission = { appHoldsRecordAudio(currentRuntime.appContext) },
             voiceEngineFactory = voiceEngineFactory,
+            screenVideoSession = videoSession,
+            videoThumbnailLoader = AndroidScreenVideoThumbnails::load,
+            videoTrimmer = { clip, trimToLastMillis ->
+                AndroidScreenVideoReencoder.reencode(
+                    clip = clip,
+                    bitrateBps = ScreenVideoRules.REDUCED_BITRATE_BPS,
+                    trimToLastMillis = trimToLastMillis,
+                )
+            },
+            onScreenRecordingFinished = {
+                present(currentRuntime.appContext, FeedbackDuckOpenTrigger.Bubble)
+            },
+            onScreenRecordingActive = { recording -> setScreenVideoRecording(recording) },
             initialCapture = initialCapture,
             sendExecutor = currentRuntime.sendExecutor,
         )
+    }
+
+    /**
+     * Start a screen recording from the bubble (decision 3). No form is open, so the form
+     * opens when the clip is ready (decision 4).
+     */
+    internal fun startScreenRecordingFromBubble(context: Context): Boolean {
+        if (_state.value.isPresented) return false
+        val model = obtainFormModel() ?: return false
+        if (!model.uiState.value.canRecordScreen) return false
+        return model.beginScreenRecording(openFormAfterStop = true)
+    }
+
+    /** The open form activity. The stop pill anchors to it, above the captured host window. */
+    internal fun currentFormActivity(): Activity? = formActivity?.get()
+
+    internal fun registerFormActivity(activity: Activity) {
+        formActivity = WeakReference(activity)
+    }
+
+    internal fun unregisterFormActivity(activity: Activity) {
+        if (formActivity?.get() === activity) {
+            formActivity = null
+        }
+    }
+
+    /** Hide the bubble while a clip records so it never appears in the video. */
+    internal fun setScreenVideoRecording(recording: Boolean) {
+        _state.update { if (it.isRecordingScreen == recording) it else it.copy(isRecordingScreen = recording) }
     }
 
     internal fun resetForTesting() {
@@ -1089,6 +1159,8 @@ object FeedbackDuck {
         }
         activeFormModel?.markClosed()
         activeFormModel = null
+        activeVideoSession = null
+        formActivity = null
         hostDarkTheme = null
         resumedHostActivity = null
         activityStates.clear()

@@ -38,6 +38,7 @@ internal enum class FeedbackFormFieldError {
     AUDIO_INVALID,
     AUDIO_TOO_LARGE,
     AUDIO_TOO_LONG,
+    VIDEO_INVALID,
     REQUIRED,
     REJECTED,
 }
@@ -53,9 +54,12 @@ internal data class FeedbackDuckPreviewUi(
     val prefilledIssueUrl: String? = null,
     val screenshotBitmap: Bitmap? = null,
     val voiceNote: VoiceNote? = null,
+    val videoClip: VideoClip? = null,
+    val videoThumbnail: Bitmap? = null,
 ) {
     val hasScreenshot: Boolean get() = screenshotBitmap != null
     val hasVoiceNote: Boolean get() = voiceNote != null
+    val hasVideo: Boolean get() = videoClip != null
 }
 
 internal data class FeedbackDuckUiState(
@@ -99,13 +103,26 @@ internal data class FeedbackDuckUiState(
     val editorTool: EditorTool = EditorTool.PEN,
     val editorError: FeedbackFormFieldError? = null,
     val isEncodingScreenshot: Boolean = false,
+    val canRecordScreen: Boolean = false,
+    val isRecordingScreen: Boolean = false,
+    val isFinalizingScreenVideo: Boolean = false,
+    val screenRecordingElapsedMs: Long = 0L,
+    val screenRecordingAutoStopCount: Int = 0,
+    val videoClip: VideoClip? = null,
+    val videoThumbnail: Bitmap? = null,
+    val videoNotice: ScreenVideoNotice? = null,
+    val videoTrimAvailable: Boolean = false,
+    val videoError: FeedbackFormFieldError? = null,
     val preview: FeedbackDuckPreviewUi? = null,
     val result: FeedbackDuckResult? = null,
 ) {
     val canPreview: Boolean
         get() {
+            if (isRecordingScreen || isFinalizingScreenVideo) return false
             val hasVoice = !isPublicRepo && voiceNote != null
-            if (!VoiceSendRules.hasUsableContent(message, hasVoice)) return false
+            val hasVideo = !isPublicRepo && videoClip != null
+            if (!VoiceSendRules.hasUsableContent(message, hasVoice, hasVideo)) return false
+            if (hasVideo && videoClip!!.sizeBytes > ScreenVideoRules.MAX_FILE_BYTES) return false
             if (fields.title == FeedbackDuckFieldMode.Required && title.trimFeedbackEdges().isEmpty()) {
                 return false
             }
@@ -209,7 +226,13 @@ internal class FeedbackDuckFormModel(
     private val hostDeclaresRecordAudio: Boolean = false,
     private val recordAudioPermission: (() -> Boolean)? = null,
     private val voiceEngineFactory: ((VoiceRecorderListener) -> VoiceRecordingEngine)? = null,
+    private val screenVideoSession: ScreenVideoSession? = null,
+    private val videoThumbnailLoader: ((VideoClip) -> Bitmap?)? = null,
+    private val videoTrimmer: ((VideoClip, Long) -> VideoClip?)? = null,
+    private val onScreenRecordingFinished: (() -> Unit)? = null,
+    private val onScreenRecordingActive: (Boolean) -> Unit = {},
     initialCapture: Bitmap? = null,
+    initialVideoClip: VideoClip? = null,
     private val screenshotEncoder: (Bitmap, List<ScreenshotMark>) -> EncodedScreenshot? = { bitmap, marks ->
         ScreenshotBitmapCodec.burnAndEncode(bitmap, marks)
     },
@@ -230,7 +253,19 @@ internal class FeedbackDuckFormModel(
         isPublicRepo = isPublic,
         hostDeclaresRecordAudio = hostDeclaresRecordAudio,
     )
+    private val videoEnabled = fields.video != FeedbackDuckVideoMode.Off && !isPublic
+    private val canRecordScreen = ScreenVideoEntryRules.canRecordScreen(
+        videoMode = fields.video,
+        isPublicRepo = isPublic,
+        isAvailable = screenVideoSession != null,
+    )
     private val captureLock = Any()
+
+    // Screen video state.
+    @Volatile
+    private var videoStopRequested: Boolean = false
+    private var videoDiscardNextResult: Boolean = false
+    private var videoOpenFormAfterStop: Boolean = false
 
     // Voice dictation state. Every writer runs on the main thread.
     private var voiceBaseText: String = ""
@@ -301,6 +336,94 @@ internal class FeedbackDuckFormModel(
         }
     }
 
+    private val videoListener = object : ScreenVideoSessionListener {
+        override fun onScreenVideoStarted() {
+            onScreenRecordingActive(true)
+            _uiState.update {
+                it.copy(
+                    isRecordingScreen = true,
+                    isFinalizingScreenVideo = false,
+                    screenRecordingElapsedMs = 0L,
+                    videoNotice = null,
+                    videoError = null,
+                )
+            }
+        }
+
+        override fun onScreenVideoFinalizing() {
+            onScreenRecordingActive(false)
+            _uiState.update {
+                it.copy(
+                    isRecordingScreen = false,
+                    isFinalizingScreenVideo = true,
+                )
+            }
+        }
+
+        override fun onScreenVideoElapsed(millis: Long) {
+            _uiState.update { state ->
+                if (state.isRecordingScreen) {
+                    state.copy(screenRecordingElapsedMs = millis)
+                } else {
+                    state
+                }
+            }
+            // Backstop for the engine's own cap. The first stop reason wins in the session.
+            if (ScreenVideoRules.shouldAutoStop(millis)) {
+                stopScreenRecording(ScreenVideoStopReason.Auto)
+            }
+        }
+
+        override fun onScreenVideoStopped(result: ScreenVideoResult, reason: ScreenVideoStopReason) {
+            onScreenRecordingActive(false)
+            videoStopRequested = false
+            if (videoDiscardNextResult) {
+                videoDiscardNextResult = false
+                deleteVideoFile(result.file)
+                _uiState.update {
+                    it.copy(
+                        isRecordingScreen = false,
+                        isFinalizingScreenVideo = false,
+                        screenRecordingElapsedMs = 0L,
+                    )
+                }
+                return
+            }
+            applyScreenVideoStopped(result, reason)
+        }
+
+        override fun onScreenVideoDiscarded(reason: ScreenVideoStopReason) {
+            onScreenRecordingActive(false)
+            videoStopRequested = false
+            videoDiscardNextResult = false
+            _uiState.update {
+                it.copy(
+                    isRecordingScreen = false,
+                    isFinalizingScreenVideo = false,
+                    screenRecordingElapsedMs = 0L,
+                )
+            }
+        }
+
+        override fun onScreenVideoFailed(problem: FeedbackProblem) {
+            onScreenRecordingActive(false)
+            videoStopRequested = false
+            videoDiscardNextResult = false
+            _uiState.update {
+                it.copy(
+                    isRecordingScreen = false,
+                    isFinalizingScreenVideo = false,
+                    screenRecordingElapsedMs = 0L,
+                    videoNotice = if (problem == FeedbackProblem.VIDEO_TOO_LARGE) {
+                        ScreenVideoNotice.TooLarge
+                    } else {
+                        ScreenVideoNotice.CaptureFailed
+                    },
+                )
+            }
+        }
+    }
+
     @Volatile
     private var formClosed: Boolean = false
 
@@ -325,6 +448,9 @@ internal class FeedbackDuckFormModel(
     @Volatile
     private var attachedThumbnailBitmap: Bitmap? = null
 
+    @Volatile
+    private var videoThumbnailBitmap: Bitmap? = null
+
     private val _uiState = MutableStateFlow(
         FeedbackDuckUiState(
             type = types.firstOrNull()?.kind?.toFeedbackType() ?: FeedbackType.BUG,
@@ -335,6 +461,8 @@ internal class FeedbackDuckFormModel(
             previewPlacement = config.previewPlacement,
             appName = config.appName,
             canRecordVoice = canRecordVoice,
+            canRecordScreen = canRecordScreen,
+            videoClip = if (videoEnabled) initialVideoClip else null,
             hasScreenshotCapture = originalCapture != null,
             isScreenshotAttached = fields.screenshot == FeedbackDuckFieldMode.Required &&
                 originalCapture != null,
@@ -344,6 +472,10 @@ internal class FeedbackDuckFormModel(
         ),
     )
     val uiState: StateFlow<FeedbackDuckUiState> = _uiState.asStateFlow()
+
+    init {
+        _uiState.value.videoClip?.let(::loadVideoThumbnail)
+    }
 
     @Volatile
     private var activeReport: FeedbackReport? = null
@@ -375,6 +507,13 @@ internal class FeedbackDuckFormModel(
         }
         runCatching { voiceEngine?.release() }
         voiceEngine = null
+        if (_uiState.value.isRecordingScreen) {
+            videoDiscardNextResult = true
+            screenVideoSession?.cancel()
+        }
+        screenVideoSession?.detachListener()
+        videoThumbnailBitmap?.let { if (!it.isRecycled) it.recycle() }
+        videoThumbnailBitmap = null
     }
 
     internal fun canAcceptLateCapture(): Boolean = synchronized(captureLock) {
@@ -626,6 +765,219 @@ internal class FeedbackDuckFormModel(
         }
     }
 
+    /**
+     * Start one screen recording. False means the recorder is unavailable or busy.
+     *
+     * [openFormAfterStop] is true for a start from the bubble: no form is open, so the form
+     * opens once the clip is ready (decision 4).
+     */
+    @Suppress("ReturnCount")
+    fun beginScreenRecording(openFormAfterStop: Boolean = false): Boolean {
+        val session = screenVideoSession ?: return false
+        if (!canRecordScreen) return false
+        val current = _uiState.value
+        if (current.isRecordingScreen || current.isFinalizingScreenVideo ||
+            current.isSending || current.screen == FeedbackDuckScreen.Result
+        ) {
+            return false
+        }
+        if (current.isRecordingVoice) stopVoiceRecording()
+        videoOpenFormAfterStop = openFormAfterStop
+        videoStopRequested = false
+        videoDiscardNextResult = false
+        if (!session.start(videoListener)) return false
+        _uiState.update {
+            it.copy(
+                isRecordingScreen = true,
+                screenRecordingElapsedMs = 0L,
+                videoNotice = null,
+                videoError = null,
+            )
+        }
+        return true
+    }
+
+    /** Stop and keep the clip so far. The first reason wins. */
+    fun stopScreenRecording(reason: ScreenVideoStopReason = ScreenVideoStopReason.User) {
+        if (!_uiState.value.isRecordingScreen) return
+        if (videoStopRequested) return
+        videoStopRequested = true
+        screenVideoSession?.stop(reason)
+    }
+
+    /** Stop and drop the clip. Used when the form leaves composition. */
+    fun cancelScreenRecording() {
+        if (!_uiState.value.isRecordingScreen) return
+        videoDiscardNextResult = true
+        videoStopRequested = true
+        screenVideoSession?.cancel()
+        onScreenRecordingActive(false)
+        _uiState.update {
+            it.copy(isRecordingScreen = false, screenRecordingElapsedMs = 0L)
+        }
+    }
+
+    /** Keep the clip when the host goes to the background, locks, or rotates (decision 6). */
+    internal fun onHostStopped() {
+        stopScreenRecording(ScreenVideoStopReason.Background)
+    }
+
+    /** Delete the recorded clip on the form. The typed text stays. */
+    fun onVideoDeleted() {
+        val clip = _uiState.value.videoClip
+        deleteVideoClip(clip)
+        _uiState.update {
+            it.copy(
+                videoClip = null,
+                videoThumbnail = null,
+                videoNotice = null,
+                videoTrimAvailable = false,
+                videoError = null,
+            )
+        }
+    }
+
+    /** Delete the clip from the Preview screen and return to the form. */
+    fun onPreviewVideoDeleted() {
+        if (_uiState.value.isSending) return
+        val clip = _uiState.value.videoClip
+        deleteVideoClip(clip)
+        _uiState.update {
+            it.copy(
+                screen = FeedbackDuckScreen.Form,
+                preview = null,
+                videoClip = null,
+                videoThumbnail = null,
+                videoNotice = null,
+                videoTrimAvailable = false,
+                videoError = null,
+            )
+        }
+    }
+
+    /** Re-encode the tail of an over-cap clip once (decision 19). */
+    fun onScreenVideoTrimTapped(): Job {
+        val current = _uiState.value
+        val clip = current.videoClip ?: return CompletableDeferred(Unit)
+        val trimmer = videoTrimmer ?: return CompletableDeferred(Unit)
+        if (current.isSending) return CompletableDeferred(Unit)
+        return scope.launch {
+            val trimmed = withContext(defaultDispatcher) {
+                runCatching { trimmer(clip, ScreenVideoRules.TRIM_WINDOW_MS) }.getOrNull()
+            }
+            if (trimmed == null || trimmed.sizeBytes > ScreenVideoRules.MAX_FILE_BYTES) {
+                _uiState.update { it.copy(videoNotice = ScreenVideoNotice.TooLarge) }
+                return@launch
+            }
+            val finalClip = draftMutex.withLock {
+                when (val loaded = draftStore.load()) {
+                    is FeedbackDuckDraftLoad.Found -> {
+                        val adopted = draftStore.adoptVideoClip(trimmed) ?: trimmed
+                        val updated = loaded.draft.copy(
+                            report = loaded.draft.report.copy(videoClip = adopted),
+                        )
+                        draftStore.save(updated)
+                        adopted
+                    }
+                    else -> trimmed
+                }
+            }
+            if (finalClip.file != clip.file) deleteVideoClip(clip)
+            _uiState.update {
+                it.copy(
+                    videoClip = finalClip,
+                    videoNotice = null,
+                    videoTrimAvailable = false,
+                    videoError = null,
+                )
+            }
+            loadVideoThumbnail(finalClip)
+        }
+    }
+
+    private fun applyScreenVideoStopped(result: ScreenVideoResult, reason: ScreenVideoStopReason) {
+        val previous = _uiState.value.videoClip
+        val outcome = ScreenVideoRules.outcome(result.durationMs, result.sizeBytes)
+        if (outcome != ScreenVideoOutcome.Keep) {
+            deleteVideoFile(result.file)
+            _uiState.update {
+                it.copy(
+                    isRecordingScreen = false,
+                    isFinalizingScreenVideo = false,
+                    screenRecordingElapsedMs = result.durationMs,
+                    videoNotice = if (outcome == ScreenVideoOutcome.TooShort) {
+                        ScreenVideoNotice.TooShort
+                    } else {
+                        ScreenVideoNotice.CaptureFailed
+                    },
+                )
+            }
+            return
+        }
+        if (previous != null && previous.file != result.file) deleteVideoClip(previous)
+        val clip = VideoClip(
+            file = result.file,
+            durationMs = ScreenVideoRules.clampedDurationMillis(result.durationMs),
+            sizeBytes = result.sizeBytes,
+        )
+        val overCap = clip.sizeBytes > ScreenVideoRules.MAX_FILE_BYTES
+        _uiState.update { state ->
+            state.copy(
+                isRecordingScreen = false,
+                isFinalizingScreenVideo = false,
+                screenRecordingElapsedMs = clip.durationMs,
+                videoClip = clip,
+                videoNotice = if (overCap) ScreenVideoNotice.TooLarge else null,
+                videoTrimAvailable = overCap,
+                videoError = null,
+                screenRecordingAutoStopCount = if (reason == ScreenVideoStopReason.Auto) {
+                    state.screenRecordingAutoStopCount + 1
+                } else {
+                    state.screenRecordingAutoStopCount
+                },
+                messageError = if (state.messageError == FeedbackFormFieldError.MESSAGE_EMPTY) {
+                    null
+                } else {
+                    state.messageError
+                },
+            )
+        }
+        loadVideoThumbnail(clip)
+        if (videoOpenFormAfterStop) {
+            videoOpenFormAfterStop = false
+            onScreenRecordingFinished?.invoke()
+        }
+    }
+
+    private fun loadVideoThumbnail(clip: VideoClip) {
+        val loader = videoThumbnailLoader ?: return
+        scope.launch {
+            val bitmap = withContext(defaultDispatcher) {
+                runCatching { loader(clip) }.getOrNull()
+            } ?: return@launch
+            if (_uiState.value.videoClip?.file != clip.file) {
+                if (!bitmap.isRecycled) bitmap.recycle()
+                return@launch
+            }
+            videoThumbnailBitmap = bitmap
+            _uiState.update { it.copy(videoThumbnail = bitmap) }
+        }
+    }
+
+    private fun deleteVideoClip(clip: VideoClip?) {
+        if (clip == null) return
+        draftStore.deleteVideoClip(clip)
+        deleteVideoFile(clip.file)
+    }
+
+    private fun deleteVideoFile(file: java.io.File) {
+        try {
+            if (file.exists()) file.delete()
+        } catch (_: SecurityException) {
+            // Best-effort cleanup. An abandoned temp clip is cleaned on the next recording.
+        }
+    }
+
     fun onScreenshotToggled(attached: Boolean) {
         if (!screenshotsEnabled) return
         if (!attached && originalCapture == null) {
@@ -826,6 +1178,7 @@ internal class FeedbackDuckFormModel(
             dictated = if (current.dictated || current.voiceNote?.dictated == true) true else null,
             screenshotBytes = screenshotBytes,
             voiceNote = if (fields.voice == FeedbackDuckVoiceMode.Off) null else current.voiceNote,
+            videoClip = if (videoEnabled) current.videoClip else null,
         )
         val problem = candidate.validationProblem(isPublic)
         if (problem != null) {
@@ -843,6 +1196,7 @@ internal class FeedbackDuckFormModel(
                 emailError = null,
                 screenshotError = null,
                 voiceError = null,
+                videoError = null,
                 screenshotThumbnail = attachedThumbnailBitmap ?: originalCapture,
                 preview = FeedbackDuckPreviewUi(
                     type = clean.type,
@@ -855,6 +1209,8 @@ internal class FeedbackDuckFormModel(
                     prefilledIssueUrl = prefilledIssueUrl(clean),
                     screenshotBitmap = if (clean.screenshotBytes != null) previewBitmap else null,
                     voiceNote = clean.voiceNote,
+                    videoClip = clean.videoClip,
+                    videoThumbnail = videoThumbnailBitmap,
                 ),
             )
         }
@@ -893,6 +1249,23 @@ internal class FeedbackDuckFormModel(
         val override = option?.label?.trimFeedbackEdges()
         if (!override.isNullOrEmpty()) return override
         return strings?.typeLabel(type.toPublicKind()) ?: type.wire
+    }
+
+    /**
+     * The waiting-draft label. A video-only or voice-only report has no message, so the label
+     * follows the Worker title rule instead of showing empty quotes.
+     */
+    private fun draftLabelOf(draft: FeedbackDuckDraft): String {
+        val label = draft.label()
+        if (label.isNotEmpty()) return label
+        return ScreenVideoTitleRules.derivedTitle(
+            typeLabel = typeLabelFor(draft.report.type),
+            message = draft.report.message,
+            voiceDurationMs = draft.report.voiceNote?.durationMs,
+            videoDurationMs = draft.report.videoClip?.durationMs,
+            voiceLabel = string("feedback.form.voice.title"),
+            videoLabel = string("feedback.form.video.title"),
+        ) ?: label
     }
 
     private fun prefilledIssueUrl(report: FeedbackReport): String? {
@@ -975,7 +1348,13 @@ internal class FeedbackDuckFormModel(
                     null
                 }
                 val dictatedForReport = !isPublic && (current.dictated || voiceForReport?.dictated == true)
+                val videoForReport = if (videoEnabled) current.videoClip else null
                 val (created, saveResult) = draftMutex.withLock {
+                    // The clip moves from the SDK cache into the draft folder when the draft saves.
+                    val adoptedVideo = videoForReport?.let { draftStore.adoptVideoClip(it) } ?: videoForReport
+                    if (adoptedVideo != null && adoptedVideo.file != videoForReport?.file) {
+                        _uiState.update { it.copy(videoClip = adoptedVideo) }
+                    }
                     val report = draftStore.newReport(
                         appId = config.appId,
                         type = current.type,
@@ -987,6 +1366,7 @@ internal class FeedbackDuckFormModel(
                         dictated = dictatedForReport,
                         screenshotBytes = screenshotForReport,
                         voiceNote = voiceForReport,
+                        videoClip = adoptedVideo,
                     )
                     val draft = FeedbackDuckDraft(
                         report = report,
@@ -1004,7 +1384,7 @@ internal class FeedbackDuckFormModel(
                     _uiState.update {
                         it.copy(
                             hasWaitingDraft = true,
-                            waitingDraftLabel = created.label(),
+                            waitingDraftLabel = draftLabelOf(created),
                             waitingDraftReportId = created.report.reportId,
                         )
                     }
@@ -1126,6 +1506,7 @@ internal class FeedbackDuckFormModel(
         var nextEmailError: FeedbackFormFieldError? = null
         var nextScreenshotError: FeedbackFormFieldError? = null
         var nextVoiceError: FeedbackFormFieldError? = null
+        var nextVideoError: FeedbackFormFieldError? = null
 
         when (result) {
             is FeedbackDuckResult.TooLarge -> nextMessageError = FeedbackFormFieldError.TOO_LARGE
@@ -1135,6 +1516,7 @@ internal class FeedbackDuckFormModel(
                 "message" -> nextMessageError = FeedbackFormFieldError.MESSAGE_INVALID
                 "screenshot" -> nextScreenshotError = FeedbackFormFieldError.SCREENSHOT_INVALID
                 "audio" -> nextVoiceError = FeedbackFormFieldError.AUDIO_INVALID
+                "video" -> nextVideoError = FeedbackFormFieldError.VIDEO_INVALID
                 else -> Unit
             }
             else -> Unit
@@ -1153,6 +1535,10 @@ internal class FeedbackDuckFormModel(
             (report?.dictated == true) || current.dictated || restoredVoiceNote?.dictated == true
         } else {
             false
+        }
+        val restoredVideo = if (videoEnabled) report?.videoClip ?: current.videoClip else null
+        if (restoredVideo != null && videoThumbnailBitmap == null) {
+            loadVideoThumbnail(restoredVideo)
         }
         committedMarks = emptyList()
         val hasAttachedOnEdit = screenshotsEnabled && attachedBytes != null
@@ -1175,6 +1561,12 @@ internal class FeedbackDuckFormModel(
                 voiceNote = restoredVoiceNote,
                 pendingVoiceNote = restoredVoiceNote,
                 dictated = restoredDictated,
+                videoClip = restoredVideo,
+                videoThumbnail = if (restoredVideo != null) videoThumbnailBitmap else null,
+                videoNotice = null,
+                videoTrimAvailable = restoredVideo != null &&
+                    restoredVideo.sizeBytes > ScreenVideoRules.MAX_FILE_BYTES,
+                videoError = nextVideoError,
                 editorSourceBitmap = null,
                 editorError = null,
                 hasScreenshotCapture = hasAttachedOnEdit || originalCapture != null,
@@ -1222,6 +1614,8 @@ internal class FeedbackDuckFormModel(
         if (outcome.result is FeedbackDuckResult.Delivered) {
             attachedScreenshotBytes = null
             attachedThumbnailBitmap = null
+            _uiState.value.videoClip?.let { deleteVideoClip(it) }
+            videoThumbnailBitmap = null
             onDelivered()
         }
 
@@ -1247,6 +1641,11 @@ internal class FeedbackDuckFormModel(
                 pendingVoiceNote = if (delivered) null else state.pendingVoiceNote,
                 dictated = if (delivered) false else state.dictated,
                 voiceError = if (delivered) null else state.voiceError,
+                videoClip = if (delivered) null else state.videoClip,
+                videoThumbnail = if (delivered) null else state.videoThumbnail,
+                videoNotice = if (delivered) null else state.videoNotice,
+                videoTrimAvailable = if (delivered) false else state.videoTrimAvailable,
+                videoError = if (delivered) null else state.videoError,
                 hasScreenshotCapture = if (delivered) false else state.hasScreenshotCapture,
                 isScreenshotAttached = if (delivered) false else state.isScreenshotAttached,
                 screenshotThumbnail = if (delivered) null else state.screenshotThumbnail,
@@ -1295,7 +1694,7 @@ internal class FeedbackDuckFormModel(
             val draftId = loaded.draft.report.reportId
             state.copy(
                 hasWaitingDraft = true,
-                waitingDraftLabel = loaded.draft.label(),
+                waitingDraftLabel = draftLabelOf(loaded.draft),
                 waitingDraftReportId = draftId,
                 isSending = localSending || draftId in inFlight,
             )
@@ -1325,8 +1724,13 @@ internal class FeedbackDuckFormModel(
                     state.copy(voiceError = FeedbackFormFieldError.AUDIO_TOO_LONG)
                 FeedbackProblem.AUDIO_INVALID ->
                     state.copy(voiceError = FeedbackFormFieldError.AUDIO_INVALID)
-                FeedbackProblem.VIDEO_TOO_LARGE -> state.copy(messageError = FeedbackFormFieldError.TOO_LARGE)
-                FeedbackProblem.VIDEO_INVALID -> state.copy(messageError = FeedbackFormFieldError.MESSAGE_INVALID)
+                FeedbackProblem.VIDEO_TOO_LARGE -> state.copy(
+                    videoNotice = ScreenVideoNotice.TooLarge,
+                    videoTrimAvailable = true,
+                )
+                FeedbackProblem.VIDEO_INVALID -> state.copy(
+                    videoError = FeedbackFormFieldError.VIDEO_INVALID,
+                )
                 FeedbackProblem.BAD_APP_ID -> state.copy(messageError = FeedbackFormFieldError.REJECTED)
             }
         }
