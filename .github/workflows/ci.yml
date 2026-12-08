@@ -270,8 +270,16 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
         run: |
-          brew install swiftformat swiftlint
+          missing=()
+          command -v swiftformat >/dev/null 2>&1 || missing+=(swiftformat)
+          command -v swiftlint >/dev/null 2>&1 || missing+=(swiftlint)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            brew install "${missing[@]}"
+          fi
+          swiftformat --version
+          swiftlint version
           swiftformat Sources Tests --swift-version 6.0 --lint
           swiftlint lint --strict
           plutil -lint Sources/FeedbackDuck/Resources/PrivacyInfo.xcprivacy
