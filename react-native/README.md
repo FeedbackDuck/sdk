@@ -19,16 +19,16 @@ It does not rebuild the form, bubble, screenshot editor, or voice recorder in Ja
 Install the release tarball:
 
 ```bash
-npx expo install https://github.com/FeedbackDuck/sdk/releases/download/v3.1.0/feedback-duck-react-native-3.1.0.tgz
+npx expo install https://github.com/FeedbackDuck/sdk/releases/download/v3.2.0/feedback-duck-react-native-3.2.0.tgz
 ```
 
 You can also install with npm, yarn, pnpm, or bun:
 
 ```bash
-npm install https://github.com/FeedbackDuck/sdk/releases/download/v3.1.0/feedback-duck-react-native-3.1.0.tgz
-yarn add https://github.com/FeedbackDuck/sdk/releases/download/v3.1.0/feedback-duck-react-native-3.1.0.tgz
-pnpm add https://github.com/FeedbackDuck/sdk/releases/download/v3.1.0/feedback-duck-react-native-3.1.0.tgz
-bun add https://github.com/FeedbackDuck/sdk/releases/download/v3.1.0/feedback-duck-react-native-3.1.0.tgz
+npm install https://github.com/FeedbackDuck/sdk/releases/download/v3.2.0/feedback-duck-react-native-3.2.0.tgz
+yarn add https://github.com/FeedbackDuck/sdk/releases/download/v3.2.0/feedback-duck-react-native-3.2.0.tgz
+pnpm add https://github.com/FeedbackDuck/sdk/releases/download/v3.2.0/feedback-duck-react-native-3.2.0.tgz
+bun add https://github.com/FeedbackDuck/sdk/releases/download/v3.2.0/feedback-duck-react-native-3.2.0.tgz
 ```
 
 Add the config plugin to `app.json`:
@@ -67,7 +67,7 @@ npx install-expo-modules@latest
 Then install `@feedback-duck/react-native` from the release tarball:
 
 ```bash
-npm install https://github.com/FeedbackDuck/sdk/releases/download/v3.1.0/feedback-duck-react-native-3.1.0.tgz
+npm install https://github.com/FeedbackDuck/sdk/releases/download/v3.2.0/feedback-duck-react-native-3.2.0.tgz
 cd ios && pod install
 ```
 
@@ -98,6 +98,24 @@ When `voice` is `true`, the plugin adds `NSMicrophoneUsageDescription` and `NSSp
 The plugin also sets `ios.deploymentTarget` to at least `17.0` and `android.minSdkVersion` to at least `26`.
 If you already use `expo-build-properties`, keep `ios.deploymentTarget` at `17.0` or higher and `android.minSdkVersion` at `26` or higher.
 
+## Screen video
+
+Set `fields.video` to `'optional'` to show "Record screen" in the form and on a long-press of the bubble.
+Video is a native H.264 screen capture, up to 30 s, with no audio track. The recorder runs in the native SDK, not in JavaScript.
+
+```tsx
+FeedbackDuck.configure({
+  appId: 'my-app',
+  appName: 'My App',
+  endpoint: 'https://feedback.example.com',
+  fields: { video: 'optional' },
+});
+```
+
+- Default is `'off'`.
+- Private repos only. A non-null `publicRepo` forces video off, the same as `email`, `screenshot`, and `voice`.
+- No extra permission or config plugin option is needed. Screen capture is in-process.
+
 ## Usage
 
 Configure the SDK at app launch:
@@ -123,6 +141,7 @@ export function App() {
         screenshot: 'optional',
         markup: true,
         voice: 'off',
+        video: 'off',
       },
       types: [
         { kind: 'bug', label: 'Problem', icon: { ios: 'exclamationmark.triangle', android: 'warning' } },
