@@ -342,6 +342,10 @@ class FeedbackDuckScreenVideoTest {
             listener?.onScreenVideoDiscarded(ScreenVideoStopReason.User)
         }
 
+        override fun onInterruption(reason: ScreenVideoStopReason) {
+            stop(reason)
+        }
+
         override fun detachListener() {
             listener = null
         }

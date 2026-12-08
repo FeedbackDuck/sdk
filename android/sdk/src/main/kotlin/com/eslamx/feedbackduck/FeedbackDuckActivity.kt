@@ -3,15 +3,23 @@ package com.eslamx.feedbackduck
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.core.graphics.drawable.toDrawable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /** Full-screen host Activity for the Form -> Preview -> Result feedback flow. */
 class FeedbackDuckActivity : ComponentActivity() {
+    private var originalDecorBackground: Drawable? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val launchToken = launchTokenFrom(intent)
         if (FeedbackDuck.isStaleLaunch(launchToken)) {
@@ -41,8 +49,16 @@ class FeedbackDuckActivity : ComponentActivity() {
         )
 
         super.onCreate(savedInstanceState)
+        FeedbackDuck.registerFormActivity(this)
+        originalDecorBackground = window?.decorView?.background
 
         setContent {
+            val uiState by formModel.uiState.collectAsStateWithLifecycle()
+            // The form hides while recording: a transparent, passive window lets the sampler
+            // copy the host window underneath it (decisions 4 and 16).
+            LaunchedEffect(uiState.isRecordingScreen) {
+                applyScreenRecordingWindow(uiState.isRecordingScreen)
+            }
             CompositionLocalProvider(LocalFeedbackDuckStrings provides strings) {
                 FeedbackDuckFlow(
                     model = formModel,
@@ -65,9 +81,31 @@ class FeedbackDuckActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        FeedbackDuck.unregisterFormActivity(this)
         super.onDestroy()
         if (isFinishing) {
             FeedbackDuck.markPresented(false, launchTokenFrom(intent))
+        }
+    }
+
+    private fun applyScreenRecordingWindow(recording: Boolean) {
+        val currentWindow = window ?: return
+        if (recording) {
+            currentWindow.addFlags(
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            )
+            currentWindow.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+            currentWindow.decorView.setBackgroundColor(Color.TRANSPARENT)
+        } else {
+            currentWindow.clearFlags(
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            )
+            // The theme keeps a transparent window background, so only the hide timer flag and
+            // the decor background need to come back.
+            currentWindow.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+            currentWindow.decorView.background = originalDecorBackground
         }
     }
 

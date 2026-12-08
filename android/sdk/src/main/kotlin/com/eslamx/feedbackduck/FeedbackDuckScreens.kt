@@ -523,7 +523,7 @@ private fun FeedbackFormScreen(
                     trimAvailable = uiState.videoTrimAvailable,
                     errorText = fieldErrorMessage(uiState.videoError),
                     isBusy = uiState.isSending,
-                    testTagPrefix = "feedback.form.video",
+                    testTagPrefix = "feedback.video",
                     theme = theme,
                     palette = palette,
                     onDelete = onVideoDelete,
@@ -1118,7 +1118,7 @@ private fun VideoRecordSection(
             .border(1.dp, palette.line, shape)
             .alpha(if (enabled) 1f else 0.5f)
             .defaultMinSize(minHeight = 52.dp)
-            .testTag("feedback.form.video.record")
+            .testTag("feedback.video.record")
             .semantics { contentDescription = label }
             .clickable(enabled = enabled, role = Role.Button, onClick = onRecord)
             .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -1308,6 +1308,7 @@ private fun VideoNoteCard(
                     lineHeight = 18.sp,
                     color = palette.danger,
                 ),
+                modifier = Modifier.testTag("$testTagPrefix.error"),
             )
         }
     }
@@ -1608,7 +1609,7 @@ private fun FeedbackPreviewScreen(
                     trimAvailable = false,
                     errorText = null,
                     isBusy = uiState.isSending,
-                    testTagPrefix = "feedback.preview.video",
+                    testTagPrefix = "feedback.video.preview",
                     theme = theme,
                     palette = palette,
                     onDelete = onVideoDelete,

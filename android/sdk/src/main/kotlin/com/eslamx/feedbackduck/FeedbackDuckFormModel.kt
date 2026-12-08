@@ -228,6 +228,7 @@ internal class FeedbackDuckFormModel(
     private val videoThumbnailLoader: ((VideoClip) -> Bitmap?)? = null,
     private val videoTrimmer: ((VideoClip, Long) -> VideoClip?)? = null,
     private val onScreenRecordingFinished: (() -> Unit)? = null,
+    private val onScreenRecordingActive: (Boolean) -> Unit = {},
     initialCapture: Bitmap? = null,
     initialVideoClip: VideoClip? = null,
     private val screenshotEncoder: (Bitmap, List<ScreenshotMark>) -> EncodedScreenshot? = { bitmap, marks ->
@@ -334,6 +335,7 @@ internal class FeedbackDuckFormModel(
 
     private val videoListener = object : ScreenVideoSessionListener {
         override fun onScreenVideoStarted() {
+            onScreenRecordingActive(true)
             _uiState.update {
                 it.copy(
                     isRecordingScreen = true,
@@ -359,6 +361,7 @@ internal class FeedbackDuckFormModel(
         }
 
         override fun onScreenVideoStopped(result: ScreenVideoResult, reason: ScreenVideoStopReason) {
+            onScreenRecordingActive(false)
             videoStopRequested = false
             if (videoDiscardNextResult) {
                 videoDiscardNextResult = false
@@ -372,6 +375,7 @@ internal class FeedbackDuckFormModel(
         }
 
         override fun onScreenVideoDiscarded(reason: ScreenVideoStopReason) {
+            onScreenRecordingActive(false)
             videoStopRequested = false
             videoDiscardNextResult = false
             _uiState.update {
@@ -380,6 +384,7 @@ internal class FeedbackDuckFormModel(
         }
 
         override fun onScreenVideoFailed(problem: FeedbackProblem) {
+            onScreenRecordingActive(false)
             videoStopRequested = false
             videoDiscardNextResult = false
             _uiState.update {
@@ -779,6 +784,7 @@ internal class FeedbackDuckFormModel(
         videoDiscardNextResult = true
         videoStopRequested = true
         screenVideoSession?.cancel()
+        onScreenRecordingActive(false)
         _uiState.update {
             it.copy(isRecordingScreen = false, screenRecordingElapsedMs = 0L)
         }

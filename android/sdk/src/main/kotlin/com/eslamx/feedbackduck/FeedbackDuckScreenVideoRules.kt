@@ -83,6 +83,9 @@ internal interface ScreenVideoSession {
     /** Stop and drop the clip. */
     fun cancel()
 
+    /** The host left the screen: stop and keep the clip so far (decision 6). */
+    fun onInterruption(reason: ScreenVideoStopReason)
+
     /** Stop receiving events. The session keeps no reference to the listener. */
     fun detachListener()
 }
@@ -176,10 +179,14 @@ internal object ScreenVideoRules {
 internal class ScreenVideoFrameScheduler(
     private val maxConsecutiveErrors: Int = ScreenVideoRules.MAX_CONSECUTIVE_FRAME_ERRORS,
 ) {
+    @Volatile
     private var inFlight: Boolean = false
+
+    @Volatile
     private var consecutiveErrors: Int = 0
 
     /** True once the error run reached the limit. The caller must stop and keep the clip. */
+    @Volatile
     var isStopped: Boolean = false
         private set
 
@@ -192,6 +199,7 @@ internal class ScreenVideoFrameScheduler(
         get() = consecutiveErrors
 
     /** Take the right to start one copy. False means a copy is in flight or the run is over. */
+    @Synchronized
     fun tryBeginFrame(): Boolean {
         if (isStopped || inFlight) return false
         inFlight = true
@@ -199,6 +207,7 @@ internal class ScreenVideoFrameScheduler(
     }
 
     /** Finish the in-flight copy. Returns true when the recording must stop. */
+    @Synchronized
     fun finishFrame(success: Boolean): Boolean {
         inFlight = false
         if (isStopped) return true
