@@ -97,7 +97,6 @@
     <string name="feedback_video_stop">Stop</string>
     <string name="feedback_video_recording">Recording your screen</string>
     <string name="feedback_video_bubble_action">Record screen</string>
-    <string name="feedback_preview_video">Screen video</string>
     <string name="feedback_preview_video_note">The video shows everything on the screen. It is kept for 90 days.</string>
     <string name="feedback_footer_brand">Sent with Feedback Duck</string>
 </resources>

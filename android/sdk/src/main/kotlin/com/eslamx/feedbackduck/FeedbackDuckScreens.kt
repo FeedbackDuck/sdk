@@ -1350,6 +1350,12 @@ private fun VideoPlayerDialog(
                         }
                     }
                 },
+                onRelease = { player ->
+                    runCatching {
+                        player.stopPlayback()
+                        player.suspend()
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio((aspectRatio ?: (16f / 9f)).coerceAtLeast(0.3f))

@@ -97,24 +97,34 @@ internal class EglH264FrameEncoder(
             } else {
                 MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
             }
-            val sink = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            val surface = encoder.createInputSurface()
-            encoder.start()
-            val window = EglWindow(surface, width, height)
-            if (!window.makeCurrent()) {
+            var sink: MediaMuxer? = null
+            var surface: Surface? = null
+            try {
+                sink = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                surface = encoder.createInputSurface()
+                encoder.start()
+                val window = EglWindow(surface, width, height)
+                check(window.makeCurrent()) { "EGL window is unavailable" }
+                codec = encoder
+                muxer = sink
+                inputSurface = surface
+                egl = window
+                started = true
+                true
+            } catch (_: RuntimeException) {
                 runCatching { encoder.stop() }
                 runCatching { encoder.release() }
-                runCatching { surface.release() }
-                runCatching { sink.release() }
-                return false
+                runCatching { surface?.release() }
+                runCatching { sink?.release() }
+                false
+            } catch (_: IOException) {
+                runCatching { encoder.stop() }
+                runCatching { encoder.release() }
+                runCatching { surface?.release() }
+                runCatching { sink?.release() }
+                false
             }
-            codec = encoder
-            muxer = sink
-            inputSurface = surface
-            egl = window
-            started = true
-            true
         } catch (_: IOException) {
             false
         } catch (_: RuntimeException) {

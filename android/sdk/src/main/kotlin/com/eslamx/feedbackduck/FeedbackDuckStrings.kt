@@ -86,7 +86,6 @@ internal class FeedbackDuckStrings(
             "feedback.video.stop" to R.string.feedback_video_stop,
             "feedback.video.recording" to R.string.feedback_video_recording,
             "feedback.video.bubble_action" to R.string.feedback_video_bubble_action,
-            "feedback.preview.video" to R.string.feedback_preview_video,
             "feedback.preview.video_note" to R.string.feedback_preview_video_note,
             "feedback.preview.title" to R.string.feedback_preview_title,
             "feedback.preview.lead" to R.string.feedback_preview_lead,
