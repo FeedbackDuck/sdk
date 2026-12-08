@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -91,6 +92,8 @@ class FeedbackDuckActivity : ComponentActivity() {
     private fun applyScreenRecordingWindow(recording: Boolean) {
         val currentWindow = window ?: return
         if (recording) {
+            val imm = getSystemService(InputMethodManager::class.java)
+            imm?.hideSoftInputFromWindow(currentWindow.decorView.windowToken, 0)
             currentWindow.addFlags(
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,

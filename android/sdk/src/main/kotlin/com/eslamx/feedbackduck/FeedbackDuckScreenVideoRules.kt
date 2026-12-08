@@ -59,6 +59,9 @@ internal interface ScreenVideoSessionListener {
 
     fun onScreenVideoElapsed(millis: Long)
 
+    /** Recording stopped and the encoder/size-guard is finalizing the clip. */
+    fun onScreenVideoFinalizing() = Unit
+
     fun onScreenVideoStopped(result: ScreenVideoResult, reason: ScreenVideoStopReason)
 
     fun onScreenVideoDiscarded(reason: ScreenVideoStopReason)

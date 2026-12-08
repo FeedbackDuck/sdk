@@ -101,12 +101,13 @@ internal class EglH264FrameEncoder(
             }
             var sink: MediaMuxer? = null
             var surface: Surface? = null
+            var window: EglWindow? = null
             try {
                 sink = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
                 encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 surface = encoder.createInputSurface()
                 encoder.start()
-                val window = EglWindow(surface, width, height)
+                window = EglWindow(surface, width, height)
                 check(window.makeCurrent()) { "EGL window is unavailable" }
                 codec = encoder
                 muxer = sink
@@ -115,12 +116,14 @@ internal class EglH264FrameEncoder(
                 started = true
                 true
             } catch (_: RuntimeException) {
+                runCatching { window?.release() }
                 runCatching { encoder.stop() }
                 runCatching { encoder.release() }
                 runCatching { surface?.release() }
                 runCatching { sink?.release() }
                 false
             } catch (_: IOException) {
+                runCatching { window?.release() }
                 runCatching { encoder.stop() }
                 runCatching { encoder.release() }
                 runCatching { surface?.release() }
@@ -263,10 +266,17 @@ private class EglWindow(
 
     @Suppress("ReturnCount")
     fun makeCurrent(): Boolean {
+        fun fail(): Boolean {
+            release()
+            return false
+        }
         display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
         if (display == EGL14.EGL_NO_DISPLAY) return false
         val version = IntArray(2)
-        if (!EGL14.eglInitialize(display, version, 0, version, 1)) return false
+        if (!EGL14.eglInitialize(display, version, 0, version, 1)) {
+            display = EGL14.EGL_NO_DISPLAY
+            return false
+        }
 
         val configAttributes = intArrayOf(
             EGL14.EGL_RED_SIZE, 8,
@@ -282,9 +292,9 @@ private class EglWindow(
         if (!EGL14.eglChooseConfig(display, configAttributes, 0, configs, 0, 1, configCount, 0) ||
             configCount[0] <= 0
         ) {
-            return false
+            return fail()
         }
-        val config = configs[0] ?: return false
+        val config = configs[0] ?: return fail()
 
         context = EGL14.eglCreateContext(
             display,
@@ -293,7 +303,7 @@ private class EglWindow(
             intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE),
             0,
         )
-        if (context == EGL14.EGL_NO_CONTEXT) return false
+        if (context == EGL14.EGL_NO_CONTEXT) return fail()
         eglSurface = EGL14.eglCreateWindowSurface(
             display,
             config,
@@ -301,16 +311,17 @@ private class EglWindow(
             intArrayOf(EGL14.EGL_NONE),
             0,
         )
-        if (eglSurface == EGL14.EGL_NO_SURFACE) return false
-        if (!EGL14.eglMakeCurrent(display, eglSurface, eglSurface, context)) return false
+        if (eglSurface == EGL14.EGL_NO_SURFACE) return fail()
+        if (!EGL14.eglMakeCurrent(display, eglSurface, eglSurface, context)) return fail()
 
         program = buildProgram()
-        if (program == 0) return false
+        if (program == 0) return fail()
         positionHandle = GLES20.glGetAttribLocation(program, "aPosition")
         texCoordHandle = GLES20.glGetAttribLocation(program, "aTexCoord")
         samplerHandle = GLES20.glGetUniformLocation(program, "sTexture")
         texture = createTexture()
-        return texture != 0
+        if (texture == 0) return fail()
+        return true
     }
 
     fun draw(bitmap: Bitmap, ptsNanos: Long) {
@@ -511,7 +522,10 @@ internal object AndroidScreenVideoReencoder {
                 if (!encoder.finish()) return null
                 val size = output.length()
                 if (size <= 0L) return null
-                return VideoClip(file = output, durationMs = durationMs - startMs, sizeBytes = size)
+                val spanMs = (durationMs - startMs).coerceAtLeast(1L)
+                val encodedDurationMs = (index.toLong() * 1_000L / ScreenVideoRules.FRAME_RATE)
+                    .coerceIn(1L, spanMs)
+                return VideoClip(file = output, durationMs = encodedDurationMs, sizeBytes = size)
             } finally {
                 encoder.release()
             }

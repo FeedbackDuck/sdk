@@ -34,6 +34,7 @@ class FeedbackDuckScreenVideoTest {
         session: FakeScreenVideoSession? = FakeScreenVideoSession(),
         storeOverride: FeedbackDuckDraftStore? = null,
         videoTrimmer: ((VideoClip, Long) -> VideoClip?)? = null,
+        onScreenRecordingActive: (Boolean) -> Unit = {},
         onScreenRecordingFinished: (() -> Unit)? = null,
         handler: suspend (FeedbackHttpRequest) -> FeedbackHttpResponse = { FeedbackHttpResponse(201, "{}") },
     ): Triple<FeedbackDuckFormModel, FeedbackDuckDraftStore, FakeScreenVideoSession?> {
@@ -60,6 +61,7 @@ class FeedbackDuckScreenVideoTest {
             inFlightIds = mutableSetOf(),
             screenVideoSession = session,
             videoTrimmer = videoTrimmer,
+            onScreenRecordingActive = onScreenRecordingActive,
             onScreenRecordingFinished = onScreenRecordingFinished,
         )
         return Triple(model, store, session)
@@ -382,9 +384,37 @@ class FeedbackDuckScreenVideoTest {
             listener?.onScreenVideoStopped(ScreenVideoResult(file, durationMs, sizeBytes), reason)
         }
 
+        fun finalizing() {
+            active = false
+            listener?.onScreenVideoFinalizing()
+        }
+
         fun fail(problem: FeedbackProblem) {
             active = false
             listener?.onScreenVideoFailed(problem)
         }
+    }
+
+    @Test
+    fun finalizingRestoresFormWindowAndBlocksActionsUntilClipDelivered() {
+        var activeFlag = false
+        val (model, _, session) = newModel(
+            onScreenRecordingActive = { activeFlag = it },
+        )
+        assertTrue(model.beginScreenRecording())
+        assertTrue(activeFlag)
+        assertTrue(model.uiState.value.isRecordingScreen)
+
+        session!!.finalizing()
+        assertFalse(activeFlag)
+        assertFalse(model.uiState.value.isRecordingScreen)
+        assertTrue(model.uiState.value.isFinalizingScreenVideo)
+        assertFalse(model.uiState.value.canPreview)
+        assertFalse(model.beginScreenRecording())
+
+        val clip = clipFile(4096)
+        session.finish(clip, durationMs = 5_000L, sizeBytes = 4096L, reason = ScreenVideoStopReason.User)
+        assertFalse(model.uiState.value.isFinalizingScreenVideo)
+        assertEquals(clip, model.uiState.value.videoClip?.file)
     }
 }

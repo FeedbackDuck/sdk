@@ -105,6 +105,7 @@ internal data class FeedbackDuckUiState(
     val isEncodingScreenshot: Boolean = false,
     val canRecordScreen: Boolean = false,
     val isRecordingScreen: Boolean = false,
+    val isFinalizingScreenVideo: Boolean = false,
     val screenRecordingElapsedMs: Long = 0L,
     val screenRecordingAutoStopCount: Int = 0,
     val videoClip: VideoClip? = null,
@@ -117,6 +118,7 @@ internal data class FeedbackDuckUiState(
 ) {
     val canPreview: Boolean
         get() {
+            if (isRecordingScreen || isFinalizingScreenVideo) return false
             val hasVoice = !isPublicRepo && voiceNote != null
             val hasVideo = !isPublicRepo && videoClip != null
             if (!VoiceSendRules.hasUsableContent(message, hasVoice, hasVideo)) return false
@@ -259,7 +261,8 @@ internal class FeedbackDuckFormModel(
     )
     private val captureLock = Any()
 
-    // Screen video state. Every writer runs on the main thread.
+    // Screen video state.
+    @Volatile
     private var videoStopRequested: Boolean = false
     private var videoDiscardNextResult: Boolean = false
     private var videoOpenFormAfterStop: Boolean = false
@@ -339,9 +342,20 @@ internal class FeedbackDuckFormModel(
             _uiState.update {
                 it.copy(
                     isRecordingScreen = true,
+                    isFinalizingScreenVideo = false,
                     screenRecordingElapsedMs = 0L,
                     videoNotice = null,
                     videoError = null,
+                )
+            }
+        }
+
+        override fun onScreenVideoFinalizing() {
+            onScreenRecordingActive(false)
+            _uiState.update {
+                it.copy(
+                    isRecordingScreen = false,
+                    isFinalizingScreenVideo = true,
                 )
             }
         }
@@ -367,7 +381,11 @@ internal class FeedbackDuckFormModel(
                 videoDiscardNextResult = false
                 deleteVideoFile(result.file)
                 _uiState.update {
-                    it.copy(isRecordingScreen = false, screenRecordingElapsedMs = 0L)
+                    it.copy(
+                        isRecordingScreen = false,
+                        isFinalizingScreenVideo = false,
+                        screenRecordingElapsedMs = 0L,
+                    )
                 }
                 return
             }
@@ -379,7 +397,11 @@ internal class FeedbackDuckFormModel(
             videoStopRequested = false
             videoDiscardNextResult = false
             _uiState.update {
-                it.copy(isRecordingScreen = false, screenRecordingElapsedMs = 0L)
+                it.copy(
+                    isRecordingScreen = false,
+                    isFinalizingScreenVideo = false,
+                    screenRecordingElapsedMs = 0L,
+                )
             }
         }
 
@@ -390,6 +412,7 @@ internal class FeedbackDuckFormModel(
             _uiState.update {
                 it.copy(
                     isRecordingScreen = false,
+                    isFinalizingScreenVideo = false,
                     screenRecordingElapsedMs = 0L,
                     videoNotice = if (problem == FeedbackProblem.VIDEO_TOO_LARGE) {
                         ScreenVideoNotice.TooLarge
@@ -489,6 +512,8 @@ internal class FeedbackDuckFormModel(
             screenVideoSession?.cancel()
         }
         screenVideoSession?.detachListener()
+        videoThumbnailBitmap?.let { if (!it.isRecycled) it.recycle() }
+        videoThumbnailBitmap = null
     }
 
     internal fun canAcceptLateCapture(): Boolean = synchronized(captureLock) {
@@ -751,7 +776,9 @@ internal class FeedbackDuckFormModel(
         val session = screenVideoSession ?: return false
         if (!canRecordScreen) return false
         val current = _uiState.value
-        if (current.isRecordingScreen || current.isSending || current.screen == FeedbackDuckScreen.Result) {
+        if (current.isRecordingScreen || current.isFinalizingScreenVideo ||
+            current.isSending || current.screen == FeedbackDuckScreen.Result
+        ) {
             return false
         }
         if (current.isRecordingVoice) stopVoiceRecording()
@@ -842,16 +869,29 @@ internal class FeedbackDuckFormModel(
                 _uiState.update { it.copy(videoNotice = ScreenVideoNotice.TooLarge) }
                 return@launch
             }
-            if (trimmed.file != clip.file) deleteVideoClip(clip)
+            val finalClip = draftMutex.withLock {
+                when (val loaded = draftStore.load()) {
+                    is FeedbackDuckDraftLoad.Found -> {
+                        val adopted = draftStore.adoptVideoClip(trimmed) ?: trimmed
+                        val updated = loaded.draft.copy(
+                            report = loaded.draft.report.copy(videoClip = adopted),
+                        )
+                        draftStore.save(updated)
+                        adopted
+                    }
+                    else -> trimmed
+                }
+            }
+            if (finalClip.file != clip.file) deleteVideoClip(clip)
             _uiState.update {
                 it.copy(
-                    videoClip = trimmed,
+                    videoClip = finalClip,
                     videoNotice = null,
                     videoTrimAvailable = false,
                     videoError = null,
                 )
             }
-            loadVideoThumbnail(trimmed)
+            loadVideoThumbnail(finalClip)
         }
     }
 
@@ -863,6 +903,7 @@ internal class FeedbackDuckFormModel(
             _uiState.update {
                 it.copy(
                     isRecordingScreen = false,
+                    isFinalizingScreenVideo = false,
                     screenRecordingElapsedMs = result.durationMs,
                     videoNotice = if (outcome == ScreenVideoOutcome.TooShort) {
                         ScreenVideoNotice.TooShort
@@ -883,6 +924,7 @@ internal class FeedbackDuckFormModel(
         _uiState.update { state ->
             state.copy(
                 isRecordingScreen = false,
+                isFinalizingScreenVideo = false,
                 screenRecordingElapsedMs = clip.durationMs,
                 videoClip = clip,
                 videoNotice = if (overCap) ScreenVideoNotice.TooLarge else null,

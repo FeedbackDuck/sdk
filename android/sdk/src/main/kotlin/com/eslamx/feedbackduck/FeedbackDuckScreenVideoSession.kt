@@ -102,13 +102,14 @@ internal class AndroidScreenVideoSession(
 
     private val finishLock = Any()
     private var finished: Boolean = false
+
+    @Volatile
     private var cancelRequested: Boolean = false
     private val stopLatch = ScreenVideoStopLatch()
 
     private var encoder: ScreenVideoFrameEncoder? = null
     private var outputFile: File? = null
-    private var destBitmap: Bitmap? = null
-    private var buffers: SurfaceCaptureBuffers? = null
+    private var frameBuffers: SessionFrameBuffers? = null
     private var ptsTracker = ScreenVideoPtsTracker()
     private var scheduler = ScreenVideoFrameScheduler()
     private var startedAtMillis: Long = 0L
@@ -143,7 +144,9 @@ internal class AndroidScreenVideoSession(
             val elapsed = clock() - startedAtMillis
             if (elapsed - lastElapsedMillis >= ScreenVideoRules.ELAPSED_TICK_MS) {
                 lastElapsedMillis = elapsed
-                listener?.onScreenVideoElapsed(elapsed)
+                mainHandler.post {
+                    if (isActive) listener?.onScreenVideoElapsed(elapsed)
+                }
             }
             if (ScreenVideoRules.shouldAutoStop(elapsed)) {
                 requestStop(ScreenVideoStopReason.Auto)
@@ -169,9 +172,7 @@ internal class AndroidScreenVideoSession(
         if (width <= 0 || height <= 0) return false
         val output = newTempFile()
         val newEncoder = encoderFactory.create(width, height, ScreenVideoRules.TARGET_BITRATE_BPS, output)
-        if (!startEncoder(newEncoder)) {
-            newEncoder.release()
-            output.delete()
+        if (!startEncoder(newEncoder, output)) {
             return false
         }
 
@@ -188,8 +189,7 @@ internal class AndroidScreenVideoSession(
         cancelRequested = false
         stopLatch.reset()
         scheduler = ScreenVideoFrameScheduler()
-        buffers = SurfaceCaptureBuffers()
-        destBitmap = null
+        frameBuffers = SessionFrameBuffers()
         ptsTracker = ScreenVideoPtsTracker().also { it.start(nanoClock()) }
         isActive = true
 
@@ -206,9 +206,10 @@ internal class AndroidScreenVideoSession(
 
     override fun cancel() {
         if (!isActive) return
+        // Honor a stop-and-keep reason that already won the latch (decisions 5 and 6).
+        val latched = stopLatch.request(ScreenVideoStopReason.User) ?: return
         cancelRequested = true
-        stopLatch.request(ScreenVideoStopReason.User)
-        finishAndDeliver(keep = false, reason = ScreenVideoStopReason.User)
+        finishAndDeliver(keep = false, reason = latched)
     }
 
     override fun onInterruption(reason: ScreenVideoStopReason) {
@@ -248,16 +249,41 @@ internal class AndroidScreenVideoSession(
         }.getOrDefault(false)
     }
 
-    private fun startEncoder(encoder: ScreenVideoFrameEncoder): Boolean {
+    private fun startEncoder(encoder: ScreenVideoFrameEncoder, output: File): Boolean {
         val latch = CountDownLatch(1)
+        val lock = Any()
         var started = false
-        val handler = encoderHandler ?: return false
+        var abandoned = false
+        val handler = encoderHandler ?: run {
+            output.delete()
+            return false
+        }
         handler.post {
-            started = runCatching { encoder.start() }.getOrDefault(false)
+            val shouldStart = synchronized(lock) { !abandoned }
+            val ok = if (shouldStart) {
+                runCatching { encoder.start() }.getOrDefault(false)
+            } else {
+                false
+            }
+            val cleanupHere = synchronized(lock) {
+                started = ok && !abandoned
+                !started
+            }
+            if (cleanupHere) {
+                runCatching { encoder.release() }
+                output.delete()
+            }
             latch.countDown()
         }
-        latch.await(ENCODER_START_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        return started
+        val completed = latch.await(ENCODER_START_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        return synchronized(lock) {
+            if (!completed) {
+                abandoned = true
+                false
+            } else {
+                started
+            }
+        }
     }
 
     private fun captureFrame() {
@@ -279,7 +305,12 @@ internal class AndroidScreenVideoSession(
             requestStop(ScreenVideoStopReason.ConfigurationChange)
             return
         }
-        val target = destBitmap ?: runCatching {
+        val activeBuffers = frameBuffers
+        if (activeBuffers == null || activeBuffers.releaseRequested) {
+            scheduler.finishFrame(success = false)
+            return
+        }
+        val target = activeBuffers.destBitmap ?: runCatching {
             createBitmap(frameWidth, frameHeight)
         }.getOrNull()
         if (target == null) {
@@ -287,7 +318,8 @@ internal class AndroidScreenVideoSession(
             requestStop(ScreenVideoStopReason.CaptureFailed)
             return
         }
-        destBitmap = target
+        activeBuffers.destBitmap = target
+        activeBuffers.copyInFlight = true
         FeedbackDuckSurfaceCompositor.capture(
             window = window,
             decorView = decor,
@@ -295,8 +327,9 @@ internal class AndroidScreenVideoSession(
             handler = mainHandler,
             requester = requester,
             layerProvider = layerProvider,
-            buffers = buffers,
+            buffers = activeBuffers.surfaceBuffers,
             isCancelled = { !isActive },
+            onBuffersIdle = { activeBuffers.onBuffersIdle() },
         ) { code ->
             if (!isActive) {
                 scheduler.finishFrame(success = false)
@@ -329,7 +362,12 @@ internal class AndroidScreenVideoSession(
         isActive = false
         val durationMs = ScreenVideoRules.clampedDurationMillis(clock() - startedAtMillis)
         samplerHandler?.removeCallbacks(tick)
-        mainHandler.post { dismissPill() }
+        mainHandler.post {
+            dismissPill()
+            if (keep && !cancelRequested) {
+                listener?.onScreenVideoFinalizing()
+            }
+        }
         unregisterInterruptions()
 
         val file = outputFile
@@ -337,7 +375,7 @@ internal class AndroidScreenVideoSession(
         encoder = null
         val handler = encoderHandler
         if (handler == null) {
-            deliver(keep, reason, durationMs, file, encoded = false)
+            mainHandler.post { deliver(keep, reason, durationMs, file, encoded = false) }
             return
         }
         handler.post {
@@ -347,8 +385,12 @@ internal class AndroidScreenVideoSession(
             } finally {
                 runCatching { activeEncoder?.release() }
             }
-            val guardedFile = if (keep && encoded && file != null) applySizeGuard(file) else file
-            mainHandler.post { deliver(keep, reason, durationMs, guardedFile, encoded) }
+            val guarded = if (keep && encoded && file != null) {
+                applySizeGuard(file, durationMs)
+            } else {
+                file to durationMs
+            }
+            mainHandler.post { deliver(keep, reason, guarded.second, guarded.first, encoded) }
         }
     }
 
@@ -379,24 +421,26 @@ internal class AndroidScreenVideoSession(
     }
 
     /** One re-encode at 700 kbps when the clip is over 4 MiB (decision 19). */
-    private fun applySizeGuard(file: File): File {
+    private fun applySizeGuard(file: File, durationMs: Long): Pair<File, Long> {
         val action = ScreenVideoRules.sizeGuardAction(file.length(), reencoded = false, trimmed = false)
-        if (action != ScreenVideoSizeAction.Reencode) return file
-        val clip = VideoClip(file = file, durationMs = 1L, sizeBytes = file.length())
+        if (action != ScreenVideoSizeAction.Reencode) return file to durationMs
+        val clip = VideoClip(
+            file = file,
+            durationMs = durationMs.coerceAtLeast(1L),
+            sizeBytes = file.length(),
+        )
         val smaller = runCatching { reencoder(clip, ScreenVideoRules.REDUCED_BITRATE_BPS) }.getOrNull()
         if (smaller == null || smaller.sizeBytes <= 0L || smaller.sizeBytes >= file.length()) {
             smaller?.file?.takeIf { it != file }?.delete()
-            return file
+            return file to durationMs
         }
         if (smaller.file != file) file.delete()
-        return smaller.file
+        return smaller.file to smaller.durationMs.coerceAtLeast(1L)
     }
 
     private fun releaseFrameBuffers() {
-        buffers?.release()
-        buffers = null
-        destBitmap?.let { if (!it.isRecycled) it.recycle() }
-        destBitmap = null
+        frameBuffers?.requestRelease()
+        frameBuffers = null
     }
 
     private fun quitThreads() {
@@ -671,3 +715,35 @@ private fun ScreenVideoPill(
         }
     }
 }
+
+/**
+ * Owns one recording session's frame buffers on the main thread. Recycling waits until every
+ * in-flight PixelCopy callback has returned so Android never writes into a recycled Bitmap.
+ */
+private class SessionFrameBuffers {
+    val surfaceBuffers = SurfaceCaptureBuffers()
+    var destBitmap: Bitmap? = null
+    var copyInFlight: Boolean = false
+    var releaseRequested: Boolean = false
+
+    fun onBuffersIdle() {
+        copyInFlight = false
+        if (releaseRequested) {
+            releaseNow()
+        }
+    }
+
+    fun requestRelease() {
+        releaseRequested = true
+        if (!copyInFlight) {
+            releaseNow()
+        }
+    }
+
+    private fun releaseNow() {
+        surfaceBuffers.release()
+        destBitmap?.let { if (!it.isRecycled) it.recycle() }
+        destBitmap = null
+    }
+}
+

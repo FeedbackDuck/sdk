@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
+import android.graphics.Region
 import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
@@ -596,5 +597,139 @@ class FeedbackDuckSurfaceCompositorTest {
             rect.bottom.toFloat(),
             paint,
         )
+    }
+
+    @Test
+    fun detectAboveFromWindowDrawsOnTopWhenWindowIsOpaqueAndBelowWhenHolePunched() {
+        val surfaceRect = Rect(40, 80, 140, 180)
+        val activity = laidOutActivity(width = 400, height = 800)
+
+        // Opaque window -> surface did not punch a hole (setZOrderOnTop) -> drawn ON TOP.
+        val opaqueDest = Bitmap.createBitmap(400, 800, Bitmap.Config.ARGB_8888)
+        val opaqueRequester = FakePixelCopyRequester(
+            onWindow = { bmp, cb ->
+                bmp.eraseColor(Color.BLUE)
+                cb(PixelCopy.SUCCESS)
+            },
+            onSurface = { _, bmp, cb ->
+                bmp.eraseColor(Color.RED)
+                cb(PixelCopy.SUCCESS)
+            },
+        )
+        FeedbackDuckSurfaceCompositor.capture(
+            window = activity.window,
+            decorView = activity.window.decorView,
+            dest = opaqueDest,
+            handler = handler,
+            requester = opaqueRequester,
+            layerProvider = SurfaceLayerProvider {
+                listOf(
+                    SurfaceLayer(
+                        view = surfaceView(context),
+                        boundsInWindow = surfaceRect,
+                        aboveWindow = false,
+                        detectAboveFromWindow = true,
+                    ),
+                )
+            },
+            buffers = null,
+            isCancelled = { false },
+            onFinished = {},
+        )
+        assertEquals(Color.RED, opaqueDest.getPixel(90, 130))
+        assertEquals(Color.BLUE, opaqueDest.getPixel(10, 10))
+
+        // Hole-punched window with semi-opaque card -> stays BELOW window.
+        val holeDest = Bitmap.createBitmap(400, 800, Bitmap.Config.ARGB_8888)
+        val holeRequester = FakePixelCopyRequester(
+            onWindow = { bmp, cb ->
+                bmp.eraseColor(Color.BLUE)
+                clearRect(bmp, surfaceRect)
+                val cardPaint = Paint().apply { color = Color.GREEN }
+                Canvas(bmp).drawRect(40f, 80f, 90f, 180f, cardPaint)
+                cb(PixelCopy.SUCCESS)
+            },
+            onSurface = { _, bmp, cb ->
+                bmp.eraseColor(Color.RED)
+                cb(PixelCopy.SUCCESS)
+            },
+        )
+        FeedbackDuckSurfaceCompositor.capture(
+            window = activity.window,
+            decorView = activity.window.decorView,
+            dest = holeDest,
+            handler = handler,
+            requester = holeRequester,
+            layerProvider = SurfaceLayerProvider {
+                listOf(
+                    SurfaceLayer(
+                        view = surfaceView(context),
+                        boundsInWindow = surfaceRect,
+                        aboveWindow = false,
+                        detectAboveFromWindow = true,
+                    ),
+                )
+            },
+            buffers = null,
+            isCancelled = { false },
+            onFinished = {},
+        )
+        assertEquals(Color.GREEN, holeDest.getPixel(60, 130))
+        assertEquals(Color.RED, holeDest.getPixel(115, 130))
+    }
+
+    @Test
+    fun gatherTransparentRegionProbeDistinguishesBelowFromOnTopSurface() {
+        val belowSurface = object : SurfaceView(context) {
+            override fun gatherTransparentRegion(region: Region?): Boolean {
+                region?.op(0, 0, 100, 100, Region.Op.UNION)
+                return true
+            }
+        }
+        val onTopSurface = object : SurfaceView(context) {
+            override fun gatherTransparentRegion(region: Region?): Boolean = true
+        }
+        assertFalse(DefaultSurfaceLayerProvider.isPotentialAboveWindowSurface(belowSurface))
+        assertTrue(DefaultSurfaceLayerProvider.isPotentialAboveWindowSurface(onTopSurface))
+    }
+
+    @Test
+    fun onBuffersIdleWaitsUntilLateSurfaceCopyReturnsAfterCancellation() {
+        val surfaceRect = Rect(40, 80, 140, 180)
+        val activity = laidOutActivity(width = 400, height = 800)
+        val dest = Bitmap.createBitmap(400, 800, Bitmap.Config.ARGB_8888)
+        var deferredWindowCallback: ((Int) -> Unit)? = null
+        var deferredSurfaceCallback: ((Int) -> Unit)? = null
+        var buffersIdle = false
+        var finishedCode = -1
+
+        val requester = FakePixelCopyRequester(
+            onWindow = { _, cb -> deferredWindowCallback = cb },
+            onSurface = { _, _, cb -> deferredSurfaceCallback = cb },
+        )
+        FeedbackDuckSurfaceCompositor.capture(
+            window = activity.window,
+            decorView = activity.window.decorView,
+            dest = dest,
+            handler = handler,
+            requester = requester,
+            layerProvider = SurfaceLayerProvider {
+                listOf(SurfaceLayer(surfaceView(context), surfaceRect, aboveWindow = false))
+            },
+            buffers = null,
+            isCancelled = { false },
+            onBuffersIdle = { buffersIdle = true },
+            onFinished = { finishedCode = it },
+        )
+
+        assertNotNull(deferredWindowCallback)
+        assertNotNull(deferredSurfaceCallback)
+        // Window fails while surface copy is still in flight: finish fires, buffers stay alive.
+        deferredWindowCallback!!.invoke(PixelCopy.ERROR_TIMEOUT)
+        assertEquals(PixelCopy.ERROR_TIMEOUT, finishedCode)
+        assertFalse(buffersIdle)
+        // Once the late surface copy returns, owned/caller buffers become idle.
+        deferredSurfaceCallback!!.invoke(PixelCopy.SUCCESS)
+        assertTrue(buffersIdle)
     }
 }
