@@ -265,10 +265,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Pre-boot iOS simulator in background
-        if: needs.changes.outputs.ios == 'true' || needs.changes.outputs.run_ios_smoke == 'true'
-        run: bash .github/scripts/ios-sim-preboot.sh
-
       - name: Cache Swift lint tools
         if: needs.changes.outputs.ios == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -304,6 +300,10 @@ jobs:
           swiftformat Sources Tests --swift-version 6.0 --lint
           swiftlint lint --strict
           plutil -lint Sources/FeedbackDuck/Resources/PrivacyInfo.xcprivacy
+
+      - name: Pre-boot iOS simulator in background
+        if: needs.changes.outputs.ios == 'true' || needs.changes.outputs.run_ios_smoke == 'true'
+        run: bash .github/scripts/ios-sim-preboot.sh
 
       - name: Set up Flutter
         if: needs.changes.outputs.flutter == 'true' || needs.changes.outputs.ios == 'true'
@@ -377,7 +377,7 @@ jobs:
 
       - name: Run iOS SDK tests on pre-booted simulator
         if: needs.changes.outputs.ios == 'true'
-        run: SIM_BOOT_TIMEOUT_SEC=420 SKIP_ANDROID=true ./scripts/verify.sh
+        run: SKIP_LINT=true SIM_BOOT_TIMEOUT_SEC=420 SKIP_ANDROID=true ./scripts/verify.sh
 
       - name: Run Flutter iOS Maestro smoke flow on pre-booted simulator
         if: needs.changes.outputs.run_ios_smoke == 'true' && (needs.changes.outputs.flutter == 'true' || needs.changes.outputs.ios == 'true')
