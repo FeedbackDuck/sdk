@@ -1,6 +1,6 @@
 {
   "name": "@feedback-duck/react-native",
-  "version": "3.2.0",
+  "version": "3.2.1",
   "description": "In-app feedback for React Native and Expo apps using the native Feedback Duck SDK UI",
   "main": "build/index.js",
   "types": "build/index.d.ts",

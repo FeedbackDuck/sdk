@@ -1,5 +1,5 @@
 group = "com.eslamx.feedbackduck.flutter"
-version = "3.2.0"
+version = "3.2.1"
 
 buildscript {
     val kotlinVersion = "2.4.0"
