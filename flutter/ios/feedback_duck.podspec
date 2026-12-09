@@ -3,7 +3,7 @@
 #
 Pod::Spec.new do |s|
   s.name             = 'feedback_duck'
-  s.version          = '3.2.0'
+  s.version          = '3.2.1'
   s.summary          = 'In-app feedback for iOS and Android using the native Feedback Duck UI.'
   s.description      = <<-DESC
 Flutter plugin bridging to the native Feedback Duck iOS SDK (SwiftUI form, screenshot markup, voice notes, drafts, bubble, and shake).

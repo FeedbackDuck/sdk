@@ -2,6 +2,12 @@
 
 All notable changes to `@feedback-duck/react-native`.
 
+## 3.2.1 - 2026-12-09
+
+### Fixed
+
+- iOS: the app no longer crashes when the user allows the screen recording alert (`fields.video = optional`). The vendored iOS SDK 3.2.1 runs the ReplayKit callbacks off the main actor. FeedbackDuck/sdk#14.
+
 ## 3.2.0 - 2026-12-08
 
 ### Added
