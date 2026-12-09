@@ -84,6 +84,8 @@ struct FeedbackDuckStrings: Sendable {
             string(for: "feedback.form.error.screenshot_invalid")
         case .audioTooLarge, .audioTooLong, .audioInvalid:
             string(for: "feedback.form.error.audio_invalid")
+        case .videoTooLarge, .videoInvalid:
+            string(for: "feedback.form.error.video_invalid")
         case .appIdInvalid, .diagnosticsTooLong:
             string(for: "feedback.status.unexpected.body")
         }
@@ -120,6 +122,7 @@ struct FeedbackDuckStrings: Sendable {
         "feedback.form.error.email_invalid": "Check the email address.",
         "feedback.form.error.screenshot_invalid": "Remove the screenshot and try again.",
         "feedback.form.error.audio_invalid": "Remove the voice note and try again.",
+        "feedback.form.error.video_invalid": "Remove the video and try again.",
         "feedback.form.error.required": "This field is required.",
         "feedback.form.error.too_large": "Your note is too long. Make it shorter.",
         "feedback.form.title_required": "Title",
@@ -141,8 +144,24 @@ struct FeedbackDuckStrings: Sendable {
         "feedback.preview.screenshot": "Screenshot",
         "feedback.preview.private": "Only the {app} team sees this. No photos, files, or other app data are sent.",
         "feedback.preview.private_screenshot":
-            "Only the {app} team sees this. The screenshot is kept for 180 days.",
-        "feedback.preview.voice_note": "The voice note is kept for 180 days.",
+            "Only the {app} team sees this. The screenshot is kept for 90 days.",
+        "feedback.preview.voice_note": "The voice note is kept for 90 days.",
+        "feedback.preview.private_video":
+            "Only the {app} team sees this. The video is kept for 90 days.",
+        "feedback.video.record": "Record screen",
+        "feedback.video.stop": "Stop recording",
+        "feedback.video.recording": "Recording the screen",
+        "feedback.video.title": "Screen video",
+        "feedback.video.delete": "Delete",
+        "feedback.video.play": "Play video",
+        "feedback.video.note": "The video shows everything on the screen. It is kept for 90 days.",
+        "feedback.video.trim": "Trim to the last 20 s",
+        "feedback.video.trim_needed": "This video is too large. Trim it to the last 20 seconds.",
+        "feedback.video.error.declined": "Screen recording was not allowed. You can try again.",
+        "feedback.video.error.unavailable": "Screen recording is not available right now.",
+        "feedback.video.error.failed": "The screen recording failed. Try again.",
+        "feedback.video.error.too_short": "The video was too short. Record at least 1 second.",
+        "feedback.video.error.too_large": "The video is still too large. Try a shorter recording.",
         "feedback.preview.public": "This will be posted publicly on GitHub. Do not include private data.",
         "feedback.preview.github_link": "Post with my GitHub account",
         "feedback.preview.github_note": "The screenshot is not included.",
@@ -172,6 +191,9 @@ struct FeedbackDuckStrings: Sendable {
         "feedback.status.tooLarge.body": "Your note is too long. Make it shorter and try again.",
         "feedback.status.disabled.title": "Not sent",
         "feedback.status.disabled.body": "Feedback is turned off for this version of {app}.",
+        "feedback.status.mediaUnavailable.title": "Not sent",
+        "feedback.status.mediaUnavailable.body":
+            "This app can't receive attachments right now. Remove them and send again.",
         "feedback.status.unexpected.title": "Not sent",
         "feedback.status.unexpected.body": "Something went wrong. Try again later.",
         "feedback.status.edit": "Edit",

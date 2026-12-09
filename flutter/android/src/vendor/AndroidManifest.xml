@@ -13,6 +13,7 @@
     <application>
         <activity
             android:name="com.eslamx.feedbackduck.FeedbackDuckActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="false"
             android:theme="@style/Theme.FeedbackDuck"
             android:windowSoftInputMode="adjustResize" />

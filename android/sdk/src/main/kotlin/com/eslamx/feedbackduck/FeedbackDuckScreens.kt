@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.view.HapticFeedbackConstants
+import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -92,6 +94,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import androidx.core.net.toUri
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -122,10 +126,17 @@ internal fun FeedbackDuckFlow(
         }
     }
 
+    LaunchedEffect(uiState.screenRecordingAutoStopCount) {
+        if (uiState.screenRecordingAutoStopCount > 0) {
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 model.stopVoiceRecording(VoiceStopReason.Background)
+                model.onHostStopped()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -152,9 +163,20 @@ internal fun FeedbackDuckFlow(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
+            .then(
+                if (uiState.isRecordingScreen) {
+                    // The form hides while recording. The stop pill lives in its own window,
+                    // so the captured window never contains it (decision 16).
+                    Modifier
+                } else {
+                    Modifier.background(palette.background)
+                },
+            )
             .semantics { testTagsAsResourceId = true },
     ) {
+        if (uiState.isRecordingScreen) {
+            return@Box
+        }
         when (uiState.screen) {
             FeedbackDuckScreen.Form -> FeedbackFormScreen(
                 uiState = uiState,
@@ -174,6 +196,9 @@ internal fun FeedbackDuckFlow(
                 onVoicePermissionResult = model::onVoicePermissionResult,
                 onVoiceAttachToggled = model::onVoiceAttachToggled,
                 onVoiceDelete = model::onVoiceNoteDeleted,
+                onRecordScreen = { model.beginScreenRecording() },
+                onVideoDelete = model::onVideoDeleted,
+                onVideoTrim = { model.onScreenVideoTrimTapped() },
                 onPreview = { model.onPreviewTapped() },
                 onSendWaitingDraft = { model.onSendWaitingDraftTapped() },
                 onDiscardWaitingDraft = { model.onDiscardWaitingDraftTapped() },
@@ -195,6 +220,7 @@ internal fun FeedbackDuckFlow(
                 onBack = model::onBackFromPreview,
                 onSend = { model.onSendTapped() },
                 onVoiceDelete = model::onPreviewVoiceNoteDeleted,
+                onVideoDelete = model::onPreviewVideoDeleted,
             )
             FeedbackDuckScreen.Result -> FeedbackResultScreen(
                 uiState = uiState,
@@ -264,6 +290,9 @@ private fun FeedbackFormScreen(
     onVoicePermissionResult: (Boolean) -> Unit,
     onVoiceAttachToggled: (Boolean) -> Unit,
     onVoiceDelete: () -> Unit,
+    onRecordScreen: () -> Unit,
+    onVideoDelete: () -> Unit,
+    onVideoTrim: () -> Unit,
     onPreview: () -> Unit,
     onSendWaitingDraft: () -> Unit,
     onDiscardWaitingDraft: () -> Unit,
@@ -473,6 +502,32 @@ private fun FeedbackFormScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp)
                         .testTag("feedback.form.voice.error"),
+                )
+            }
+
+            if (uiState.canRecordScreen && uiState.videoClip == null) {
+                VideoRecordSection(
+                    enabled = !uiState.isSending,
+                    theme = theme,
+                    palette = palette,
+                    onRecord = onRecordScreen,
+                )
+            }
+
+            val videoClip = uiState.videoClip
+            if (videoClip != null) {
+                VideoNoteCard(
+                    clip = videoClip,
+                    thumbnail = uiState.videoThumbnail,
+                    notice = uiState.videoNotice,
+                    trimAvailable = uiState.videoTrimAvailable,
+                    errorText = fieldErrorMessage(uiState.videoError),
+                    isBusy = uiState.isSending,
+                    testTagPrefix = "feedback.video",
+                    theme = theme,
+                    palette = palette,
+                    onDelete = onVideoDelete,
+                    onTrim = onVideoTrim,
                 )
             }
 
@@ -1045,6 +1100,310 @@ private fun VoiceNoteCard(
 }
 
 @Composable
+private fun VideoRecordSection(
+    enabled: Boolean,
+    theme: FeedbackDuckTheme,
+    palette: FeedbackDuckPalette,
+    onRecord: () -> Unit,
+) {
+    val label = stringResource(R.string.feedback_form_video_record)
+    val shape = RoundedCornerShape(theme.cardRadius)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.inset, shape)
+            .border(1.dp, palette.line, shape)
+            .alpha(if (enabled) 1f else 0.5f)
+            .defaultMinSize(minHeight = 52.dp)
+            .testTag("feedback.video.record")
+            .semantics { contentDescription = label }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onRecord)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        ScreenRecordIcon(tint = palette.ink)
+        BasicText(
+            text = label,
+            style = TextStyle(
+                fontFamily = theme.bodyFont,
+                fontWeight = FontWeight.Medium,
+                fontSize = 16.sp,
+                color = palette.ink,
+            ),
+        )
+    }
+}
+
+@Suppress("LongParameterList", "LongMethod")
+@Composable
+private fun VideoNoteCard(
+    clip: VideoClip,
+    thumbnail: Bitmap?,
+    notice: ScreenVideoNotice?,
+    trimAvailable: Boolean,
+    errorText: String?,
+    isBusy: Boolean,
+    testTagPrefix: String,
+    theme: FeedbackDuckTheme,
+    palette: FeedbackDuckPalette,
+    onDelete: () -> Unit,
+    onTrim: (() -> Unit)?,
+    retentionNote: String? = null,
+) {
+    val title = stringResource(R.string.feedback_form_video_title)
+    val playLabel = stringResource(R.string.feedback_form_video_play)
+    val deleteLabel = stringResource(R.string.feedback_form_video_delete)
+    val cardShape = RoundedCornerShape(theme.cardRadius)
+    val borderColor = if (errorText != null) palette.danger else palette.line
+    var isPlaying by remember(clip.file) { mutableStateOf(false) }
+
+    if (isPlaying) {
+        VideoPlayerDialog(
+            file = clip.file,
+            aspectRatio = thumbnail?.let { it.width.toFloat() / it.height.coerceAtLeast(1).toFloat() },
+            theme = theme,
+            palette = palette,
+            onDismiss = { isPlaying = false },
+        )
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(palette.inset, cardShape)
+            .border(1.dp, borderColor, cardShape)
+            .padding(12.dp)
+            .testTag("$testTagPrefix.row"),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(width = 108.dp, height = 68.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(palette.surface, RoundedCornerShape(8.dp))
+                    .border(1.dp, palette.line, RoundedCornerShape(8.dp))
+                    .testTag("$testTagPrefix.play")
+                    .semantics { contentDescription = playLabel }
+                    .clickable(enabled = !isBusy, role = Role.Button) { isPlaying = true },
+            ) {
+                if (thumbnail != null) {
+                    Image(
+                        bitmap = remember(thumbnail) { thumbnail.asImageBitmap() },
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    ScreenRecordIcon(tint = palette.muted)
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(palette.accent.copy(alpha = 0.72f), CircleShape),
+                ) {
+                    VoicePlayIcon(tint = palette.onAccent)
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                BasicText(
+                    text = title,
+                    style = TextStyle(
+                        fontFamily = theme.bodyFont,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 16.sp,
+                        color = palette.ink,
+                    ),
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                BasicText(
+                    text = ScreenVideoRules.formatDuration(clip.durationMs),
+                    style = TextStyle(
+                        fontFamily = theme.bodyFont,
+                        fontSize = 14.sp,
+                        color = palette.muted,
+                    ),
+                    modifier = Modifier.testTag("$testTagPrefix.duration"),
+                )
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .testTag("$testTagPrefix.delete")
+                    .semantics { contentDescription = deleteLabel }
+                    .clickable(enabled = !isBusy, role = Role.Button, onClick = onDelete),
+            ) {
+                VoiceDeleteIcon(tint = palette.muted)
+            }
+        }
+
+        if (trimAvailable && onTrim != null) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.surface)
+                    .alpha(if (isBusy) 0.5f else 1f)
+                    .testTag("$testTagPrefix.trim")
+                    .clickable(enabled = !isBusy, role = Role.Button, onClick = onTrim),
+            ) {
+                BasicText(
+                    text = stringResource(R.string.feedback_form_video_trim),
+                    style = TextStyle(
+                        fontFamily = theme.bodyFont,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp,
+                        color = palette.ink,
+                    ),
+                )
+            }
+        }
+
+        if (retentionNote != null) {
+            BasicText(
+                text = retentionNote,
+                style = TextStyle(
+                    fontFamily = theme.bodyFont,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = palette.muted,
+                ),
+                modifier = Modifier.testTag("$testTagPrefix.note"),
+            )
+        }
+
+        noticeText(notice)?.let { text ->
+            BasicText(
+                text = text,
+                style = TextStyle(
+                    fontFamily = theme.bodyFont,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = palette.muted,
+                ),
+                modifier = Modifier.testTag("$testTagPrefix.notice"),
+            )
+        }
+
+        if (errorText != null) {
+            BasicText(
+                text = errorText,
+                style = TextStyle(
+                    fontFamily = theme.bodyFont,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = palette.danger,
+                ),
+                modifier = Modifier.testTag("$testTagPrefix.error"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun noticeText(notice: ScreenVideoNotice?): String? = when (notice) {
+    ScreenVideoNotice.TooShort -> stringResource(R.string.feedback_form_video_notice_short)
+    ScreenVideoNotice.CaptureFailed -> stringResource(R.string.feedback_form_video_notice_failed)
+    ScreenVideoNotice.TooLarge -> stringResource(R.string.feedback_form_video_notice_large)
+    null -> null
+}
+
+/** The in-SDK player. A `VideoView` in a Compose dialog needs no extra dependency. */
+@Composable
+private fun VideoPlayerDialog(
+    file: java.io.File,
+    aspectRatio: Float?,
+    theme: FeedbackDuckTheme,
+    palette: FeedbackDuckPalette,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(palette.surface)
+                .padding(12.dp),
+        ) {
+            AndroidView(
+                factory = { context ->
+                    VideoView(context).apply {
+                        setVideoPath(file.absolutePath)
+                        setOnPreparedListener { player ->
+                            player.isLooping = false
+                            start()
+                        }
+                    }
+                },
+                onRelease = { player ->
+                    runCatching {
+                        player.stopPlayback()
+                        player.suspend()
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio((aspectRatio ?: (16f / 9f)).coerceAtLeast(0.3f))
+                    .testTag("feedback.video.player"),
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.inset)
+                    .clickable(role = Role.Button, onClick = onDismiss),
+            ) {
+                BasicText(
+                    text = stringResource(R.string.feedback_common_close),
+                    style = TextStyle(
+                        fontFamily = theme.bodyFont,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp,
+                        color = palette.ink,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScreenRecordIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(22.dp)) {
+        val stroke = 1.8.dp.toPx()
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(0f, size.height * 0.12f),
+            size = Size(size.width, size.height * 0.76f),
+            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+            style = Stroke(width = stroke),
+        )
+        drawCircle(
+            color = tint,
+            radius = size.minDimension * 0.18f,
+            center = Offset(size.width / 2f, size.height / 2f),
+        )
+    }
+}
+
+@Composable
 private fun FeedbackPreviewScreen(
     uiState: FeedbackDuckUiState,
     theme: FeedbackDuckTheme,
@@ -1052,6 +1411,7 @@ private fun FeedbackPreviewScreen(
     onBack: () -> Unit,
     onSend: () -> Unit,
     onVoiceDelete: () -> Unit,
+    onVideoDelete: () -> Unit,
 ) {
     val preview = uiState.preview ?: return
     Column(
@@ -1247,6 +1607,23 @@ private fun FeedbackPreviewScreen(
                 )
             }
 
+            if (preview.videoClip != null) {
+                VideoNoteCard(
+                    clip = preview.videoClip,
+                    thumbnail = preview.videoThumbnail,
+                    notice = null,
+                    trimAvailable = false,
+                    errorText = null,
+                    isBusy = uiState.isSending,
+                    testTagPrefix = "feedback.video.preview",
+                    theme = theme,
+                    palette = palette,
+                    onDelete = onVideoDelete,
+                    onTrim = null,
+                    retentionNote = stringResource(R.string.feedback_preview_video_note),
+                )
+            }
+
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Top,
@@ -1418,6 +1795,7 @@ private fun FeedbackResultScreen(
                     is FeedbackDuckResult.Rejected,
                     FeedbackDuckResult.TooLarge,
                     FeedbackDuckResult.Disabled,
+                    FeedbackDuckResult.MediaUnavailable,
                     is FeedbackDuckResult.Unexpected,
                     -> AlertCircleIcon(tint = palette.ink)
                 }
@@ -1519,6 +1897,7 @@ private fun FeedbackResultScreen(
                 )
                 is FeedbackDuckResult.Rejected,
                 FeedbackDuckResult.TooLarge,
+                FeedbackDuckResult.MediaUnavailable,
                 -> SecondaryButton(
                     label = stringResource(R.string.feedback_status_edit),
                     isDanger = false,
@@ -1696,6 +2075,7 @@ private fun fieldErrorMessage(error: FeedbackFormFieldError?): String? = when (e
     FeedbackFormFieldError.AUDIO_TOO_LARGE,
     FeedbackFormFieldError.AUDIO_TOO_LONG,
     -> stringResource(R.string.feedback_form_error_audio_invalid)
+    FeedbackFormFieldError.VIDEO_INVALID -> stringResource(R.string.feedback_form_error_video_invalid)
     FeedbackFormFieldError.REQUIRED -> stringResource(R.string.feedback_form_error_required)
     FeedbackFormFieldError.REJECTED -> stringResource(R.string.feedback_status_rejected_body)
 }
@@ -2305,6 +2685,10 @@ private fun resultCopy(
     FeedbackDuckResult.Disabled -> ResultCopy(
         title = stringResource(R.string.feedback_status_disabled_title),
         body = stringResource(R.string.feedback_status_disabled_body, appName),
+    )
+    FeedbackDuckResult.MediaUnavailable -> ResultCopy(
+        title = stringResource(R.string.feedback_status_rejected_title),
+        body = stringResource(R.string.feedback_status_media_unavailable_body),
     )
     is FeedbackDuckResult.Unexpected -> ResultCopy(
         title = stringResource(R.string.feedback_status_unexpected_title),

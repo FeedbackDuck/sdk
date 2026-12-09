@@ -1,99 +1,176 @@
 package com.eslamx.feedbackduck
 
+import android.graphics.Bitmap
+import android.os.Handler
+import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.Window
 import org.json.JSONObject
 
 /** A neutral https base URL for tests. Tests use a fake transport and never call a real network. */
 internal const val TEST_ENDPOINT: String = "https://feedback.example.com"
 
-internal class MultipartPart(
-    val name: String,
-    val filename: String?,
-    val contentType: String,
-    val data: ByteArray,
-)
+/** A neutral presigned upload origin. It is not the endpoint host, like R2 (wire flow rule 3). */
+internal const val TEST_UPLOAD_BASE_URL: String =
+    "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/feedback-duck"
 
-internal fun parseMultipart(request: FeedbackHttpRequest): List<MultipartPart> {
-    val prefix = "multipart/form-data; boundary="
-    check(request.contentType.startsWith(prefix)) { "Unexpected Content-Type: ${request.contentType}" }
-    val boundary = request.contentType.removePrefix(prefix).trim()
-    val body = request.body
-    val boundaryMarker = "--$boundary\r\n".toByteArray(Charsets.UTF_8)
-    val closingMarker = "--$boundary--\r\n".toByteArray(Charsets.UTF_8)
-    val headerSeparator = "\r\n\r\n".toByteArray(Charsets.UTF_8)
-    val nextPartMarker = "\r\n--$boundary".toByteArray(Charsets.UTF_8)
+/**
+ * Fake copy requester. Each callback fills or checks its bitmap and returns a copy code.
+ * The defaults succeed and leave the bitmaps untouched.
+ */
+internal class FakePixelCopyRequester(
+    private val onWindow: (destBitmap: Bitmap, onResult: (Int) -> Unit) -> Unit = { _, onResult ->
+        onResult(PixelCopy.SUCCESS)
+    },
+    private val onSurface: (surfaceView: SurfaceView, destBitmap: Bitmap, onResult: (Int) -> Unit) -> Unit =
+        { _, _, onResult -> onResult(PixelCopy.SUCCESS) },
+) : SurfacePixelCopyRequester {
+    var windowCopyCount = 0
+        private set
 
-    var cursor = 0
-    val parts = mutableListOf<MultipartPart>()
-    while (cursor < body.size) {
-        if (startsWithAt(body, cursor, closingMarker)) {
-            check(cursor + closingMarker.size == body.size) { "Trailing bytes after closing boundary" }
-            return parts
-        }
-        check(startsWithAt(body, cursor, boundaryMarker)) { "Expected boundary marker at offset $cursor" }
-        cursor += boundaryMarker.size
-        val headerEnd = indexOfBytes(body, headerSeparator, cursor)
-        check(headerEnd >= cursor) { "Missing header separator" }
-        val headerText = body.copyOfRange(cursor, headerEnd).toString(Charsets.UTF_8)
-        val dataStart = headerEnd + headerSeparator.size
-        val nextBoundary = indexOfBytes(body, nextPartMarker, dataStart)
-        check(nextBoundary >= dataStart) { "Missing next boundary terminator" }
-        val data = body.copyOfRange(dataStart, nextBoundary)
-        cursor = nextBoundary + 2 // skip trailing \r\n before --boundary
-        parts += parseMultipartHeaders(headerText, data)
+    var surfaceCopyCount = 0
+        private set
+
+    override fun requestWindow(
+        window: Window,
+        destBitmap: Bitmap,
+        handler: Handler,
+        onResult: (Int) -> Unit,
+    ) {
+        windowCopyCount += 1
+        onWindow(destBitmap, onResult)
     }
-    error("Missing closing multipart boundary")
+
+    override fun requestSurface(
+        surfaceView: SurfaceView,
+        destBitmap: Bitmap,
+        handler: Handler,
+        onResult: (Int) -> Unit,
+    ) {
+        surfaceCopyCount += 1
+        onSurface(surfaceView, destBitmap, onResult)
+    }
 }
 
+/** A fake requester whose window copy runs [onWindow]. Surface copies succeed untouched. */
+internal fun windowCopyRequester(
+    onWindow: (destBitmap: Bitmap, onResult: (Int) -> Unit) -> Unit,
+): SurfacePixelCopyRequester = FakePixelCopyRequester(onWindow = onWindow)
+
+/** A date far in the future, so a signed URL never expires during a test. */
+internal const val TEST_UPLOAD_EXPIRES_AT: String = "2099-01-01T00:00:00.000Z"
+
+/** A 32-hex media ID the fake Worker issues, in wire order. */
+internal fun testMediaId(index: Int): String = index.toString(16).padStart(32, '0')
+
+/** The exact media JSON body of a report POST. */
 internal fun reportJsonString(request: FeedbackHttpRequest): String {
-    val parts = parseMultipart(request)
-    val reportPart = parts.firstOrNull { it.name == "report" } ?: error("Missing report part")
-    return reportPart.data.toString(Charsets.UTF_8)
+    check(request.method == "POST") { "Not a POST: ${request.method} ${request.url}" }
+    check(request.url.endsWith("/v2/feedback")) { "Not a report POST: ${request.url}" }
+    return request.body.toString(Charsets.UTF_8)
 }
 
 internal fun reportJsonObject(request: FeedbackHttpRequest): JSONObject = JSONObject(reportJsonString(request))
 
-private fun parseMultipartHeaders(headerText: String, data: ByteArray): MultipartPart {
-    var name: String? = null
-    var filename: String? = null
-    var contentType: String? = null
-    for (line in headerText.split("\r\n")) {
-        if (line.startsWith("Content-Disposition:", ignoreCase = true)) {
-            name = extractQuotedHeaderParam("name", line)
-            filename = extractQuotedHeaderParam("filename", line)
-        } else if (line.startsWith("Content-Type:", ignoreCase = true)) {
-            contentType = line.substringAfter(':').trim()
-        }
+/** The `files` array of a `/v2/uploads` request, in wire order. */
+internal fun uploadsFiles(request: FeedbackHttpRequest): List<JSONObject> {
+    check(request.url.endsWith("/v2/uploads")) { "Not an uploads POST: ${request.url}" }
+    val files = JSONObject(request.body.toString(Charsets.UTF_8)).getJSONArray("files")
+    return (0 until files.length()).map { files.getJSONObject(it) }
+}
+
+/** Every signed header the first uploads answer carries, minus `content-length`. */
+internal fun signedHeadersFor(kind: String, size: Int, appId: String, reportId: String): Map<String, String> {
+    val contentType = when (kind) {
+        "screenshot" -> "image/jpeg"
+        "audio" -> "audio/mp4"
+        else -> "video/mp4"
     }
-    return MultipartPart(
-        name = requireNotNull(name) { "Missing part name in headers: $headerText" },
-        filename = filename,
-        contentType = requireNotNull(contentType) { "Missing part Content-Type in headers: $headerText" },
-        data = data,
+    return mapOf(
+        "content-type" to contentType,
+        "if-none-match" to "*",
+        "x-amz-meta-app-id" to appId,
+        "x-amz-meta-report-id" to reportId,
+        "content-length" to size.toString(),
     )
 }
 
-private fun extractQuotedHeaderParam(param: String, line: String): String? {
-    val token = "$param=\""
-    val start = line.indexOf(token)
-    if (start < 0) return null
-    val valueStart = start + token.length
-    val valueEnd = line.indexOf('"', valueStart)
-    if (valueEnd < valueStart) return null
-    return line.substring(valueStart, valueEnd)
-}
+/**
+ * A fake Worker v4. `/v2/uploads` signs one https URL per file, each PUT succeeds, and
+ * `/v2/feedback` accepts the report. A test overrides one answer at a time.
+ */
+internal class FakeWorker(
+    var reportResponse: (FeedbackHttpRequest) -> FeedbackHttpResponse = { FeedbackHttpResponse(201, "{}") },
+    var uploadsResponse: ((FeedbackHttpRequest) -> FeedbackHttpResponse)? = null,
+    var putResponse: (FeedbackHttpRequest) -> FeedbackHttpResponse = { FeedbackHttpResponse(200) },
+    var expiresAt: String = TEST_UPLOAD_EXPIRES_AT,
+    var uploadUrl: (String) -> String = { kind -> "$TEST_UPLOAD_BASE_URL/$kind" },
+) : FeedbackTransport {
+    val requests = mutableListOf<FeedbackHttpRequest>()
 
-private fun startsWithAt(haystack: ByteArray, offset: Int, needle: ByteArray): Boolean {
-    if (offset + needle.size > haystack.size) return false
-    for (i in needle.indices) {
-        if (haystack[offset + i] != needle[i]) return false
-    }
-    return true
-}
+    /** The IDs of every uploads answer, in call order. */
+    val issuedIds = mutableListOf<Map<String, String>>()
 
-private fun indexOfBytes(haystack: ByteArray, needle: ByteArray, fromIndex: Int): Int {
-    val limit = haystack.size - needle.size
-    for (i in fromIndex..limit) {
-        if (startsWithAt(haystack, i, needle)) return i
+    var uploadsCalls = 0
+        private set
+
+    var putCalls = 0
+        private set
+
+    private var nextId = 0
+
+    override suspend fun execute(request: FeedbackHttpRequest): FeedbackHttpResponse {
+        requests += request
+        return when {
+            request.method == "PUT" -> {
+                putCalls += 1
+                putResponse(request)
+            }
+            request.url.endsWith("/v2/uploads") -> {
+                uploadsCalls += 1
+                uploadsResponse?.invoke(request) ?: signedUploads(request)
+            }
+            else -> reportResponse(request)
+        }
     }
-    return -1
+
+    fun reportRequests(): List<FeedbackHttpRequest> = requests.filter { it.url.endsWith("/v2/feedback") }
+
+    fun putRequests(): List<FeedbackHttpRequest> = requests.filter { it.method == "PUT" }
+
+    fun putRequestsFor(kind: String): List<FeedbackHttpRequest> =
+        putRequests().filter { it.url.endsWith("/$kind") }
+
+    fun lastReportJson(): JSONObject = reportJsonObject(reportRequests().last())
+
+    private fun signedUploads(request: FeedbackHttpRequest): FeedbackHttpResponse {
+        val files = uploadsFiles(request)
+        val body = JSONObject(request.body.toString(Charsets.UTF_8))
+        val ids = linkedMapOf<String, String>()
+        val uploads = files.map { file ->
+            val kind = file.getString("kind")
+            val id = testMediaId(nextId)
+            nextId += 1
+            ids[kind] = id
+            JSONObject(
+                linkedMapOf(
+                    "kind" to kind,
+                    "id" to id,
+                    "url" to uploadUrl(kind),
+                    "method" to "PUT",
+                    "headers" to JSONObject(
+                        signedHeadersFor(
+                            kind = kind,
+                            size = file.getInt("size"),
+                            appId = body.getString("appId"),
+                            reportId = body.getString("reportId"),
+                        ),
+                    ),
+                    "expiresAt" to expiresAt,
+                ),
+            )
+        }
+        issuedIds += ids
+        return FeedbackHttpResponse(201, JSONObject(mapOf("ok" to true, "uploads" to uploads)).toString())
+    }
 }

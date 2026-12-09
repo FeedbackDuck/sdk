@@ -3,18 +3,20 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-if command -v swiftformat >/dev/null 2>&1; then
-  echo "[verify-ios] swiftformat Sources Tests --swift-version 6.0 --lint"
-  swiftformat Sources Tests --swift-version 6.0 --lint
-fi
+if [[ "${SKIP_LINT:-false}" != "true" ]]; then
+  if command -v swiftformat >/dev/null 2>&1; then
+    echo "[verify-ios] swiftformat Sources Tests --swift-version 6.0 --lint"
+    swiftformat Sources Tests --swift-version 6.0 --lint
+  fi
 
-if command -v swiftlint >/dev/null 2>&1; then
-  echo "[verify-ios] swiftlint lint --strict"
-  swiftlint lint --strict
-fi
+  if command -v swiftlint >/dev/null 2>&1; then
+    echo "[verify-ios] swiftlint lint --strict"
+    swiftlint lint --strict
+  fi
 
-echo "[verify-ios] plutil -lint Sources/FeedbackDuck/Resources/PrivacyInfo.xcprivacy"
-plutil -lint Sources/FeedbackDuck/Resources/PrivacyInfo.xcprivacy
+  echo "[verify-ios] plutil -lint Sources/FeedbackDuck/Resources/PrivacyInfo.xcprivacy"
+  plutil -lint Sources/FeedbackDuck/Resources/PrivacyInfo.xcprivacy
+fi
 
 BOOTED_BY_SCRIPT=""
 LOCK_DIR=""

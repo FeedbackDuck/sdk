@@ -113,6 +113,30 @@ struct CustomizationTests {
         #expect(publicModel.fields.voice == .off)
     }
 
+    @Test("Video mode defaults to off, supports optional, and is forced off on public repos")
+    func videoFieldMode() {
+        let defaultConfig = FeedbackDuckConfig(appId: "demo", appName: "Demo", endpoint: TestSupport.endpoint)
+        #expect(defaultConfig.fields.video == .off)
+        #expect(defaultConfig.effectiveFields.video == .off)
+
+        let optionalConfig = FeedbackDuckConfig(
+            appId: "demo",
+            appName: "Demo",
+            endpoint: TestSupport.endpoint,
+            fields: FeedbackDuckFields(video: .optional)
+        )
+        #expect(optionalConfig.effectiveFields.video == .optional)
+
+        let publicConfig = FeedbackDuckConfig(
+            appId: "demo",
+            appName: "Demo",
+            endpoint: TestSupport.endpoint,
+            publicRepo: FeedbackDuckPublicRepo(slug: "FeedbackDuck/demo"),
+            fields: FeedbackDuckFields(video: .optional)
+        )
+        #expect(publicConfig.effectiveFields.video == .off)
+    }
+
     @Test("Required screenshot blocks Preview until attached")
     func requiredScreenshotGating() throws {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { context in

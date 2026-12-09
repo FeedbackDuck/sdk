@@ -147,13 +147,21 @@ public final class FeedbackDuckPlugin: NSObject, FlutterPlugin, FeedbackDuckHost
         }
     }
 
+    private func mapVideoMode(_ mode: WireVideoMode) -> FeedbackDuckVideoMode {
+        switch mode {
+        case .off: .off
+        case .optional: .optional
+        }
+    }
+
     private func mapFields(_ fields: WireFields) -> FeedbackDuckFields {
         FeedbackDuckFields(
             title: mapFieldMode(fields.title),
             email: mapFieldMode(fields.email),
             screenshot: mapFieldMode(fields.screenshot),
             markup: fields.markup,
-            voice: mapVoiceMode(fields.voice)
+            voice: mapVoiceMode(fields.voice),
+            video: mapVideoMode(fields.video)
         )
     }
 

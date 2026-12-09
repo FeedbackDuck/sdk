@@ -3,6 +3,9 @@
 # Flags: SKIP_ANDROID_BUILD=true and SKIP_IOS_BUILD=true skip one example build
 # (used in CI, where each platform gets its own runner). RN_ARCHITECTURES
 # passes -PreactNativeArchitectures to Gradle (for example x86_64).
+# RN_VARIANT=release builds the release APK for device smoke (default debug).
+# RN_IOS_CONFIGURATION (default Debug) and RN_IOS_DERIVED_DATA_PATH set the
+# xcodebuild configuration and the output directory.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -74,9 +77,15 @@ required = [
     "ios/Vendor/FeedbackDuck/Core/FeedbackDuckBundle.swift",
     "ios/Vendor/FeedbackDuck/FeedbackDuck.swift",
     "ios/Vendor/FeedbackDuck/Resources/Localizable.xcstrings",
+    "ios/Vendor/FeedbackDuck/Core/FeedbackDuckVideoRecorder.swift",
+    "ios/Vendor/FeedbackDuck/Core/FeedbackDuckVideoAssetWriter.swift",
+    "ios/Vendor/FeedbackDuck/UI/FeedbackDuckVideoSession.swift",
     "android/build.gradle",
     "android/src/main/java/com/eslamx/feedbackduck/reactnative/FeedbackDuckModule.kt",
     "android/src/vendor/kotlin/com/eslamx/feedbackduck/FeedbackDuck.kt",
+    "android/src/vendor/kotlin/com/eslamx/feedbackduck/FeedbackDuckSurfaceCompositor.kt",
+    "android/src/vendor/kotlin/com/eslamx/feedbackduck/FeedbackDuckScreenVideoSession.kt",
+    "android/src/vendor/kotlin/com/eslamx/feedbackduck/FeedbackDuckScreenVideoEncoder.kt",
     "README.md",
     "CHANGELOG.md",
     "LICENSE",
@@ -106,6 +115,8 @@ echo "[verify-react-native] 5/7 Installing example dependencies and running expo
   ./node_modules/.bin/tsc --noEmit
   if [[ "${SKIP_IOS_BUILD:-false}" == "true" ]]; then
     CI=1 run_with_timeout 600 npx expo prebuild --clean --platform android
+  elif [[ "${SKIP_ANDROID_BUILD:-false}" == "true" ]]; then
+    CI=1 run_with_timeout 600 npx expo prebuild --clean --platform ios
   else
     CI=1 run_with_timeout 600 npx expo prebuild --clean
   fi
@@ -134,22 +145,30 @@ else:
     assert plist.get("NSMicrophoneUsageDescription"), "Missing NSMicrophoneUsageDescription in Info.plist"
     assert plist.get("NSSpeechRecognitionUsageDescription"), "Missing NSSpeechRecognitionUsageDescription in Info.plist"
 
-gradle_props = Path("android/gradle.properties").read_text()
-assert "android.minSdkVersion=26" in gradle_props, "Missing android.minSdkVersion=26 in android/gradle.properties"
+if os.environ.get("SKIP_ANDROID_BUILD", "false") == "true":
+    print("[verify-react-native] SKIP_ANDROID_BUILD=true; checking iOS prebuild output only.")
+else:
+    gradle_props = Path("android/gradle.properties").read_text()
+    assert "android.minSdkVersion=26" in gradle_props, "Missing android.minSdkVersion=26 in android/gradle.properties"
 
-manifest = Path("android/app/src/main/AndroidManifest.xml").read_text()
-assert "android.permission.RECORD_AUDIO" in manifest, "Missing RECORD_AUDIO permission in generated AndroidManifest.xml"
+    manifest = Path("android/app/src/main/AndroidManifest.xml").read_text()
+    assert "android.permission.RECORD_AUDIO" in manifest, "Missing RECORD_AUDIO permission in generated AndroidManifest.xml"
 
 print("[verify-react-native] Config plugin prebuild assertions passed.")
 PY
 )
 
-echo "[verify-react-native] 6/7 Building example Android debug APK..."
+echo "[verify-react-native] 6/7 Building example Android APK..."
 if [[ "${SKIP_ANDROID_BUILD:-false}" == "true" ]]; then
   echo "[verify-react-native] SKIP_ANDROID_BUILD=true; skipping Android example build"
 else
   (
     cd "$ROOT_DIR/react-native/example/android"
+    GRADLE_TASK="assembleDebug"
+    if [[ "${RN_VARIANT:-debug}" == "release" ]]; then
+      GRADLE_TASK="assembleRelease"
+      echo "[verify-react-native] RN_VARIANT=release; building the release APK for device smoke"
+    fi
     if [[ -z "${ANDROID_HOME:-}" && ! -f local.properties && -d "$HOME/Library/Android/sdk" ]]; then
       export ANDROID_HOME="$HOME/Library/Android/sdk"
     fi
@@ -181,7 +200,7 @@ EOF
       echo "[verify-react-native] RN_ARCHITECTURES=${RN_ARCHITECTURES}; limiting Android verification ABI"
       GRADLE_ARGS+=("-PreactNativeArchitectures=${RN_ARCHITECTURES}")
     fi
-    run_with_timeout 900 ./gradlew "${GRADLE_ARGS[@]}" assembleDebug
+    run_with_timeout 900 ./gradlew "${GRADLE_ARGS[@]}" "$GRADLE_TASK"
   )
 fi
 
@@ -213,12 +232,16 @@ print(preferred[0] if preferred else schemes[0])
 PY
 )"
     echo "[verify-react-native] Building workspace=$WORKSPACE scheme=$SCHEME"
-    run_with_timeout 900 xcodebuild build \
-      -workspace "$WORKSPACE" \
-      -scheme "$SCHEME" \
-      -configuration Debug \
-      -sdk iphonesimulator \
-      -destination "generic/platform=iOS Simulator" \
+    IOS_CONFIGURATION="${RN_IOS_CONFIGURATION:-Debug}"
+    IOS_ARCHS="${RN_IOS_ARCHS:-$(uname -m)}"
+    IOS_ARGS=(-workspace "$WORKSPACE" -scheme "$SCHEME" -configuration "$IOS_CONFIGURATION" -sdk iphonesimulator -destination "generic/platform=iOS Simulator")
+    if [[ -n "${RN_IOS_DERIVED_DATA_PATH:-}" ]]; then
+      IOS_ARGS+=(-derivedDataPath "$RN_IOS_DERIVED_DATA_PATH")
+    fi
+    run_with_timeout "${RN_IOS_BUILD_TIMEOUT_SEC:-1200}" xcodebuild build \
+      ${IOS_ARGS[@]+"${IOS_ARGS[@]}"} \
+      ARCHS="$IOS_ARCHS" \
+      ONLY_ACTIVE_ARCH=YES \
       CODE_SIGNING_ALLOWED=NO \
       -quiet
   )

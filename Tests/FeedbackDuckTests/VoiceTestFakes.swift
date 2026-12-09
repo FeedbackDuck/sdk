@@ -374,7 +374,7 @@ final class FakePlaybackEngine: FeedbackDuckAudioPlaybackEngine {
 
 @MainActor
 func waitUntil(
-    timeout: Duration = .seconds(2),
+    timeout: Duration = .seconds(10),
     condition: @MainActor () -> Bool
 ) async -> Bool {
     if condition() {

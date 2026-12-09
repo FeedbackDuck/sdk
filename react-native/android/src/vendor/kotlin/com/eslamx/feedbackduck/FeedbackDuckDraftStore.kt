@@ -92,6 +92,7 @@ internal class FeedbackDuckDraftStore(
         dictated: Boolean = false,
         screenshotBytes: ByteArray? = null,
         voiceNote: VoiceNote? = null,
+        videoClip: VideoClip? = null,
     ): FeedbackReport = FeedbackReport(
         appId = appId,
         reportId = UUID.randomUUID().toString().lowercase(),
@@ -104,6 +105,7 @@ internal class FeedbackDuckDraftStore(
         dictated = if (dictated || voiceNote?.dictated == true) true else null,
         screenshotBytes = screenshotBytes,
         voiceNote = voiceNote,
+        videoClip = videoClip,
     ).normalized().forRepo(isPublicRepo)
 
     /** Read the pending draft. Quarantine the file only after a parse failure. */
@@ -131,8 +133,12 @@ internal class FeedbackDuckDraftStore(
         }
         cachedInstallId = resolvedInstallId
         if (writesRefused) return SaveResult.NotSaved
+        val replacedVideo = (existing as? StoreState.Valid)
+            ?.draft?.report?.videoClip
+            ?.takeIf { old -> old.file.name != draft.report.videoClip?.file?.name }
         return if (writeStore(installId = resolvedInstallId, draft = draft)) {
             deleteLegacyInstallIdQuietly()
+            replacedVideo?.let { deleteQuietly(it.file) }
             SaveResult.Saved
         } else {
             SaveResult.NotSaved
@@ -160,7 +166,11 @@ internal class FeedbackDuckDraftStore(
         if (draft.report.reportId != reportId) return false
         val id = state.installId ?: cachedInstallId ?: newInstallId()
         cachedInstallId = id
-        return writeStore(installId = id, draft = null)
+        val cleared = writeStore(installId = id, draft = null)
+        if (cleared) {
+            draft.report.videoClip?.let { deleteQuietly(it.file) }
+        }
+        return cleared
     }
 
     /** Delete any stored draft when the user explicitly chooses Discard. Keeps installId in the file. */
@@ -168,10 +178,56 @@ internal class FeedbackDuckDraftStore(
         if (writesRefused) return false
         val state = readAndMigrate()
         if (writesRefused || state !is StoreState.Valid) return false
-        if (state.draft == null) return false
+        val draft = state.draft ?: return false
         val id = state.installId ?: cachedInstallId ?: newInstallId()
         cachedInstallId = id
-        return writeStore(installId = id, draft = null)
+        val cleared = writeStore(installId = id, draft = null)
+        if (cleared) {
+            draft.report.videoClip?.let { deleteQuietly(it.file) }
+        }
+        return cleared
+    }
+
+    /**
+     * Move one recorded clip from the SDK temporary folder into the draft folder (decision 21).
+     * The draft JSON stores only the file name and the duration/size. Null means the file could
+     * not be adopted, so the caller keeps the temporary file.
+     */
+    fun adoptVideoClip(clip: VideoClip): VideoClip? {
+        val source = clip.file
+        val target = File(directory, newVideoFileName())
+        return try {
+            directory.mkdirs()
+            if (source.absolutePath != target.absolutePath) {
+                if (!source.renameTo(target)) {
+                    source.copyTo(target, overwrite = true)
+                    deleteQuietly(source)
+                }
+            }
+            val size = target.length()
+            if (!target.exists() || size <= 0L) {
+                null
+            } else {
+                VideoClip(file = target, durationMs = clip.durationMs, sizeBytes = size)
+            }
+        } catch (_: IOException) {
+            runCatching { target.delete() }
+            null
+        } catch (_: SecurityException) {
+            runCatching { target.delete() }
+            null
+        }
+    }
+
+    /** Delete the sidecar file behind [clip]. Safe to call twice. */
+    fun deleteVideoClip(clip: VideoClip?) {
+        clip?.let { deleteQuietly(it.file) }
+    }
+
+    /** The sidecar file with [name] inside the draft folder, or null for an unsafe name. */
+    fun videoFile(name: String): File? {
+        if (!VIDEO_NAME_PATTERN.matches(name) || name.contains("..")) return null
+        return File(directory, name)
     }
 
     @Suppress("ReturnCount")
@@ -334,6 +390,16 @@ internal class FeedbackDuckDraftStore(
                 ),
             )
         }
+        // The clip lives in a sidecar `.mp4` in this folder. The JSON keeps a relative name only.
+        draft.report.videoClip?.let { clip ->
+            fields["video"] = JsonValue.ObjectValue(
+                linkedMapOf(
+                    "file" to JsonValue.TextValue(clip.file.name),
+                    "durationMs" to JsonValue.IntValue(clip.durationMs),
+                    "sizeBytes" to JsonValue.IntValue(clip.sizeBytes),
+                ),
+            )
+        }
         return JsonValue.ObjectValue(fields)
     }
 
@@ -376,6 +442,7 @@ internal class FeedbackDuckDraftStore(
             dictated = FeedbackJson.boolField(value, "dictated")?.takeIf { it },
             screenshotBytes = screenshotBytes,
             voiceNote = voiceNote,
+            videoClip = decodeVideoClip(FeedbackJson.objectField(draftRoot, "video")),
         )
     }
 
@@ -385,6 +452,21 @@ internal class FeedbackDuckDraftStore(
         val durationMs = FeedbackJson.intField(value, "durationMs")?.toInt() ?: return null
         val dictated = FeedbackJson.boolField(value, "dictated") ?: false
         return VoiceNote(m4aBytes = bytes, durationMs = durationMs, dictated = dictated)
+    }
+
+    /**
+     * A missing or broken sidecar file drops the clip silently (decision 21). The rest of the
+     * draft still loads, so the user keeps the text.
+     */
+    private fun decodeVideoClip(value: JsonValue?): VideoClip? {
+        if (value == null) return null
+        val name = FeedbackJson.textField(value, "file") ?: return null
+        val file = videoFile(name) ?: return null
+        val durationMs = FeedbackJson.intField(value, "durationMs") ?: return null
+        val sizeBytes = FeedbackJson.intField(value, "sizeBytes") ?: return null
+        if (durationMs <= 0L || sizeBytes <= 0L) return null
+        if (!file.isFile || file.length() <= 0L) return null
+        return VideoClip(file = file, durationMs = durationMs, sizeBytes = file.length())
     }
 
     private fun decodeBase64(value: String): ByteArray? = try {
@@ -397,6 +479,18 @@ internal class FeedbackDuckDraftStore(
         val bytes = ByteArray(INSTALL_ID_BYTES)
         SecureRandom().nextBytes(bytes)
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+
+    private fun newVideoFileName(): String = "$VIDEO_FILE_PREFIX${UUID.randomUUID()}$VIDEO_FILE_SUFFIX"
+
+    private fun deleteQuietly(file: File) {
+        try {
+            if (file.exists()) {
+                file.delete()
+            }
+        } catch (_: SecurityException) {
+            // Best-effort cleanup. A leftover file expires with the draft folder.
+        }
     }
 
     private fun writeAtomically(target: File, text: String): Boolean {
@@ -431,8 +525,13 @@ internal class FeedbackDuckDraftStore(
     companion object {
         const val DRAFT_FILE = "feedback-duck-draft.json"
         const val INSTALL_ID_FILE = "feedback-duck-install-id.txt"
-        private const val SCHEMA_VERSION = 3L
+
+        /** Schema 4 adds the screen video sidecar (decision 21). Older drafts still load. */
+        const val SCHEMA_VERSION = 4L
+        internal const val VIDEO_FILE_PREFIX = "feedback-duck-video-"
+        internal const val VIDEO_FILE_SUFFIX = ".mp4"
         private const val INSTALL_ID_BYTES = 16
         private val INSTALL_ID_PATTERN = Regex("^[A-Za-z0-9_-]{16,64}$")
+        private val VIDEO_NAME_PATTERN = Regex("^[A-Za-z0-9._-]{1,128}\\.mp4$")
     }
 }

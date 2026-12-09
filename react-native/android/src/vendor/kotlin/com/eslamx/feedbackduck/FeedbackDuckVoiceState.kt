@@ -177,9 +177,12 @@ internal object VoiceMicRules {
 
 /** Rules for the Preview and Send buttons. */
 internal object VoiceSendRules {
-    /** An empty message is valid only when a voice note is attached. */
-    fun hasUsableContent(message: String, voiceAttached: Boolean): Boolean =
-        voiceAttached || message.trimFeedbackEdges().isNotEmpty()
+    /** An empty message is valid only when a voice note or a screen video is attached. */
+    fun hasUsableContent(
+        message: String,
+        voiceAttached: Boolean,
+        videoAttached: Boolean = false,
+    ): Boolean = voiceAttached || videoAttached || message.trimFeedbackEdges().isNotEmpty()
 }
 
 /** One finished recording before it becomes a [VoiceNote]. */

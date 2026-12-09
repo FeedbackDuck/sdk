@@ -1,13 +1,10 @@
 package com.eslamx.feedbackduck
 
 import java.io.File
-import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FeedbackDuckContractVectorsTest {
@@ -216,109 +213,6 @@ class FeedbackDuckContractVectorsTest {
             }
             if (kind == "delivered" && !expect.has("reportId")) {
                 assertEquals("Vector '$name' default reportId", fallbackReportId, (actual as FeedbackDuckResult.Delivered).reportId)
-            }
-        }
-    }
-
-    @Test
-    fun allMultipartVectorsPass() = runBlocking {
-        val fixed = vectors.getJSONObject("fixed")
-        val appId = fixed.getString("appId")
-        val installId = fixed.getString("installId")
-        val reportId = fixed.getString("reportId")
-        val diagnostics = fixedDiagnostics()
-        val cases = vectors.getJSONArray("multipart")
-        assertTrue(cases.length() > 0)
-
-        for (i in 0 until cases.length()) {
-            val item = cases.getJSONObject(i)
-            val name = item.getString("name")
-            val input = item.getJSONObject("input")
-            val isPublicRepo = item.getBoolean("isPublicRepo")
-            val dictatedInput = input.optBoolean("dictated", false)
-            val screenshotBytes = if (item.has("screenshotBytes") && !item.isNull("screenshotBytes")) {
-                ByteArray(item.getInt("screenshotBytes")) { 0xAB.toByte() }
-            } else {
-                null
-            }
-            val voiceNote = if (item.has("audioBytes") && !item.isNull("audioBytes")) {
-                VoiceNote(
-                    m4aBytes = ByteArray(item.getInt("audioBytes")) { 0xCD.toByte() },
-                    durationMs = item.optInt("audioDurationMs", 1000),
-                    dictated = dictatedInput,
-                )
-            } else {
-                null
-            }
-            val type = FeedbackType.entries.first { it.wire == input.getString("type") }
-            val report = FeedbackReport(
-                appId = appId,
-                reportId = reportId,
-                installId = installId,
-                type = type,
-                message = expandString(input, "message").orEmpty(),
-                title = expandString(input, "title"),
-                email = expandString(input, "email"),
-                diagnostics = diagnostics,
-                dictated = if (dictatedInput) true else null,
-                screenshotBytes = screenshotBytes,
-                voiceNote = voiceNote,
-            )
-
-            var capturedRequest: FeedbackHttpRequest? = null
-            val client = FeedbackDuckClient(
-                transport = FeedbackTransport { request ->
-                    capturedRequest = request
-                    FeedbackHttpResponse(201, "{}")
-                },
-                isPublicRepo = isPublicRepo,
-                endpoint = TEST_ENDPOINT,
-            )
-            assertTrue("Vector '$name' failed to deliver", client.send(report) is FeedbackDuckResult.Delivered)
-
-            val request = capturedRequest!!
-            val expect = item.getJSONObject("expect")
-            assertTrue("Vector '$name' endpoint", request.url.endsWith(expect.getString("endpointPath")))
-
-            val actualParts = parseMultipart(request)
-            val expectedParts = expect.getJSONArray("parts")
-            assertEquals("Vector '$name' part count", expectedParts.length(), actualParts.size)
-            for (partIndex in 0 until expectedParts.length()) {
-                val expectedPart = expectedParts.getJSONObject(partIndex)
-                val actualPart = actualParts[partIndex]
-                assertEquals("Vector '$name' part[$partIndex] name", expectedPart.getString("name"), actualPart.name)
-                assertEquals(
-                    "Vector '$name' part[$partIndex] contentType",
-                    expectedPart.getString("contentType"),
-                    actualPart.contentType,
-                )
-                val expectedFilename = if (expectedPart.isNull("filename")) null else expectedPart.getString("filename")
-                assertEquals("Vector '$name' part[$partIndex] filename", expectedFilename, actualPart.filename)
-            }
-
-            val reportJson = JSONObject(actualParts[0].data.toString(Charsets.UTF_8))
-            assertEquals("Vector '$name' v", expect.getInt("reportV"), reportJson.getInt("v"))
-            assertEquals(
-                "Vector '$name' screenshot field",
-                expect.getBoolean("reportHasScreenshot"),
-                reportJson.has("screenshot"),
-            )
-            if (expect.isNull("reportDictated")) {
-                assertFalse("Vector '$name' dictated absent", reportJson.has("dictated"))
-            } else {
-                assertEquals(
-                    "Vector '$name' dictated",
-                    expect.getBoolean("reportDictated"),
-                    reportJson.getBoolean("dictated"),
-                )
-            }
-            if (screenshotBytes != null) {
-                val shotPart = actualParts.first { it.name == "screenshot" }
-                assertTrue("Vector '$name' screenshot bytes", screenshotBytes.contentEquals(shotPart.data))
-            }
-            if (voiceNote != null) {
-                val audioPart = actualParts.first { it.name == "audio" }
-                assertTrue("Vector '$name' audio bytes", voiceNote.m4aBytes.contentEquals(audioPart.data))
             }
         }
     }

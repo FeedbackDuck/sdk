@@ -18,7 +18,7 @@ dependencies:
     git:
       url: https://github.com/FeedbackDuck/sdk
       path: flutter
-      ref: v3.1.0
+      ref: v3.2.0
 ```
 
 Run `flutter pub get`.
@@ -51,6 +51,25 @@ When `fields.voice` is `FeedbackDuckVoiceMode.optional`, add `RECORD_AUDIO` to `
 ```
 
 Without `RECORD_AUDIO`, the Android form hides the mic button.
+
+## Screen video
+
+Set `fields.video` to `FeedbackDuckVideoMode.optional` to show "Record screen" in the form and on a long-press of the bubble. Video is a native H.264 screen capture, up to 30 s, with no audio track. The screen recorder runs in the native SDK, not in Dart.
+
+```dart
+await FeedbackDuck.configure(
+  const FeedbackDuckConfig(
+    appId: 'my-app',
+    appName: 'My App',
+    endpoint: 'https://feedback.example.com',
+    fields: FeedbackDuckFields(video: FeedbackDuckVideoMode.optional),
+  ),
+);
+```
+
+- Default is `FeedbackDuckVideoMode.off`.
+- Private repos only. A non-nil `publicRepo` forces video off, the same as email, screenshot, and voice.
+- iOS hides "Record screen" when ReplayKit reports the recorder is not available (simulator, AirPlay, another recorder).
 
 ## Configure and use
 
@@ -88,7 +107,7 @@ Use `FeedbackDuck.state` with `ValueListenableBuilder`, or listen to `FeedbackDu
 
 Pass grouped options on `FeedbackDuckConfig`:
 
-- `fields`: `title`, `email`, `screenshot` (`off`, `optional`, `required`), `markup`, and `voice` (`off`, `optional`).
+- `fields`: `title`, `email`, `screenshot` (`off`, `optional`, `required`), `markup`, `voice` (`off`, `optional`), and `video` (`off`, `optional`).
 - `types`: list of `FeedbackDuckTypeOption` with `kind`, `label`, and `FeedbackDuckTypeIcon(ios: ..., android: ...)`.
 - `sounds`: `enabled`, `open`, and `sent` (`FeedbackDuckSoundSource.bundled()`, `FeedbackDuckSoundSource.asset('...')`, or `null`).
 - `strings`: map of dotted keys to override SDK copy.

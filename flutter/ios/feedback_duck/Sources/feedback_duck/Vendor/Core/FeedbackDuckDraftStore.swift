@@ -3,121 +3,7 @@ import Foundation
 // One pending draft, one install ID. Stored in one small JSON file.
 // Writes are atomic. A corrupt file is quarantined, then defaults load.
 // A read error is not empty state: the store never caches it and never overwrites the file.
-
-/// Byte-level seam so tests use memory and the app uses a file.
-protocol FeedbackDuckFileStore: Sendable {
-    /// Returns nil when the file is missing. Throws when the read fails.
-    func read() throws -> Data?
-    func write(_ data: Data) throws
-    func quarantine() throws
-}
-
-/// Atomic JSON file store in Application Support.
-struct FeedbackDuckFile: FeedbackDuckFileStore {
-    let url: URL
-
-    /// Default location: `Application Support/FeedbackDuck/feedback-duck.json`.
-    static func defaultURL(fileManager: FileManager = .default) -> URL {
-        let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? fileManager.temporaryDirectory
-        return base
-            .appendingPathComponent("FeedbackDuck", isDirectory: true)
-            .appendingPathComponent("feedback-duck.json", isDirectory: false)
-    }
-
-    func read() throws -> Data? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return try Data(contentsOf: url)
-    }
-
-    /// `.atomic` writes a temp file, then renames it into place.
-    func write(_ data: Data) throws {
-        let directory = url.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try data.write(to: url, options: Self.writingOptions)
-        try Self.excludeFromBackup(url)
-    }
-
-    func quarantine() throws {
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-        let stamp = Int(Date().timeIntervalSince1970)
-        let name = "\(url.lastPathComponent).corrupt-\(stamp)"
-        let target = url.deletingLastPathComponent().appendingPathComponent(name)
-        try? FileManager.default.removeItem(at: target)
-        try FileManager.default.moveItem(at: url, to: target)
-    }
-
-    /// File protection and backup exclusion, per ADR 004 section 4.
-    static var writingOptions: Data.WritingOptions {
-        #if os(iOS) || os(tvOS) || os(watchOS) || os(visionOS)
-            [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-        #else
-            [.atomic]
-        #endif
-    }
-
-    static func excludeFromBackup(_ url: URL) throws {
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        var target = url
-        try target.setResourceValues(values)
-    }
-}
-
-/// Thread-safe memory store for tests.
-final class FeedbackDuckMemoryStore: FeedbackDuckFileStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: Data?
-    private var quarantines = 0
-    private let readError: (any Error)?
-    private let writeError: (any Error)?
-
-    init(
-        initial: Data? = nil,
-        readError: (any Error)? = nil,
-        writeError: (any Error)? = nil
-    ) {
-        storage = initial
-        self.readError = readError
-        self.writeError = writeError
-    }
-
-    func read() throws -> Data? {
-        lock.lock()
-        defer { lock.unlock() }
-        if let readError {
-            throw readError
-        }
-        return storage
-    }
-
-    func write(_ data: Data) throws {
-        lock.lock()
-        defer { lock.unlock() }
-        if let writeError {
-            throw writeError
-        }
-        storage = data
-    }
-
-    func quarantine() throws {
-        lock.lock()
-        defer { lock.unlock() }
-        storage = nil
-        quarantines += 1
-    }
-
-    func quarantineCount() -> Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return quarantines
-    }
-}
-
-/// A write that cannot run because the stored file cannot be read.
-enum FeedbackDuckStoreError: Error, Equatable, Sendable {
-    case unreadableFile
-}
+// Video clips live beside the JSON as sidecar files (schemaVersion 4).
 
 /// Base64-encoded voice note persisted alongside a pending draft.
 struct FeedbackDuckStoredVoiceNote: Codable, Sendable, Equatable {
@@ -133,6 +19,7 @@ struct FeedbackDuckStoredState: Codable, Sendable, Equatable {
     var draft: FeedbackReport?
     var draftScreenshot: String?
     var draftVoiceNote: FeedbackDuckStoredVoiceNote?
+    var draftVideoClip: FeedbackDuckStoredVideoClip?
     /// The stored draft was last `retry`. Nil for old files and for a new draft.
     var draftWasRetryable: Bool?
 
@@ -142,25 +29,29 @@ struct FeedbackDuckStoredState: Codable, Sendable, Equatable {
         draft: nil,
         draftScreenshot: nil,
         draftVoiceNote: nil,
+        draftVideoClip: nil,
         draftWasRetryable: nil
     )
 }
 
 /// Holds at most one pending report and the install ID.
 actor FeedbackDuckDraftStore {
-    static let schemaVersion = 3
+    static let schemaVersion = 4
 
     private let files: any FeedbackDuckFileStore
+    private let clips: any FeedbackDuckDraftClipStoring
     private var cached: FeedbackDuckStoredState?
     private var readFailed = false
     private var memoryInstallId = ""
 
-    init(files: any FeedbackDuckFileStore) {
+    init(files: any FeedbackDuckFileStore, clips: any FeedbackDuckDraftClipStoring = FeedbackDuckNoopDraftClips()) {
         self.files = files
+        self.clips = clips
     }
 
     init(fileURL: URL) {
         files = FeedbackDuckFile(url: fileURL)
+        clips = FeedbackDuckDraftClips(directory: FeedbackDuckDraftClips.defaultDirectory(forDraftFile: fileURL))
     }
 
     /// Random 16 bytes in base64url form (22 characters). Generated once.
@@ -214,6 +105,11 @@ actor FeedbackDuckDraftStore {
                 dictated: $0.dictated
             )
         }
+        let previousClip = next.draftVideoClip?.path
+        next.draftVideoClip = storeVideoClip(report.videoClip)
+        if let previousClip, previousClip != next.draftVideoClip?.path {
+            clips.remove(previousClip)
+        }
         next.draftWasRetryable = false
         try persist(next)
     }
@@ -232,6 +128,7 @@ actor FeedbackDuckDraftStore {
         let current = try writableState()
         guard let draft = current.draft, draft.reportId == reportId else { return }
         var next = current
+        removeStoredClip(from: &next)
         next.draft = nil
         next.draftScreenshot = nil
         next.draftVoiceNote = nil
@@ -242,10 +139,22 @@ actor FeedbackDuckDraftStore {
     /// Deletes the draft when the user taps Discard. The install ID stays.
     func discardDraft() throws {
         var next = try writableState()
+        removeStoredClip(from: &next)
         next.draft = nil
         next.draftScreenshot = nil
         next.draftVoiceNote = nil
         next.draftWasRetryable = nil
+        try persist(next)
+    }
+
+    /// Drops the sidecar and its stored clip after the user deletes the video in the form.
+    func removeDraftVideoClip() throws {
+        var next = try writableState()
+        removeStoredClip(from: &next)
+        if var draft = next.draft {
+            draft.videoClip = nil
+            next.draft = draft
+        }
         try persist(next)
     }
 
@@ -330,6 +239,7 @@ actor FeedbackDuckDraftStore {
             return .empty
         }
         Self.hydrateAttachments(state: &decoded, rawData: data, schemaVersion: header.schemaVersion)
+        hydrateVideoClip(state: &decoded)
         return decoded
     }
 
@@ -352,6 +262,38 @@ actor FeedbackDuckDraftStore {
             draft.voiceNote = VoiceNote(m4aData: data, durationMs: note.durationMs, dictated: note.dictated)
         }
         state.draft = draft
+    }
+
+    /// A missing sidecar file drops the clip silently.
+    private func hydrateVideoClip(state: inout FeedbackDuckStoredState) {
+        guard var draft = state.draft, let stored = state.draftVideoClip, let url = clips.url(for: stored.path) else {
+            state.draftVideoClip = nil
+            return
+        }
+        draft.videoClip = VideoClip(
+            fileURL: url,
+            durationMs: stored.durationMs,
+            sizeBytes: stored.sizeBytes
+        )
+        state.draft = draft
+    }
+
+    private func storeVideoClip(_ clip: VideoClip?) -> FeedbackDuckStoredVideoClip? {
+        guard let clip, let name = try? clips.store(clip.fileURL) else {
+            return nil
+        }
+        return FeedbackDuckStoredVideoClip(
+            path: name,
+            durationMs: clip.durationMs,
+            sizeBytes: clip.sizeBytes
+        )
+    }
+
+    private func removeStoredClip(from state: inout FeedbackDuckStoredState) {
+        if let name = state.draftVideoClip?.path {
+            clips.remove(name)
+        }
+        state.draftVideoClip = nil
     }
 
     private func persist(_ state: FeedbackDuckStoredState) throws {

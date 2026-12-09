@@ -465,12 +465,11 @@ class FeedbackDuckFormModelTest {
 
     @Test
     fun voiceNoteAllowsEmptyMessageAndMapsInvalidAudioRejection() = runBlocking {
-        val sentRequests = mutableListOf<FeedbackHttpRequest>()
-        var nextStatus = 400
-        var nextBody = "{\"error\":\"invalid:audio\"}"
+        val worker = FakeWorker(
+            uploadsResponse = { FeedbackHttpResponse(400, "{\"error\":\"invalid:audio\"}") },
+        )
         val (model, store) = newModel(voiceMode = FeedbackDuckVoiceMode.Optional) { request ->
-            sentRequests += request
-            FeedbackHttpResponse(nextStatus, nextBody)
+            worker.execute(request)
         }
 
         val voice = VoiceNote(byteArrayOf(1, 2, 3, 4), durationMs = 3_200, dictated = true)
@@ -482,21 +481,31 @@ class FeedbackDuckFormModelTest {
         assertEquals(FeedbackDuckScreen.Preview, model.uiState.value.screen)
         model.onSendTapped().join()
         assertEquals(FeedbackDuckResult.Rejected(400, "audio"), model.uiState.value.result)
-        assertEquals(1, sentRequests.size)
-        val firstParts = parseMultipart(sentRequests[0])
-        assertEquals(listOf("report", "audio"), firstParts.map { it.name })
-        assertTrue(reportJsonObject(sentRequests[0]).getBoolean("dictated"))
+
+        // The 400 lands on the uploads call, so no report and no PUT go out.
+        assertEquals(1, worker.uploadsCalls)
+        assertEquals(0, worker.putCalls)
+        assertTrue(worker.reportRequests().isEmpty())
+        val uploadFile = uploadsFiles(worker.requests[0]).single()
+        assertEquals("audio", uploadFile.getString("kind"))
+        assertEquals(4, uploadFile.getInt("size"))
+        assertEquals("audio/mp4", uploadFile.getString("type"))
 
         model.onEditFromResult()
         assertEquals(FeedbackFormFieldError.AUDIO_INVALID, model.uiState.value.voiceError)
         assertEquals(voice, model.uiState.value.voiceNote)
 
-        nextStatus = 201
-        nextBody = "{}"
+        worker.uploadsResponse = null
         model.onPreviewTapped().join()
         model.onSendTapped().join()
         assertTrue(model.uiState.value.result is FeedbackDuckResult.Delivered)
         assertNull(model.uiState.value.voiceNote)
         assertEquals(FeedbackDuckDraftLoad.Missing, store.load())
+        val reportJson = worker.lastReportJson()
+        assertTrue(reportJson.getBoolean("dictated"))
+        assertEquals(
+            worker.issuedIds.last().getValue("audio"),
+            reportJson.getJSONObject("media").getString("audio"),
+        )
     }
 }

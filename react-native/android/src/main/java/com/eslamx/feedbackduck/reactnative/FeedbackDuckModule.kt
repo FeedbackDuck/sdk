@@ -22,6 +22,7 @@ import com.eslamx.feedbackduck.FeedbackDuckTheme
 import com.eslamx.feedbackduck.FeedbackDuckTrigger
 import com.eslamx.feedbackduck.FeedbackDuckTypeKind
 import com.eslamx.feedbackduck.FeedbackDuckTypeOption
+import com.eslamx.feedbackduck.FeedbackDuckVideoMode
 import com.eslamx.feedbackduck.FeedbackDuckVoiceMode
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -68,6 +69,7 @@ private class FieldsRecord : Record {
   @Field var screenshot: String = "optional"
   @Field var markup: Boolean = true
   @Field var voice: String = "off"
+  @Field var video: String = "off"
 }
 
 private class TypeOptionRecord : Record {
@@ -264,6 +266,7 @@ class FeedbackDuckModule : Module() {
         screenshot = parseFieldMode(fieldsRecord.screenshot),
         markup = fieldsRecord.markup,
         voice = parseVoiceMode(fieldsRecord.voice),
+        video = parseVideoMode(fieldsRecord.video),
       ),
       types = types?.mapNotNull { it.toNativeOption() } ?: FeedbackDuckTypeOption.Defaults,
       sounds = FeedbackDuckSounds(
@@ -376,6 +379,11 @@ class FeedbackDuckModule : Module() {
   private fun parseVoiceMode(value: String): FeedbackDuckVoiceMode = when (value) {
     "optional" -> FeedbackDuckVoiceMode.Optional
     else -> FeedbackDuckVoiceMode.Off
+  }
+
+  private fun parseVideoMode(value: String): FeedbackDuckVideoMode = when (value) {
+    "optional" -> FeedbackDuckVideoMode.Optional
+    else -> FeedbackDuckVideoMode.Off
   }
 
   private fun parsePreviewPlacement(value: String): FeedbackDuckPreviewPlacement = when (value) {

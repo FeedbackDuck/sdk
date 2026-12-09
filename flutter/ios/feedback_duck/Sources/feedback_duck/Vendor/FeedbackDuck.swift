@@ -94,6 +94,7 @@ public enum FeedbackDuck {
             runtime = nil
             state.isPresented = false
             state.isCapturingScreenshot = false
+            state.isRecordingVideo = false
             state.bubbleEnabled = false
             state.shakeEnabled = false
             state.configVersion &+= 1
@@ -103,6 +104,7 @@ public enum FeedbackDuck {
         runtime?.cancelStartupTask()
         state.isPresented = false
         state.isCapturingScreenshot = false
+        state.isRecordingVideo = false
         state.configVersion &+= 1
         let newRuntime = FeedbackDuckRuntime(
             config: config,
@@ -135,15 +137,18 @@ final class FeedbackDuckRuntime {
     let types: [FeedbackDuckTypeOption]
     let soundPlayer: any FeedbackDuckSoundPlaying
     let sendManager = FeedbackDuckSendManager()
+    let videoSession: FeedbackDuckVideoSession
     var capturedScreenshot: UIImage?
-    private let betaCheck: @Sendable () async -> Bool
+    var pendingVideoOutcome: FeedbackDuckVideoOutcome?
+    var pausedFormModelForVideo: FeedbackDuckFormModel?
+    let betaCheck: @Sendable () async -> Bool
     private let presenter: any FeedbackDuckPresenting
     private let screenshotCapturer: any FeedbackDuckScreenshotCapturing
     private var startupTask: Task<Void, Never>?
     private var presentationTask: Task<Void, Never>?
     private var activeCaptureGate: CaptureContinuationGate?
-    private weak var activeFormModel: FeedbackDuckFormModel?
-    private var isPresenting = false
+    weak var activeFormModel: FeedbackDuckFormModel?
+    var isPresenting = false
     private var presentationGeneration: UInt64 = 0
 
     init(
@@ -156,7 +161,9 @@ final class FeedbackDuckRuntime {
         betaCheck: @escaping @Sendable () async -> Bool,
         presenter: any FeedbackDuckPresenting = UIKitFeedbackDuckPresenter(),
         screenshotCapturer: any FeedbackDuckScreenshotCapturing = UIKitScreenshotCapturer(),
-        soundPlayer: any FeedbackDuckSoundPlaying = FeedbackDuckSoundPlayer()
+        soundPlayer: any FeedbackDuckSoundPlaying = FeedbackDuckSoundPlayer(),
+        videoRecorder: (any FeedbackDuckVideoRecording)? = nil,
+        videoTranscoder: (any FeedbackDuckVideoTranscoding)? = nil
     ) {
         self.config = config
         self.state = state
@@ -173,6 +180,23 @@ final class FeedbackDuckRuntime {
         self.presenter = presenter
         self.screenshotCapturer = screenshotCapturer
         self.soundPlayer = soundPlayer
+        videoSession = FeedbackDuckVideoSession(
+            recorder: videoRecorder ?? FeedbackDuckReplayKitRecorder(),
+            transcoder: videoTranscoder ?? FeedbackDuckVideoTranscoder(),
+            strings: strings,
+            allowsRecording: {
+                // Availability is checked in the session. This covers the config policy.
+                FeedbackDuckVideoRules.canRecord(
+                    fields: config.effectiveFields,
+                    isPublicRepo: config.isPublic,
+                    isAvailable: true
+                )
+            },
+            onOutcome: { _ in }
+        )
+        videoSession.onOutcome = { [weak self] outcome in
+            self?.presentVideoOutcome(outcome)
+        }
     }
 
     func start() {
@@ -191,8 +215,12 @@ final class FeedbackDuckRuntime {
         activeCaptureGate?.cancel()
         activeCaptureGate = nil
         cancelActiveVoiceWork()
+        videoSession.cancel()
+        pendingVideoOutcome = nil
+        pausedFormModelForVideo = nil
         isPresenting = false
         state.isCapturingScreenshot = false
+        state.isRecordingVideo = false
         capturedScreenshot = nil
     }
 
@@ -351,49 +379,5 @@ final class FeedbackDuckRuntime {
     func refreshWaitingDraftFlag() async {
         let hasDraft = await store.pendingDraft() != nil
         state.hasWaitingDraft = hasDraft
-    }
-
-    private func applyResolvedTriggers(isBeta: Bool) {
-        state.bubbleEnabled = FeedbackDuckTriggerResolver.resolve(
-            trigger: config.bubble,
-            userChoice: preferences.bubbleUserChoice(),
-            isBeta: isBeta
-        )
-        state.shakeEnabled = FeedbackDuckTriggerResolver.resolve(
-            trigger: config.shake,
-            userChoice: preferences.shakeUserChoice(),
-            isBeta: isBeta
-        )
-        FeedbackDuck.syncOverlayState()
-    }
-
-    private func runStartup() async {
-        let needsBetaCheck = (config.bubble == .beta && preferences.bubbleUserChoice() == nil)
-            || (config.shake == .beta && preferences.shakeUserChoice() == nil)
-
-        if needsBetaCheck {
-            let isBeta = await betaCheck()
-            if !Task.isCancelled {
-                applyResolvedTriggers(isBeta: isBeta)
-            }
-        }
-
-        guard !Task.isCancelled else { return }
-        await refreshWaitingDraftFlag()
-
-        guard !Task.isCancelled else { return }
-        if await store.shouldAutoRetryOnLaunch(), let draft = await store.pendingDraft() {
-            let task = sendManager.startSend(
-                report: draft,
-                saveDraftFirst: false,
-                isPublicRepo: config.isPublic,
-                store: store,
-                client: client,
-                onDraftPresenceChanged: { [weak self] hasDraft in
-                    self?.state.hasWaitingDraft = hasDraft
-                }
-            )
-            _ = await task?.value
-        }
     }
 }

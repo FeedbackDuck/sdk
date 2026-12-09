@@ -52,6 +52,11 @@ struct FeedbackDuckOverlayRootView: View {
                         onTap: {
                             FeedbackDuck.present(trigger: .bubble)
                         },
+                        canStartRecording: runtime.canStartVideoFromBubble,
+                        recordLabel: runtime.strings.string(for: "feedback.video.record"),
+                        onRecord: {
+                            runtime.startVideoRecording(source: .bubble)
+                        },
                         onBubbleFrameChange: { frame in
                             onBubbleStateChange(true, frame)
                         }

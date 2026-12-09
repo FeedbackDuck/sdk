@@ -47,6 +47,13 @@ extension on FeedbackDuckVoiceMode {
   };
 }
 
+extension on FeedbackDuckVideoMode {
+  WireVideoMode toWire() => switch (this) {
+    FeedbackDuckVideoMode.off => WireVideoMode.off,
+    FeedbackDuckVideoMode.optional => WireVideoMode.optional,
+  };
+}
+
 extension on FeedbackDuckFields {
   WireFields toWire() => WireFields(
     title: title.toWire(),
@@ -54,6 +61,7 @@ extension on FeedbackDuckFields {
     screenshot: screenshot.toWire(),
     markup: markup,
     voice: voice.toWire(),
+    video: video.toWire(),
   );
 }
 

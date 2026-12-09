@@ -157,12 +157,23 @@ internal object ScreenshotBitmapCodec {
         val width = source.width
         val height = source.height
         if (width <= 0 || height <= 0) return source
-        val longSide = max(width, height)
-        if (longSide <= maxLongSide) return source
-        val scale = maxLongSide.toFloat() / longSide.toFloat()
-        val targetWidth = (width * scale).roundToInt().coerceIn(1, maxLongSide)
-        val targetHeight = (height * scale).roundToInt().coerceIn(1, maxLongSide)
+        val (targetWidth, targetHeight) = scaledSize(width, height, maxLongSide)
+        if (targetWidth == width && targetHeight == height) return source
         return source.scale(targetWidth, targetHeight)
+    }
+
+    /** The proportional size that [scaleToMaxLongSide] produces, without allocating a bitmap. */
+    fun scaledSize(
+        width: Int,
+        height: Int,
+        maxLongSide: Int = FeedbackLimits.CAPTURE_MAX_LONG_SIDE,
+    ): Pair<Int, Int> {
+        if (width <= 0 || height <= 0) return width to height
+        val longSide = max(width, height)
+        if (longSide <= maxLongSide) return width to height
+        val scale = maxLongSide.toFloat() / longSide.toFloat()
+        return (width * scale).roundToInt().coerceIn(1, maxLongSide) to
+            (height * scale).roundToInt().coerceIn(1, maxLongSide)
     }
 
     /** Draw marks in order onto a fresh bitmap copy without mutating [source]. */
