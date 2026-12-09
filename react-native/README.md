@@ -19,16 +19,16 @@ It does not rebuild the form, bubble, screenshot editor, or voice recorder in Ja
 Install the release tarball:
 
 ```bash
-npx expo install https://github.com/FeedbackDuck/sdk/releases/download/v3.2.1/feedback-duck-react-native-3.2.1.tgz
+npx expo install https://github.com/FeedbackDuck/sdk/releases/download/v3.2.2/feedback-duck-react-native-3.2.2.tgz
 ```
 
 You can also install with npm, yarn, pnpm, or bun:
 
 ```bash
-npm install https://github.com/FeedbackDuck/sdk/releases/download/v3.2.1/feedback-duck-react-native-3.2.1.tgz
-yarn add https://github.com/FeedbackDuck/sdk/releases/download/v3.2.1/feedback-duck-react-native-3.2.1.tgz
-pnpm add https://github.com/FeedbackDuck/sdk/releases/download/v3.2.1/feedback-duck-react-native-3.2.1.tgz
-bun add https://github.com/FeedbackDuck/sdk/releases/download/v3.2.1/feedback-duck-react-native-3.2.1.tgz
+npm install https://github.com/FeedbackDuck/sdk/releases/download/v3.2.2/feedback-duck-react-native-3.2.2.tgz
+yarn add https://github.com/FeedbackDuck/sdk/releases/download/v3.2.2/feedback-duck-react-native-3.2.2.tgz
+pnpm add https://github.com/FeedbackDuck/sdk/releases/download/v3.2.2/feedback-duck-react-native-3.2.2.tgz
+bun add https://github.com/FeedbackDuck/sdk/releases/download/v3.2.2/feedback-duck-react-native-3.2.2.tgz
 ```
 
 Add the config plugin to `app.json`:
@@ -67,7 +67,7 @@ npx install-expo-modules@latest
 Then install `@feedback-duck/react-native` from the release tarball:
 
 ```bash
-npm install https://github.com/FeedbackDuck/sdk/releases/download/v3.2.1/feedback-duck-react-native-3.2.1.tgz
+npm install https://github.com/FeedbackDuck/sdk/releases/download/v3.2.2/feedback-duck-react-native-3.2.2.tgz
 cd ios && pod install
 ```
 

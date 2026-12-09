@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "com.eslamx.feedbackduck"
-version = "3.2.1"
+version = "3.2.2"
 
 // Publishing is inert until both the Central credentials and the GPG signing key exist.
 // They come from env vars (ORG_GRADLE_PROJECT_*) or ~/.gradle/gradle.properties only.
@@ -74,7 +74,7 @@ mavenPublishing {
         publishToMavenCentral()
         signAllPublications()
     }
-    coordinates("com.eslamx.feedbackduck", "sdk", "3.2.1")
+    coordinates("com.eslamx.feedbackduck", "sdk", "3.2.2")
     pom {
         name = "Feedback Duck SDK"
         description = "In-app feedback for iOS and Android. Each report becomes a GitHub issue."
