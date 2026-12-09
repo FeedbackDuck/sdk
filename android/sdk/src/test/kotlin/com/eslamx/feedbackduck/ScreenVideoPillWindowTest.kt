@@ -7,7 +7,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.savedstate.findViewTreeSavedStateRegistryOwner
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -61,6 +63,67 @@ class ScreenVideoPillWindowTest {
         assertNull(root.findViewTreeLifecycleOwner())
         assertNull(root.findViewTreeSavedStateRegistryOwner())
         assertEquals(Lifecycle.State.DESTROYED, owners.lifecycle.currentState)
+        assertFalse(compose.hasComposition)
         assertNull(pill.composeViewForTesting())
+    }
+
+    @Test
+    fun dismissWithoutShowIsANoOp() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val pill = ScreenVideoPillWindow(
+            activity = controller.get(),
+            darkTheme = false,
+            theme = FeedbackDuckTheme.Default,
+            startedAtMillis = SystemClock.elapsedRealtime(),
+            clock = SystemClock::elapsedRealtime,
+            stopLabel = "Stop",
+            recordingLabel = "Recording",
+            onStop = {},
+        )
+
+        pill.dismiss()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNull(pill.composeViewForTesting())
+        assertNull(pill.ownersForTesting())
+    }
+
+    @Test
+    fun reShowAfterDismissInstallsFreshOwners() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val pill = ScreenVideoPillWindow(
+            activity = controller.get(),
+            darkTheme = false,
+            theme = FeedbackDuckTheme.Default,
+            startedAtMillis = SystemClock.elapsedRealtime(),
+            clock = SystemClock::elapsedRealtime,
+            stopLabel = "Stop",
+            recordingLabel = "Recording",
+            onStop = {},
+        )
+
+        pill.show()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val firstOwners = pill.ownersForTesting()
+        assertNotNull(firstOwners)
+        pill.dismiss()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        pill.show()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val compose = pill.composeViewForTesting()
+        assertNotNull(compose)
+        assertTrue(compose!!.isAttachedToWindow)
+        assertTrue(compose.hasComposition)
+        val root = compose.rootView
+        val secondOwners = pill.ownersForTesting()
+        assertNotNull(secondOwners)
+        assertNotSame(firstOwners, secondOwners)
+        assertSame(secondOwners, root.findViewTreeLifecycleOwner())
+        assertEquals(Lifecycle.State.DESTROYED, firstOwners!!.lifecycle.currentState)
+
+        pill.dismiss()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNull(root.findViewTreeLifecycleOwner())
+        assertEquals(Lifecycle.State.DESTROYED, secondOwners!!.lifecycle.currentState)
     }
 }

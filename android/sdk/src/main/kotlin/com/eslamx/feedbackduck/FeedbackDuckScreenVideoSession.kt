@@ -605,6 +605,7 @@ internal class ScreenVideoPillWindow(
     private var owners: OverlayActivityOwners? = null
 
     fun show() {
+        val decor = activity.window?.decorView ?: return
         val owner = OverlayActivityOwners().apply { moveToState(Lifecycle.State.RESUMED) }
         owners = owner
         val palette = if (darkTheme) theme.dark else theme.light
@@ -638,7 +639,7 @@ internal class ScreenVideoPillWindow(
         }
         val margin = (48f * activity.resources.displayMetrics.density).toInt()
         window.showAtLocation(
-            activity.window?.decorView ?: return,
+            decor,
             Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
             0,
             margin,
