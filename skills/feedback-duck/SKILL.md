@@ -52,12 +52,12 @@ Search the code for `import FeedbackDuck`, `FeedbackDuck.configure`, `.feedbackD
 
 Ask the user: "Do you already have a deployed Feedback Duck Worker? If yes, send the base Worker URL (https://<your-domain>) and the appId for this app."
 
-- **Yes:** check that the appId is in that Worker's `apps.json` (ask the user). Ask which Worker version runs there. SDK 3.2.0 needs Worker 4.0.0 or later with the R2 token. For an older Worker, do steps A5 to A7 on the user's Worker copy first. Then skip the rest of Part A and go to the part for this platform: B (iOS), C (Android), D (Flutter), or E (React Native / Expo).
+- **Yes:** check that the appId is in that Worker's `apps.json` (ask the user). Ask which Worker version runs there. SDK 3.2.1 needs Worker 4.0.0 or later with the R2 token. For an older Worker, do steps A5 to A7 on the user's Worker copy first. Then skip the rest of Part A and go to the part for this platform: B (iOS), C (Android), D (Flutter), or E (React Native / Expo).
 - **No:** do Part A first.
 
 ## Rules
 
-- **Do not pin versions from memory.** Find the latest SDK tag with `git ls-remote --tags https://github.com/FeedbackDuck/sdk`. Use that tag in place of `v3.2.0` (and the version without "v" in place of `3.2.0`) in the snippets below.
+- **Do not pin versions from memory.** Find the latest SDK tag with `git ls-remote --tags https://github.com/FeedbackDuck/sdk`. Use that tag in place of `v3.2.1` (and the version without "v" in place of `3.2.1`) in the snippets below.
 - **Never read or print secrets.** Do not open, print, or copy `.env`, `.dev.vars`, the `.pem` key file, or any token. Pipe the key file straight into `wrangler secret put`.
 - **Never commit secrets.** Do not commit `.env`, `.dev.vars`, or any `.pem` file.
 - **Keep the Worker fork private.** `apps.json` lists the user's repositories.
@@ -241,7 +241,7 @@ targets:
 Call `FeedbackDuck.configure` once at launch, for example in the `App` initializer. Add `.feedbackDuck()` to the root view. The modifier installs the floating bubble, the shake trigger, and the presenter.
 
 ```swift
-// SwiftPM: https://github.com/FeedbackDuck/sdk (v3.2.0)
+// SwiftPM: https://github.com/FeedbackDuck/sdk (v3.2.1)
 import FeedbackDuck
 
 let config = FeedbackDuckConfig(
@@ -281,7 +281,7 @@ Use the latest tag from the Rules section:
 
 ```bash
 git submodule add https://github.com/FeedbackDuck/sdk feedback-duck-sdk
-git -C feedback-duck-sdk checkout v3.2.0
+git -C feedback-duck-sdk checkout v3.2.1
 ```
 
 CI checkouts must fetch submodules (for GitHub Actions: `submodules: recursive` in `actions/checkout`).
@@ -294,7 +294,7 @@ includeBuild("feedback-duck-sdk/android")
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.eslamx.feedbackduck:sdk:3.2.0")
+    implementation("com.eslamx.feedbackduck:sdk:3.2.1")
 }
 ```
 
@@ -304,7 +304,7 @@ Call `FeedbackDuck.configure` in `Application.onCreate`. If the app has no `Appl
 
 ```kotlin
 // settings.gradle.kts: includeBuild("feedback-duck-sdk/android")
-// dependency: implementation("com.eslamx.feedbackduck:sdk:3.2.0")
+// dependency: implementation("com.eslamx.feedbackduck:sdk:3.2.1")
 val config = FeedbackDuckConfig(
   appId = "my-app-android",
   appName = "My App",
@@ -353,7 +353,7 @@ dependencies:
     git:
       url: https://github.com/FeedbackDuck/sdk
       path: flutter
-      ref: v3.2.0
+      ref: v3.2.1
 ```
 
 Set the iOS deployment target to `17.0` in `ios/Runner.xcodeproj`. Set `minSdk = 26` in `android/app/build.gradle.kts`.
@@ -385,7 +385,7 @@ Requirements: Expo SDK 58 or later, React Native 0.88 or later, Node 22.13 or la
 ### E1. Install the tarball and the config plugin
 
 ```bash
-npx expo install https://github.com/FeedbackDuck/sdk/releases/download/v3.2.0/feedback-duck-react-native-3.2.0.tgz
+npx expo install https://github.com/FeedbackDuck/sdk/releases/download/v3.2.1/feedback-duck-react-native-3.2.1.tgz
 ```
 
 Add the config plugin to `app.json`:
@@ -422,7 +422,7 @@ Read live state with `useFeedbackDuckState()`. Set `"voice": true` in the plugin
 
 ### SDK options
 
-The config uses grouped options: `fields`, `types`, `sounds`, `strings`, and `publicRepo`. There are no flat flags. `fields.voice` and `fields.video` stay `off` unless the user asks for them. Read every string key in https://github.com/FeedbackDuck/sdk/blob/v3.2.0/docs/API.md.
+The config uses grouped options: `fields`, `types`, `sounds`, `strings`, and `publicRepo`. There are no flat flags. `fields.voice` and `fields.video` stay `off` unless the user asks for them. Read every string key in https://github.com/FeedbackDuck/sdk/blob/v3.2.1/docs/API.md.
 
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
