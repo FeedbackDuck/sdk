@@ -52,17 +52,17 @@ Search the code for `import FeedbackDuck`, `FeedbackDuck.configure`, `.feedbackD
 
 Ask the user: "Do you already have a deployed Feedback Duck Worker? If yes, send the base Worker URL (https://<your-domain>) and the appId for this app."
 
-- **Yes:** check that the appId is in that Worker's `apps.json` (ask the user). Then skip Part A and go to the part for this platform: B (iOS), C (Android), D (Flutter), or E (React Native / Expo).
+- **Yes:** check that the appId is in that Worker's `apps.json` (ask the user). Ask which Worker version runs there. SDK 3.2.0 needs Worker 4.0.0 or later with the R2 token. For an older Worker, do steps A5 to A7 on the user's Worker copy first. Then skip the rest of Part A and go to the part for this platform: B (iOS), C (Android), D (Flutter), or E (React Native / Expo).
 - **No:** do Part A first.
 
 ## Rules
 
-- **Do not pin versions from memory.** Find the latest SDK tag with `git ls-remote --tags https://github.com/FeedbackDuck/sdk`. Use that tag in place of `v3.1.0` (and the version without "v" in place of `3.1.0`) in the snippets below.
+- **Do not pin versions from memory.** Find the latest SDK tag with `git ls-remote --tags https://github.com/FeedbackDuck/sdk`. Use that tag in place of `v3.2.0` (and the version without "v" in place of `3.2.0`) in the snippets below.
 - **Never read or print secrets.** Do not open, print, or copy `.env`, `.dev.vars`, the `.pem` key file, or any token. Pipe the key file straight into `wrangler secret put`.
 - **Never commit secrets.** Do not commit `.env`, `.dev.vars`, or any `.pem` file.
 - **Keep the Worker fork private.** `apps.json` lists the user's repositories.
 - **The endpoint is required.** Pass the base Worker URL (`https://<your-domain>`), not a full path. The SDK posts to `<endpoint>/v2/feedback`. It must be an `https` URL with a host, no user info, and no whitespace. A bad endpoint disables the SDK and logs one error.
-- **Public repositories.** Set `publicRepo` with an `owner/name` slug. The SDK hides email, screenshot, and voice on the device and shows the public warning.
+- **Public repositories.** Set `publicRepo` with an `owner/name` slug. The SDK hides email, screenshot, voice, and screen video on the device and shows the public warning.
 - **Ask before each human step.** When a step says "STOP and ask the user", stop, tell the user exactly what to do, and wait for "done".
 - **Use one host path.** Add the SwiftUI modifier `.feedbackDuck()`, the Compose `FeedbackDuckHost`, or `attachOverlay`, never both. Two paths draw two bubbles. The Flutter and React Native wrappers call `attachOverlay` themselves, so do not add the root modifier in those apps.
 - **Install the wrappers from the SDK repository.** Flutter uses a Git dependency with `path: flutter`. React Native / Expo uses the GitHub release tarball. There is no pub.dev package and no npm registry package.
@@ -141,12 +141,14 @@ Run `cp apps.example.json apps.json`. Then add one entry for each app:
 
 ### A5. Set the custom domain
 
-Ask the user for the domain. Add the route and set `MEDIA_BASE_URL` (origin only) in `wrangler.jsonc`:
+Ask the user for the domain. Add the route, set `MEDIA_BASE_URL` (origin only), and set `R2_ACCOUNT_ID` and `R2_BUCKET_NAME` in `wrangler.jsonc`. `bunx wrangler whoami` prints the account ID. The account ID is not a secret.
 
 ```jsonc
 {
   "vars": {
-    "MEDIA_BASE_URL": "https://feedback.example.com"
+    "MEDIA_BASE_URL": "https://feedback.example.com",
+    "R2_ACCOUNT_ID": "<your-account-id>",
+    "R2_BUCKET_NAME": "feedback-duck-screenshots"
   },
   "routes": [
     { "pattern": "feedback.example.com", "custom_domain": true }
@@ -156,15 +158,32 @@ Ask the user for the domain. Add the route and set `MEDIA_BASE_URL` (origin only
 
 Keep `workers_dev` and `preview_urls` false.
 
-### A6. Create the R2 bucket
+### A6. Create the R2 bucket and the R2 token
 
-The Deploy to Cloudflare button creates the bucket. For a manual clone, create it and add the 180-day expiry rule for `shots/` and `voice/` (or the whole bucket). Check the flags with `bunx wrangler r2 bucket lifecycle add --help` first.
+The Deploy to Cloudflare button creates the bucket. For a manual clone, create it and add the 90-day expiry rules for `shots/`, `voice/`, and `video/` (or the whole bucket). Check the flags with `bunx wrangler r2 bucket lifecycle add --help` first.
 
 ```bash
 bunx wrangler r2 bucket create feedback-duck-screenshots
-bunx wrangler r2 bucket lifecycle add feedback-duck-screenshots expire-shots shots/ --expire-days 180
-bunx wrangler r2 bucket lifecycle add feedback-duck-screenshots expire-voice voice/ --expire-days 180
+bunx wrangler r2 bucket lifecycle add feedback-duck-screenshots expire-shots shots/ --expire-days 90
+bunx wrangler r2 bucket lifecycle add feedback-duck-screenshots expire-voice voice/ --expire-days 90
+bunx wrangler r2 bucket lifecycle add feedback-duck-screenshots expire-video video/ --expire-days 90
 ```
+
+STOP and ask the user to create the R2 API token. The Worker signs media upload URLs with it.
+
+1. Open R2, then Manage API Tokens, in the Cloudflare dashboard.
+2. Choose Create Account API token with the Object Read & Write permission.
+3. Limit the token to your media bucket only.
+4. Copy the access key ID and the secret access key. Cloudflare shows the secret once.
+
+Then the user runs these two commands in their own terminal and types each value at the prompt. Never ask for the values in the chat.
+
+```bash
+bunx wrangler secret put R2_ACCESS_KEY_ID
+bunx wrangler secret put R2_SECRET_ACCESS_KEY
+```
+
+Wait for "done". Without the token, POST /v2/uploads returns 503 uploads_not_configured and SDK 3.2.0 cannot send media. Apps that pin hosts must also allow <account-id>.r2.cloudflarestorage.com, the signed upload host.
 
 ### A7. Set secrets, verify, and deploy
 
@@ -222,7 +241,7 @@ targets:
 Call `FeedbackDuck.configure` once at launch, for example in the `App` initializer. Add `.feedbackDuck()` to the root view. The modifier installs the floating bubble, the shake trigger, and the presenter.
 
 ```swift
-// SwiftPM: https://github.com/FeedbackDuck/sdk (v3.1.0)
+// SwiftPM: https://github.com/FeedbackDuck/sdk (v3.2.0)
 import FeedbackDuck
 
 let config = FeedbackDuckConfig(
@@ -235,7 +254,8 @@ let config = FeedbackDuckConfig(
     email: .off,
     screenshot: .off,
     markup: false,
-    voice: .off
+    voice: .off,
+    video: .off
   ),
   types: [
     FeedbackDuckTypeOption(kind: .bug, label: "Problem", icon: "exclamationmark.triangle"),
@@ -249,7 +269,7 @@ FeedbackDuck.configure(config)
 ContentView().feedbackDuck()
 ```
 
-Optional: add a "Send feedback" row in Settings that calls `FeedbackDuck.present()`. If you set `fields.voice` to `.optional` on a private repo, add `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` to `Info.plist`.
+Optional: add a "Send feedback" row in Settings that calls `FeedbackDuck.present()`. If you set `fields.voice` to `.optional` on a private repo, add `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` to `Info.plist`. Screen video (`fields.video: .optional`) needs no Info.plist key. iOS shows its own consent alert on the first recording.
 
 ## Part C: Android SDK
 
@@ -261,7 +281,7 @@ Use the latest tag from the Rules section:
 
 ```bash
 git submodule add https://github.com/FeedbackDuck/sdk feedback-duck-sdk
-git -C feedback-duck-sdk checkout v3.1.0
+git -C feedback-duck-sdk checkout v3.2.0
 ```
 
 CI checkouts must fetch submodules (for GitHub Actions: `submodules: recursive` in `actions/checkout`).
@@ -274,7 +294,7 @@ includeBuild("feedback-duck-sdk/android")
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.eslamx.feedbackduck:sdk:3.1.0")
+    implementation("com.eslamx.feedbackduck:sdk:3.2.0")
 }
 ```
 
@@ -284,7 +304,7 @@ Call `FeedbackDuck.configure` in `Application.onCreate`. If the app has no `Appl
 
 ```kotlin
 // settings.gradle.kts: includeBuild("feedback-duck-sdk/android")
-// dependency: implementation("com.eslamx.feedbackduck:sdk:3.1.0")
+// dependency: implementation("com.eslamx.feedbackduck:sdk:3.2.0")
 val config = FeedbackDuckConfig(
   appId = "my-app-android",
   appName = "My App",
@@ -296,6 +316,7 @@ val config = FeedbackDuckConfig(
     screenshot = FeedbackDuckFieldMode.Off,
     markup = false,
     voice = FeedbackDuckVoiceMode.Off,
+    video = FeedbackDuckVideoMode.Off,
   ),
   types = listOf(
     FeedbackDuckTypeOption(FeedbackDuckTypeKind.Bug, label = "Problem", icon = Icons.Default.Warning),
@@ -315,7 +336,7 @@ FeedbackDuckHost { AppContent() }
 
 Call `enableEdgeToEdge()` in the host Activity `onCreate` before `setContent`. The floating bubble needs it to track the keyboard.
 
-Optional: add a "Send feedback" row in Settings that calls `FeedbackDuck.present(context)`. If you set `fields.voice` to `FeedbackDuckVoiceMode.Optional` on a private repo, declare `android.permission.RECORD_AUDIO` in `AndroidManifest.xml`.
+Optional: add a "Send feedback" row in Settings that calls `FeedbackDuck.present(context)`. If you set `fields.voice` to `FeedbackDuckVoiceMode.Optional` on a private repo, declare `android.permission.RECORD_AUDIO` in `AndroidManifest.xml`. Screen video (`FeedbackDuckVideoMode.Optional`) needs no permission and no MediaProjection.
 
 ## Part D: Flutter wrapper
 
@@ -332,7 +353,7 @@ dependencies:
     git:
       url: https://github.com/FeedbackDuck/sdk
       path: flutter
-      ref: v3.1.0
+      ref: v3.2.0
 ```
 
 Set the iOS deployment target to `17.0` in `ios/Runner.xcodeproj`. Set `minSdk = 26` in `android/app/build.gradle.kts`.
@@ -364,7 +385,7 @@ Requirements: Expo SDK 58 or later, React Native 0.88 or later, Node 22.13 or la
 ### E1. Install the tarball and the config plugin
 
 ```bash
-npx expo install https://github.com/FeedbackDuck/sdk/releases/download/v3.1.0/feedback-duck-react-native-3.1.0.tgz
+npx expo install https://github.com/FeedbackDuck/sdk/releases/download/v3.2.0/feedback-duck-react-native-3.2.0.tgz
 ```
 
 Add the config plugin to `app.json`:
@@ -401,15 +422,15 @@ Read live state with `useFeedbackDuckState()`. Set `"voice": true` in the plugin
 
 ### SDK options
 
-The config uses grouped options: `fields`, `types`, `sounds`, `strings`, and `publicRepo`. There are no flat flags. Read every string key in https://github.com/FeedbackDuck/sdk/blob/v3.1.0/docs/API.md.
+The config uses grouped options: `fields`, `types`, `sounds`, `strings`, and `publicRepo`. There are no flat flags. `fields.voice` and `fields.video` stay `off` unless the user asks for them. Read every string key in https://github.com/FeedbackDuck/sdk/blob/v3.2.0/docs/API.md.
 
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `appId` | String | `required` | Allowlist key in apps.json. Matches ^[a-z0-9-]+$ up to 64 characters. |
 | `appName` | String | `required` | Host app label displayed in form copy and retry messages. |
 | `endpoint` | URL / String | `required` | Base Worker URL (for example https://feedback.example.com). SDK posts to /v2/feedback. Must use https with a host, no user info, and no whitespace. |
-| `publicRepo` | FeedbackDuckPublicRepo? | `nil` | An owner/name slug for a public repository. Hides email, screenshot, and voice, shows the public warning, and offers the GitHub link. |
-| `fields` | FeedbackDuckFields | `.default` | Sets title, email, and screenshot to off, optional, or required. Sets markup (bool) and voice (off default, or optional). |
+| `publicRepo` | FeedbackDuckPublicRepo? | `nil` | An owner/name slug for a public repository. Hides email, screenshot, voice, and video, shows the public warning, and offers the GitHub link. |
+| `fields` | FeedbackDuckFields | `.default` | Sets title, email, and screenshot to off, optional, or required. Sets markup (bool), voice, and video (off default, or optional). |
 | `types` | [FeedbackDuckTypeOption] / List | `Bug, Idea, Other` | Ordered picker list. Set kind, label, and icon. Wire values stay bug, idea, and other. |
 | `sounds` | FeedbackDuckSounds | `on, bundled` | Sets enabled, open, and sent. Quack A plays on a bubble tap or a shake only. Quack B plays after a send. The silent switch and ringer mode apply. |
 | `strings` | Map | `empty` | Override map for any dotted key. Lookup: app map, app resource, then SDK default. |
@@ -459,14 +480,16 @@ Tell the user to do these steps. You cannot do them.
 
 - When `fields.screenshot` is not `off` (the default is `optional`), add **Photos** (optional, user-initiated) to the App Store privacy form and to the Google Play Data safety form.
 - When `fields.voice` is `optional` (the default is `off`) on a private repo, add Apple **Audio Data** and Google Play **Voice or sound recordings** (optional, user-initiated, app functionality, not linked, no tracking). On-device transcription alone adds no store privacy label.
-- State on the app privacy page that Feedback Duck stores attached screenshots and voice notes in Cloudflare R2 for 180 days (private repos only, when the user turns on the attach toggle).
+- When `fields.video` is `optional` (the default is `off`) on a private repo, add Apple **Photos or Videos** and Google Play **Videos** (optional, user-initiated, app functionality, not linked, no tracking).
+- State on the app privacy page that Feedback Duck stores attached screenshots, voice notes, and screen videos in Cloudflare R2 for 90 days (private repos only, when the user chooses to attach them).
 
 ## Fallback links
 
 - Docs: https://feedbackduck.eslamx.com/docs/ (Markdown: https://feedbackduck.eslamx.com/docs.md)
 - Index for agents: https://feedbackduck.eslamx.com/llms.txt
 - Full text for agents: https://feedbackduck.eslamx.com/llms-full.txt
-- Contract schema: https://feedbackduck.eslamx.com/contract/feedback.v2.schema.json
+- Contract schemas: https://feedbackduck.eslamx.com/contract/feedback.v2.schema.json and https://feedbackduck.eslamx.com/contract/uploads.v2.schema.json
+- Changelog: https://feedbackduck.eslamx.com/changelog.md
 
 ## Report
 
