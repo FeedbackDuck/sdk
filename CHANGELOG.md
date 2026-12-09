@@ -2,6 +2,13 @@
 
 All notable changes to the Feedback Duck SDK.
 
+## 3.2.1 - 2026-12-09
+
+### Fixed
+
+- iOS: the app no longer crashes when the user allows the screen recording alert. The ReplayKit sample handler, the start and stop completions, and the `isAvailable` and `isRecording` KVO handlers are now nonisolated `@Sendable` closures. Before, Swift 6 gave them main-actor isolation, and the first video buffer on ReplayKit's background queue failed the runtime isolation check (`EXC_BREAKPOINT` in `dispatch_assert_queue`). FeedbackDuck/sdk#14.
+- Android is not affected. The Flutter and React Native wrappers include the fixed iOS sources.
+
 ## 3.2.0 - 2026-12-08
 
 Media now goes straight to R2 with presigned URLs. The Worker reads no media bytes. This is a clean break: the SDK no longer sends `multipart/form-data`, and it needs **Worker v4.0.0 or later**.

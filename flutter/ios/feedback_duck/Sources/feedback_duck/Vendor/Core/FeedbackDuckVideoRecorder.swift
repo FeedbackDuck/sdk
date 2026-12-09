@@ -48,20 +48,17 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
         recorder.isCameraEnabled = false
         // KVO instead of the delegate: a host app may keep the ReplayKit delegate.
         // https://developer.apple.com/documentation/replaykit/rpscreenrecorder/isavailable
-        availabilityObservation = recorder.observe(\.isAvailable, options: [.initial, .new]) { [weak self] _, change in
-            guard let available = change.newValue else { return }
-            Task { @MainActor in
-                self?.onAvailabilityChange?(available)
-            }
-        }
-        recordingObservation = recorder.observe(\.isRecording, options: [.new]) { [weak self] _, change in
-            guard change.newValue == false else { return }
-            Task { @MainActor in
-                guard let self, self.isCapturing, !self.didRequestStop else { return }
-                self.didRequestStop = true
-                self.onAutoStop?(.system)
-            }
-        }
+        // ReplayKit may post KVO changes off the main thread. See the callbacks section.
+        availabilityObservation = recorder.observe(
+            \.isAvailable,
+            options: [.initial, .new],
+            changeHandler: Self.makeKVOHandler(Self.makeAvailabilityHandler(owner: self))
+        )
+        recordingObservation = recorder.observe(
+            \.isRecording,
+            options: [.new],
+            changeHandler: Self.makeKVOHandler(Self.makeRecordingHandler(owner: self))
+        )
     }
 
     var isAvailable: Bool {
@@ -80,27 +77,10 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
         installObservers()
 
         let started: FeedbackDuckVideoStartOutcome = await withCheckedContinuation { continuation in
-            recorder.startCapture(handler: { [weak self] sampleBuffer, bufferType, error in
-                guard let self else { return }
-                handle(sampleBuffer: sampleBuffer, type: bufferType, error: error)
-            }, completionHandler: { [weak self] error in
-                let nsError = error as NSError?
-                let declined = nsError?.domain == RPRecordingErrorDomain
-                    && nsError?.code == RPRecordingErrorCode.userDeclined.rawValue
-                let hasError = error != nil
-                Task { @MainActor in
-                    guard let self else { return }
-                    if hasError {
-                        self.isCapturing = false
-                        self.removeObservers()
-                        self.endOrientationNotifications()
-                        continuation.resume(returning: declined ? .declined : .failed)
-                    } else {
-                        self.isCapturing = true
-                        continuation.resume(returning: .started)
-                    }
-                }
-            })
+            recorder.startCapture(
+                handler: Self.makeSampleHandler(owner: self),
+                completionHandler: Self.makeStartCompletion(owner: self, continuation: continuation)
+            )
         }
         if started != .started {
             await writer.reset()
@@ -139,6 +119,94 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
         }
     }
 
+    // MARK: - ReplayKit callbacks
+
+    // ReplayKit calls these closures on its own background queues. In Swift 6 a
+    // non-`@Sendable` closure written in a `@MainActor` method inherits main-actor
+    // isolation, and the runtime traps when another queue calls it (issue #14).
+    // Build every callback in a `nonisolated` factory so it carries no isolation
+    // check. Hop to the main actor only inside `Task { @MainActor in }`.
+
+    typealias SampleHandler = @Sendable (CMSampleBuffer, RPSampleBufferType, (any Error)?) -> Void
+
+    nonisolated static func makeSampleHandler(owner: FeedbackDuckReplayKitRecorder) -> SampleHandler {
+        { [weak owner] sampleBuffer, bufferType, error in
+            owner?.handle(sampleBuffer: sampleBuffer, type: bufferType, error: error)
+        }
+    }
+
+    nonisolated static func makeStartCompletion(
+        owner: FeedbackDuckReplayKitRecorder,
+        continuation: CheckedContinuation<FeedbackDuckVideoStartOutcome, Never>
+    ) -> @Sendable ((any Error)?) -> Void {
+        { [weak owner] error in
+            let outcome = startOutcome(for: error)
+            Task { @MainActor in
+                guard let owner else {
+                    continuation.resume(returning: outcome == .started ? .failed : outcome)
+                    return
+                }
+                owner.applyStartOutcome(outcome)
+                continuation.resume(returning: outcome)
+            }
+        }
+    }
+
+    nonisolated static func startOutcome(for error: (any Error)?) -> FeedbackDuckVideoStartOutcome {
+        guard let nsError = error as NSError? else { return .started }
+        let declined = nsError.domain == RPRecordingErrorDomain
+            && nsError.code == RPRecordingErrorCode.userDeclined.rawValue
+        return declined ? .declined : .failed
+    }
+
+    nonisolated static func makeAvailabilityHandler(owner: FeedbackDuckReplayKitRecorder) -> @Sendable (Bool) -> Void {
+        { [weak owner] available in
+            Task { @MainActor in
+                owner?.onAvailabilityChange?(available)
+            }
+        }
+    }
+
+    nonisolated static func makeRecordingHandler(owner: FeedbackDuckReplayKitRecorder) -> @Sendable (Bool) -> Void {
+        { [weak owner] isRecording in
+            guard !isRecording else { return }
+            Task { @MainActor in
+                owner?.handleSystemStop()
+            }
+        }
+    }
+
+    nonisolated static func makeKVOHandler(
+        _ body: @escaping @Sendable (Bool) -> Void
+    ) -> @Sendable (RPScreenRecorder, NSKeyValueObservedChange<Bool>) -> Void {
+        { _, change in
+            guard let value = change.newValue else { return }
+            body(value)
+        }
+    }
+
+    nonisolated static func makeStopCompletion(
+        continuation: CheckedContinuation<Void, Never>
+    ) -> @Sendable ((any Error)?) -> Void {
+        { _ in continuation.resume() }
+    }
+
+    private func applyStartOutcome(_ outcome: FeedbackDuckVideoStartOutcome) {
+        if outcome == .started {
+            isCapturing = true
+        } else {
+            isCapturing = false
+            removeObservers()
+            endOrientationNotifications()
+        }
+    }
+
+    private func handleSystemStop() {
+        guard isCapturing, !didRequestStop else { return }
+        didRequestStop = true
+        onAutoStop?(.system)
+    }
+
     // MARK: - Capture
 
     /// Called on ReplayKit's background queue. It only touches thread-safe state.
@@ -170,9 +238,7 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
 
     private static func stopCapture(on recorder: RPScreenRecorder) async {
         await withCheckedContinuation { continuation in
-            recorder.stopCapture { _ in
-                continuation.resume()
-            }
+            recorder.stopCapture(handler: makeStopCompletion(continuation: continuation))
         }
     }
 
