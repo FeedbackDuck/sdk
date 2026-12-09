@@ -19,7 +19,7 @@ def safeExtGet(String prop, Object fallback) {
 }
 
 group = 'com.eslamx.feedbackduck'
-version = '3.2.1'
+version = '3.2.2'
 
 android {
   namespace "com.eslamx.feedbackduck"
@@ -31,7 +31,7 @@ android {
   defaultConfig {
     minSdk Math.max(resolvedMinSdk, 26)
     versionCode 1
-    versionName "3.2.1"
+    versionName "3.2.2"
     consumerProguardFiles "consumer-rules.pro"
   }
 

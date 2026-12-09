@@ -2,6 +2,12 @@
 
 All notable changes to `@feedback-duck/react-native`.
 
+## 3.2.2 - 2026-12-09
+
+### Fixed
+
+- Android: the app no longer crashes when a screen recording starts (`fields.video = optional`). The vendored Android SDK 3.2.2 registers the stop pill ViewTree owners on the popup window root. FeedbackDuck/sdk#19.
+
 ## 3.2.1 - 2026-12-09
 
 ### Fixed

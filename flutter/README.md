@@ -18,7 +18,7 @@ dependencies:
     git:
       url: https://github.com/FeedbackDuck/sdk
       path: flutter
-      ref: v3.2.1
+      ref: v3.2.2
 ```
 
 Run `flutter pub get`.

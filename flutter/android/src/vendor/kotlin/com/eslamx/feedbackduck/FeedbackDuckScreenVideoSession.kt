@@ -15,6 +15,7 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.PixelCopy
 import android.view.SurfaceView
+import android.view.View
 import android.view.Window
 import android.widget.PopupWindow
 import androidx.compose.foundation.Canvas
@@ -53,7 +54,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toDrawable
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.findViewTreeSavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import java.io.File
 import java.util.UUID
@@ -598,6 +601,7 @@ internal class ScreenVideoPillWindow(
     private val onStop: () -> Unit,
 ) {
     private var popup: PopupWindow? = null
+    private var popupRoot: View? = null
     private var owners: OverlayActivityOwners? = null
 
     fun show() {
@@ -639,6 +643,12 @@ internal class ScreenVideoPillWindow(
             0,
             margin,
         )
+        // Compose resolves the window recomposer from the popup root, not from the ComposeView.
+        // The root must carry the owners before the first traversal attaches the content.
+        val root = view.rootView
+        root.setViewTreeLifecycleOwner(owner)
+        root.setViewTreeSavedStateRegistryOwner(owner)
+        popupRoot = root
         popup = window
     }
 
@@ -647,9 +657,24 @@ internal class ScreenVideoPillWindow(
             runCatching { it.dismiss() }
         }
         popup = null
-        owners?.moveToState(Lifecycle.State.DESTROYED)
+        val root = popupRoot
+        val currentOwners = owners
+        if (root != null && currentOwners != null) {
+            if (root.findViewTreeLifecycleOwner() === currentOwners) {
+                root.setViewTreeLifecycleOwner(null)
+            }
+            if (root.findViewTreeSavedStateRegistryOwner() === currentOwners) {
+                root.setViewTreeSavedStateRegistryOwner(null)
+            }
+        }
+        popupRoot = null
+        currentOwners?.moveToState(Lifecycle.State.DESTROYED)
         owners = null
     }
+
+    internal fun composeViewForTesting(): ComposeView? = popup?.contentView as? ComposeView
+
+    internal fun ownersForTesting(): OverlayActivityOwners? = owners
 }
 
 @Composable

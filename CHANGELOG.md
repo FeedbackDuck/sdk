@@ -2,6 +2,13 @@
 
 All notable changes to the Feedback Duck SDK.
 
+## 3.2.2 - 2026-12-09
+
+### Fixed
+
+- Android: the app no longer crashes when a screen recording starts (`fields.video = optional`). The stop pill window now puts the `ViewTreeLifecycleOwner` and the `ViewTreeSavedStateRegistryOwner` on the popup root view. Compose reads the owners from that root when it builds the window recomposer. Before, the owners sat only on the pill `ComposeView`, and the first frame traversal threw `IllegalStateException`. Dismiss removes the owners that show installed. FeedbackDuck/sdk#19.
+- The Flutter and React Native wrappers include the fixed Android sources.
+
 ## 3.2.1 - 2026-12-09
 
 ### Fixed
