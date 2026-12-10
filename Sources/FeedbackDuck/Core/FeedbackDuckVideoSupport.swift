@@ -73,12 +73,20 @@ enum FeedbackDuckVideoRules {
     static let maximumFramesPerSecond = 30
     static let consecutiveCaptureErrorLimit = 3
     static let trimWindowMs = 20000
+    static let audioSampleRate: Double = 44100
+    static let audioChannels = 1
+    static let audioBitrate = 64000
 
     /// The entry points show only for a private repo, when the host opts in, and when
     /// ReplayKit says it can record.
     static func canRecord(fields: FeedbackDuckFields, isPublicRepo: Bool, isAvailable: Bool) -> Bool {
         guard !isPublicRepo, fields.video == .optional else { return false }
         return isAvailable
+    }
+
+    /// True when the host opted into microphone narration inside screen video on a private repo.
+    static func wantsMicAudio(fields: FeedbackDuckFields, isPublicRepo: Bool) -> Bool {
+        !isPublicRepo && fields.video == .optional && fields.videoAudio
     }
 
     /// Rounds down to whole seconds for the running timer.

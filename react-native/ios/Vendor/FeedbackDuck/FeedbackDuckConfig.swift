@@ -46,6 +46,9 @@ public struct FeedbackDuckFields: Sendable, Equatable {
     public var voice: FeedbackDuckVoiceMode
     /// Screen video recording. Private repos only. Default `.off`.
     public var video: FeedbackDuckVideoMode
+    /// Opt-in microphone narration inside screen video. Private repos only. Default `false`.
+    /// Host apps that enable this must add `NSMicrophoneUsageDescription` to `Info.plist`.
+    public var videoAudio: Bool
 
     public init(
         title: FeedbackDuckFieldMode = .optional,
@@ -53,7 +56,8 @@ public struct FeedbackDuckFields: Sendable, Equatable {
         screenshot: FeedbackDuckFieldMode = .optional,
         markup: Bool = true,
         voice: FeedbackDuckVoiceMode = .off,
-        video: FeedbackDuckVideoMode = .off
+        video: FeedbackDuckVideoMode = .off,
+        videoAudio: Bool = false
     ) {
         self.title = title
         self.email = email
@@ -61,6 +65,7 @@ public struct FeedbackDuckFields: Sendable, Equatable {
         self.markup = markup
         self.voice = voice
         self.video = video
+        self.videoAudio = videoAudio
     }
 
     public static let `default` = FeedbackDuckFields()
@@ -324,6 +329,7 @@ extension FeedbackDuckConfig {
             result.markup = false
             result.voice = .off
             result.video = .off
+            result.videoAudio = false
         }
         return result
     }

@@ -149,8 +149,28 @@ void main() {
       const FeedbackDuckFields b = FeedbackDuckFields();
 
       expect(a.video, FeedbackDuckVideoMode.off);
+      expect(a.videoAudio, isFalse);
       expect(a, b);
       expect(a.hashCode, b.hashCode);
+    });
+
+    test('videoAudio participates in == and hashCode', () {
+      const FeedbackDuckFields muted = FeedbackDuckFields(
+        video: FeedbackDuckVideoMode.optional,
+      );
+      const FeedbackDuckFields withAudio = FeedbackDuckFields(
+        video: FeedbackDuckVideoMode.optional,
+        videoAudio: true,
+      );
+      const FeedbackDuckFields withAudioTwin = FeedbackDuckFields(
+        video: FeedbackDuckVideoMode.optional,
+        videoAudio: true,
+      );
+
+      expect(muted, isNot(withAudio));
+      expect(withAudio, withAudioTwin);
+      expect(withAudio.hashCode, withAudioTwin.hashCode);
+      expect(<FeedbackDuckFields>{muted, withAudio}.length, 2);
     });
 
     test('video participates in == and hashCode', () {
@@ -216,6 +236,7 @@ void main() {
       expect(wire.fields.markup, isTrue);
       expect(wire.fields.voice, WireVoiceMode.off);
       expect(wire.fields.video, WireVideoMode.off);
+      expect(wire.fields.videoAudio, isFalse);
 
       expect(wire.types.map((t) => t.kind), <WireTypeKind>[
         WireTypeKind.bug,
@@ -264,6 +285,7 @@ void main() {
               markup: false,
               voice: FeedbackDuckVoiceMode.optional,
               video: FeedbackDuckVideoMode.optional,
+              videoAudio: true,
             ),
             types: <FeedbackDuckTypeOption>[
               FeedbackDuckTypeOption(
@@ -316,6 +338,8 @@ void main() {
         expect(wire.fields.markup, isFalse);
         expect(wire.fields.voice, WireVoiceMode.optional);
         expect(wire.fields.video, WireVideoMode.optional);
+        // Public repos force videoAudio off on the wire.
+        expect(wire.fields.videoAudio, isFalse);
 
         expect(wire.types.length, 2);
         expect(wire.types[0].kind, WireTypeKind.bug);
@@ -341,6 +365,24 @@ void main() {
         expect(wire.theme.bodyFontFamily, 'Roboto');
       },
     );
+
+    test('preserves videoAudio true for private repos', () async {
+      await FeedbackDuck.configure(
+        const FeedbackDuckConfig(
+          appId: 'private-app',
+          appName: 'Private App',
+          endpoint: 'https://feedback.example.com',
+          fields: FeedbackDuckFields(
+            video: FeedbackDuckVideoMode.optional,
+            videoAudio: true,
+          ),
+        ),
+      );
+
+      final WireConfig wire = fakeHostApi.lastConfig!;
+      expect(wire.fields.video, WireVideoMode.optional);
+      expect(wire.fields.videoAudio, isTrue);
+    });
   });
 
   group('Runtime actions and state updates', () {

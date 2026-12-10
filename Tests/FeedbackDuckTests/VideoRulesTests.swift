@@ -21,6 +21,24 @@ struct VideoRulesTests {
         #expect(
             !FeedbackDuckVideoRules.canRecord(fields: available, isPublicRepo: false, isAvailable: false)
         )
+
+        let withAudio = FeedbackDuckFields(video: .optional, videoAudio: true)
+        #expect(!FeedbackDuckVideoRules.wantsMicAudio(fields: available, isPublicRepo: false))
+        #expect(FeedbackDuckVideoRules.wantsMicAudio(fields: withAudio, isPublicRepo: false))
+        #expect(!FeedbackDuckVideoRules.wantsMicAudio(fields: withAudio, isPublicRepo: true))
+        #expect(
+            !FeedbackDuckVideoRules.wantsMicAudio(fields: FeedbackDuckFields(videoAudio: true), isPublicRepo: false)
+        )
+
+        let publicConfig = FeedbackDuckConfig(
+            appId: "demo-ios",
+            appName: "Demo",
+            endpoint: TestSupport.endpoint,
+            publicRepo: FeedbackDuckPublicRepo(slug: "owner/repo"),
+            fields: withAudio
+        )
+        #expect(publicConfig.effectiveFields.video == .off)
+        #expect(!publicConfig.effectiveFields.videoAudio)
     }
 
     @Test("Long-press cancels at 6 points of movement and suppresses drag after firing")

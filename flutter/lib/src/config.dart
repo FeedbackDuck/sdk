@@ -58,6 +58,7 @@ final class FeedbackDuckFields {
     this.markup = true,
     this.voice = FeedbackDuckVoiceMode.off,
     this.video = FeedbackDuckVideoMode.off,
+    this.videoAudio = false,
   });
 
   /// Title field mode.
@@ -78,6 +79,12 @@ final class FeedbackDuckFields {
   /// Screen video recording mode. Private repos only.
   final FeedbackDuckVideoMode video;
 
+  /// Opt-in microphone audio inside screen video. Private repos only.
+  ///
+  /// Requires host microphone permission entries (`NSMicrophoneUsageDescription`
+  /// on iOS and `RECORD_AUDIO` on Android). Defaults to `false`.
+  final bool videoAudio;
+
   @override
   bool operator ==(Object other) {
     return identical(this, other) ||
@@ -87,12 +94,13 @@ final class FeedbackDuckFields {
             other.screenshot == screenshot &&
             other.markup == markup &&
             other.voice == voice &&
-            other.video == video);
+            other.video == video &&
+            other.videoAudio == videoAudio);
   }
 
   @override
   int get hashCode =>
-      Object.hash(title, email, screenshot, markup, voice, video);
+      Object.hash(title, email, screenshot, markup, voice, video, videoAudio);
 }
 
 /// The wire feedback kinds. The server still receives `bug`, `idea`, or `other`.
@@ -431,8 +439,8 @@ final class FeedbackDuckConfig {
   /// Base Worker URL (`https://<domain>`). The SDK posts to `<endpoint>/v2/feedback`.
   final String endpoint;
 
-  /// Public GitHub repository target. Forces email, screenshot, voice, and
-  /// video off.
+  /// Public GitHub repository target. Forces email, screenshot, voice, video,
+  /// and videoAudio off.
   final FeedbackDuckPublicRepo? publicRepo;
 
   /// Default behavior for the floating bubble toggle.

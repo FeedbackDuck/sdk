@@ -29,11 +29,23 @@ final class UIKitVideoHaptics: FeedbackDuckVideoHaptics {
 protocol FeedbackDuckVideoSessionControlling: AnyObject {
     var isAvailable: Bool { get }
     var isRecording: Bool { get }
+    var isRecordingAudio: Bool { get }
+    var didFallbackToMutedAudio: Bool { get }
     var elapsedSeconds: Int { get }
 
     func start(source: FeedbackDuckVideoSource) async
     func trim(_ clip: VideoClip) async -> FeedbackDuckVideoOutcome
     func cancel()
+}
+
+extension FeedbackDuckVideoSessionControlling {
+    var isRecordingAudio: Bool {
+        false
+    }
+
+    var didFallbackToMutedAudio: Bool {
+        false
+    }
 }
 
 /// Used when the form model has no runtime (unit tests and previews).
@@ -57,8 +69,12 @@ final class FeedbackDuckDisabledVideoSession: FeedbackDuckVideoSessionControllin
 @MainActor
 @Observable
 final class FeedbackDuckVideoSession: FeedbackDuckVideoSessionControlling {
+    private static var didLogMissingMicUsageKey = false
+
     private(set) var isAvailable: Bool
     private(set) var isRecording = false
+    private(set) var isRecordingAudio = false
+    private(set) var didFallbackToMutedAudio = false
     private(set) var elapsedSeconds = 0
 
     private let recorder: any FeedbackDuckVideoRecording
@@ -66,13 +82,16 @@ final class FeedbackDuckVideoSession: FeedbackDuckVideoSessionControlling {
     private let haptics: any FeedbackDuckVideoHaptics
     private let strings: FeedbackDuckStrings
     private let timer: any VideoRecordingTimerControlling
+    private let audioSession: any FeedbackDuckAudioSessionControlling
     private let allowsRecording: @MainActor () -> Bool
+    private let allowsMicAudio: @MainActor () -> Bool
     private let now: @MainActor () -> ContinuousClock.Instant
     var onOutcome: @MainActor (FeedbackDuckVideoOutcome) -> Void
     private var startedAt: ContinuousClock.Instant?
     private var stopPillWindow: FeedbackDuckRecordingWindow?
     private var isStarting = false
     private var isStopping = false
+    private var requestedAudioForCurrentRun = false
 
     /// True while starting, capturing, or finalizing a clip.
     var isBusy: Bool {
@@ -85,7 +104,9 @@ final class FeedbackDuckVideoSession: FeedbackDuckVideoSessionControlling {
         haptics: any FeedbackDuckVideoHaptics = UIKitVideoHaptics(),
         strings: FeedbackDuckStrings,
         timer: any VideoRecordingTimerControlling = RunLoopVideoRecordingTimer(),
+        audioSession: any FeedbackDuckAudioSessionControlling = AVAudioSessionController(),
         allowsRecording: @escaping @MainActor () -> Bool,
+        allowsMicAudio: @escaping @MainActor () -> Bool = { false },
         now: @escaping @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now },
         onOutcome: @escaping @MainActor (FeedbackDuckVideoOutcome) -> Void
     ) {
@@ -94,7 +115,9 @@ final class FeedbackDuckVideoSession: FeedbackDuckVideoSessionControlling {
         self.haptics = haptics
         self.strings = strings
         self.timer = timer
+        self.audioSession = audioSession
         self.allowsRecording = allowsRecording
+        self.allowsMicAudio = allowsMicAudio
         self.now = now
         self.onOutcome = onOutcome
         isAvailable = recorder.isAvailable
@@ -120,16 +143,21 @@ final class FeedbackDuckVideoSession: FeedbackDuckVideoSessionControlling {
         isStarting = true
         defer { isStarting = false }
         isStopping = false
+        isRecordingAudio = false
+        didFallbackToMutedAudio = false
+        requestedAudioForCurrentRun = false
         // A crash or a kill can leave a half-written clip in the cache.
         FeedbackDuckVideoFiles.removeAbandonedTemporaryClips()
         if source == .form {
             // Let the full-screen form finish its dismissal so it never appears in the clip.
             try? await Task.sleep(for: .milliseconds(450))
         }
-        let outcome = await recorder.start()
+        let includeAudio = await resolveMicAudioPermission()
+        requestedAudioForCurrentRun = includeAudio
+        let outcome = await recorder.start(includeAudio: includeAudio)
         switch outcome {
         case .started:
-            beginRunning()
+            beginRunning(includeAudio: includeAudio)
         case .declined:
             present(.declined)
         case .unavailable:
@@ -149,6 +177,7 @@ final class FeedbackDuckVideoSession: FeedbackDuckVideoSessionControlling {
         timer.stop()
         elapsedSeconds = 0
         isRecording = false
+        isRecordingAudio = false
         FeedbackDuck.state.isRecordingVideo = false
         FeedbackDuck.syncOverlayState()
         hideStopPill()
@@ -156,6 +185,9 @@ final class FeedbackDuckVideoSession: FeedbackDuckVideoSessionControlling {
         let result = await recorder.stop()
         switch result {
         case let .finished(clip):
+            if requestedAudioForCurrentRun, !clip.hasAudio {
+                didFallbackToMutedAudio = true
+            }
             let outcome = await preparer.prepare(clip)
             present(outcome)
         case .droppedTooShort:
@@ -175,6 +207,7 @@ final class FeedbackDuckVideoSession: FeedbackDuckVideoSessionControlling {
         timer.stop()
         elapsedSeconds = 0
         isRecording = false
+        isRecordingAudio = false
         isStopping = false
         FeedbackDuck.state.isRecordingVideo = false
         FeedbackDuck.syncOverlayState()
@@ -188,8 +221,28 @@ final class FeedbackDuckVideoSession: FeedbackDuckVideoSessionControlling {
         isAvailable && !isRecording && allowsRecording()
     }
 
-    private func beginRunning() {
+    private func resolveMicAudioPermission() async -> Bool {
+        guard allowsMicAudio() else { return false }
+        guard audioSession.hasMicrophoneUsageDescription else {
+            if !Self.didLogMissingMicUsageKey {
+                Self.didLogMissingMicUsageKey = true
+                NSLog(
+                    "FeedbackDuck: fields.videoAudio is enabled, but NSMicrophoneUsageDescription " +
+                        "is missing from Info.plist. Recording muted."
+                )
+            }
+            return false
+        }
+        let granted = await audioSession.requestRecordPermission()
+        if !granted {
+            didFallbackToMutedAudio = true
+        }
+        return granted
+    }
+
+    private func beginRunning(includeAudio: Bool) {
         isRecording = true
+        isRecordingAudio = includeAudio
         startedAt = now()
         elapsedSeconds = 0
         FeedbackDuck.state.isRecordingVideo = true

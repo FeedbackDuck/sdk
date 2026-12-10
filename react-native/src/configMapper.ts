@@ -55,6 +55,7 @@ export interface NativeConfigPayload {
     markup: boolean;
     voice: FeedbackDuckVoiceMode;
     video: FeedbackDuckVideoMode;
+    videoAudio: boolean;
   };
   types?: NativeTypeOptionPayload[];
   sounds: {
@@ -257,6 +258,7 @@ export function mapConfigToNative(
       markup: config.fields?.markup ?? true,
       voice: config.fields?.voice ?? 'off',
       video: config.fields?.video ?? 'off',
+      videoAudio: publicRepoSlug !== undefined ? false : (config.fields?.videoAudio ?? false),
     },
     ...(types !== undefined ? { types } : {}),
     sounds: {

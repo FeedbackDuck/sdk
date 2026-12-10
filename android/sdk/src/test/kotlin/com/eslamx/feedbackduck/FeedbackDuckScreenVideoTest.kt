@@ -30,6 +30,8 @@ class FeedbackDuckScreenVideoTest {
 
     private fun newModel(
         videoMode: FeedbackDuckVideoMode = FeedbackDuckVideoMode.Optional,
+        videoAudio: Boolean = false,
+        hostDeclaresRecordAudio: Boolean = false,
         isPublicRepo: Boolean = false,
         session: FakeScreenVideoSession? = FakeScreenVideoSession(),
         storeOverride: FeedbackDuckDraftStore? = null,
@@ -49,7 +51,7 @@ class FeedbackDuckScreenVideoTest {
                 endpoint = TEST_ENDPOINT,
                 appId = "demo-android",
                 appName = "Demo",
-                fields = FeedbackDuckFields(video = videoMode),
+                fields = FeedbackDuckFields(video = videoMode, videoAudio = videoAudio),
                 publicRepo = if (isPublicRepo) FeedbackDuckPublicRepo("a/b") else null,
             ),
             draftStore = store,
@@ -59,6 +61,7 @@ class FeedbackDuckScreenVideoTest {
             draftMutex = Mutex(),
             inFlightMutex = Mutex(),
             inFlightIds = mutableSetOf(),
+            hostDeclaresRecordAudio = hostDeclaresRecordAudio,
             screenVideoSession = session,
             videoTrimmer = videoTrimmer,
             onScreenRecordingActive = onScreenRecordingActive,
@@ -250,9 +253,37 @@ class FeedbackDuckScreenVideoTest {
         assertNotNull(draftClip)
         assertTrue(draftClip!!.file.isFile)
         assertEquals(40L, draftClip.sizeBytes)
+        assertFalse(draftClip.hasAudio)
 
         model.onVideoDeleted()
         assertFalse(draftClip.file.exists())
+    }
+
+    @Test
+    fun draftRoundTripPreservesVideoHasAudioFlag() = runBlocking {
+        val worker = FakeWorker(reportResponse = { FeedbackHttpResponse(0) })
+        val dir = tempDirectory()
+        val store = FeedbackDuckDraftStore(dir)
+        val (model, _, session) = newModel(
+            videoAudio = true,
+            hostDeclaresRecordAudio = true,
+            storeOverride = store,
+            handler = { request -> worker.execute(request) },
+        )
+        assertTrue(model.beginScreenRecording(micPermissionGranted = true))
+        session!!.finish(
+            file = clipFile(bytes = 40),
+            durationMs = 6_000L,
+            sizeBytes = 40L,
+            reason = ScreenVideoStopReason.User,
+            hasAudio = true,
+        )
+        model.onPreviewTapped().join()
+        model.onSendTapped().join()
+
+        val reopened = FeedbackDuckDraftStore(dir)
+        val loaded = reopened.load() as FeedbackDuckDraftLoad.Found
+        assertTrue(loaded.draft.report.videoClip!!.hasAudio)
     }
 
     @Test
@@ -331,12 +362,91 @@ class FeedbackDuckScreenVideoTest {
         assertEquals(FeedbackProblem.EMPTY_MESSAGE, report.copy(videoClip = null).validationProblem())
     }
 
+    @Test
+    fun videoAudioDefaultsOffAndPublicReposForceItOff() {
+        val (defaultModel, _, defaultSession) = newModel(hostDeclaresRecordAudio = true)
+        assertFalse(defaultModel.uiState.value.canRecordVideoAudio)
+        assertTrue(defaultModel.beginScreenRecording(micPermissionGranted = true))
+        assertEquals(listOf(false), defaultSession!!.includeAudioRequests)
+
+        val (publicModel, _, publicSession) = newModel(
+            videoAudio = true,
+            hostDeclaresRecordAudio = true,
+            isPublicRepo = true,
+        )
+        assertFalse(publicModel.uiState.value.canRecordVideoAudio)
+        assertFalse(publicModel.beginScreenRecording(micPermissionGranted = true))
+        assertTrue(publicSession!!.includeAudioRequests.isEmpty())
+    }
+
+    @Test
+    fun videoAudioWithoutHostManifestPermissionFallsBackMutedWithoutCrashing() {
+        val (model, _, session) = newModel(videoAudio = true, hostDeclaresRecordAudio = false)
+        assertFalse(model.uiState.value.canRecordVideoAudio)
+        assertTrue(model.beginScreenRecording(micPermissionGranted = true))
+        assertEquals(listOf(false), session!!.includeAudioRequests)
+        session.finish(clipFile(), durationMs = 3_000L, sizeBytes = 48L, reason = ScreenVideoStopReason.User)
+        assertFalse(model.uiState.value.videoClip!!.hasAudio)
+        assertNull(model.uiState.value.videoNotice)
+    }
+
+    @Test
+    fun videoAudioWithPermissionRecordsWithAudioAndMarksPreviewClip() = runBlocking {
+        val (model, _, session) = newModel(videoAudio = true, hostDeclaresRecordAudio = true)
+        assertTrue(model.uiState.value.canRecordVideoAudio)
+        assertTrue(model.beginScreenRecording(micPermissionGranted = true))
+        assertEquals(listOf(true), session!!.includeAudioRequests)
+
+        session.finish(
+            file = clipFile(),
+            durationMs = 4_000L,
+            sizeBytes = 64L,
+            reason = ScreenVideoStopReason.User,
+            hasAudio = true,
+        )
+        val state = model.uiState.value
+        assertTrue(state.videoClip!!.hasAudio)
+        assertNull(state.videoNotice)
+
+        model.onPreviewTapped().join()
+        assertTrue(model.uiState.value.preview!!.videoClip!!.hasAudio)
+    }
+
+    @Test
+    fun videoAudioDeniedOrDroppedShowsMutedFallbackNotice() {
+        val (deniedModel, _, deniedSession) = newModel(videoAudio = true, hostDeclaresRecordAudio = true)
+        assertTrue(
+            deniedModel.beginScreenRecording(
+                micPermissionGranted = false,
+                micPermissionDeniedFallback = true,
+            ),
+        )
+        assertEquals(listOf(false), deniedSession!!.includeAudioRequests)
+        deniedSession.finish(clipFile(), durationMs = 3_000L, sizeBytes = 48L, reason = ScreenVideoStopReason.User)
+        assertEquals(ScreenVideoNotice.MicMutedFallback, deniedModel.uiState.value.videoNotice)
+        assertFalse(deniedModel.uiState.value.videoClip!!.hasAudio)
+
+        val (droppedModel, _, droppedSession) = newModel(videoAudio = true, hostDeclaresRecordAudio = true)
+        assertTrue(droppedModel.beginScreenRecording(micPermissionGranted = true))
+        assertEquals(listOf(true), droppedSession!!.includeAudioRequests)
+        droppedSession.finish(
+            file = clipFile(),
+            durationMs = 3_000L,
+            sizeBytes = 48L,
+            reason = ScreenVideoStopReason.User,
+            hasAudio = false,
+        )
+        assertEquals(ScreenVideoNotice.MicMutedFallback, droppedModel.uiState.value.videoNotice)
+        assertFalse(droppedModel.uiState.value.videoClip!!.hasAudio)
+    }
+
     private class FakeScreenVideoSession : ScreenVideoSession {
         private var listener: ScreenVideoSessionListener? = null
         private var active = false
 
         var startCount = 0
             private set
+        val includeAudioRequests = mutableListOf<Boolean>()
         val stopReasons = mutableListOf<ScreenVideoStopReason>()
         var cancelled = false
             private set
@@ -344,9 +454,10 @@ class FeedbackDuckScreenVideoTest {
         override val isActive: Boolean
             get() = active
 
-        override fun start(listener: ScreenVideoSessionListener): Boolean {
+        override fun start(listener: ScreenVideoSessionListener, includeAudio: Boolean): Boolean {
             this.listener = listener
             startCount += 1
+            includeAudioRequests += includeAudio
             active = true
             listener.onScreenVideoStarted()
             return true
@@ -379,9 +490,10 @@ class FeedbackDuckScreenVideoTest {
             durationMs: Long,
             sizeBytes: Long,
             reason: ScreenVideoStopReason,
+            hasAudio: Boolean = false,
         ) {
             active = false
-            listener?.onScreenVideoStopped(ScreenVideoResult(file, durationMs, sizeBytes), reason)
+            listener?.onScreenVideoStopped(ScreenVideoResult(file, durationMs, sizeBytes, hasAudio), reason)
         }
 
         fun finalizing() {

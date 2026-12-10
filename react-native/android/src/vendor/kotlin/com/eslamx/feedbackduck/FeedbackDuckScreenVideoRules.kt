@@ -44,6 +44,7 @@ internal enum class ScreenVideoNotice {
     TooShort,
     CaptureFailed,
     TooLarge,
+    MicMutedFallback,
 }
 
 /** One finished clip before it becomes a [VideoClip]. */
@@ -51,6 +52,7 @@ internal class ScreenVideoResult(
     val file: File,
     val durationMs: Long,
     val sizeBytes: Long,
+    val hasAudio: Boolean = false,
 )
 
 /** Recorder events. Each one runs on the main thread. */
@@ -78,7 +80,7 @@ internal interface ScreenVideoSession {
     val isActive: Boolean
 
     /** Start one recording. False means a recorder is unavailable or busy. */
-    fun start(listener: ScreenVideoSessionListener): Boolean
+    fun start(listener: ScreenVideoSessionListener, includeAudio: Boolean = false): Boolean
 
     /** Stop and keep the clip so far. */
     fun stop(reason: ScreenVideoStopReason)
@@ -110,6 +112,10 @@ internal object ScreenVideoRules {
     const val ELAPSED_TICK_MS = 200L
     const val MAX_CONSECUTIVE_FRAME_ERRORS = 3
     const val TRIM_WINDOW_MS = 20_000L
+    const val AUDIO_BITRATE_BPS = 64_000
+    const val AUDIO_CHANNEL_COUNT = 1
+    const val MUXER_AUDIO_WAIT_MS = 500L
+    val AUDIO_SAMPLE_RATES = intArrayOf(48_000, 44_100, 16_000)
 
     /** The contract cap. The recorder stops at this value. */
     val AUTO_STOP_MS: Long = FeedbackLimits.MAX_VIDEO_DURATION_MS.toLong()
@@ -270,6 +276,13 @@ internal object ScreenVideoEntryRules {
         isPublicRepo: Boolean,
         isAvailable: Boolean,
     ): Boolean = videoMode == FeedbackDuckVideoMode.Optional && !isPublicRepo && isAvailable
+
+    /** True when opt-in mic audio should be captured alongside screen video. */
+    fun wantsMicAudio(
+        videoMode: FeedbackDuckVideoMode,
+        videoAudio: Boolean,
+        isPublicRepo: Boolean,
+    ): Boolean = videoMode == FeedbackDuckVideoMode.Optional && videoAudio && !isPublicRepo
 
     /** True when a press moved far enough to cancel the long-press timer. */
     fun shouldCancelLongPress(distancePx: Float, thresholdPx: Float): Boolean =

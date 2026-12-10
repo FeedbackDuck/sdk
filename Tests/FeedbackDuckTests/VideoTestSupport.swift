@@ -14,11 +14,13 @@ final class FakeVideoRecorder: FeedbackDuckVideoRecording {
     var startOutcome: FeedbackDuckVideoStartOutcome = .started
     var stopResult: FeedbackDuckVideoStopOutcome = .failed
     private(set) var startCalls = 0
+    private(set) var lastIncludeAudio: Bool?
     private(set) var stopCalls = 0
     private(set) var cancelCalls = 0
 
-    func start() async -> FeedbackDuckVideoStartOutcome {
+    func start(includeAudio: Bool) async -> FeedbackDuckVideoStartOutcome {
         startCalls += 1
+        lastIncludeAudio = includeAudio
         return startOutcome
     }
 
@@ -149,10 +151,10 @@ final class FakeDraftClips: FeedbackDuckDraftClipStoring, @unchecked Sendable {
 
 enum VideoTests {
     /// A real temp file with fake size metadata. The size guard reads `sizeBytes`.
-    static func makeClip(durationMs: Int = 4000, sizeBytes: Int = 512) throws -> VideoClip {
+    static func makeClip(durationMs: Int = 4000, sizeBytes: Int = 512, hasAudio: Bool = false) throws -> VideoClip {
         let url = FeedbackDuckVideoFiles.temporaryClipURL()
         try Data(repeating: 0xAB, count: max(8, min(sizeBytes, 4096))).write(to: url)
-        return VideoClip(fileURL: url, durationMs: durationMs, sizeBytes: sizeBytes)
+        return VideoClip(fileURL: url, durationMs: durationMs, sizeBytes: sizeBytes, hasAudio: hasAudio)
     }
 
     static func report(clip: VideoClip, reportId: String = "video-report") throws -> FeedbackReport {

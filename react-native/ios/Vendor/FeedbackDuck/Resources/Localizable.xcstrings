@@ -1046,6 +1046,39 @@
         }
       }
     },
+    "feedback.video.note_audio" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The video shows everything on the screen and includes your microphone audio. It is kept for 90 days."
+          }
+        }
+      }
+    },
+    "feedback.video.mic_active" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Microphone on"
+          }
+        }
+      }
+    },
+    "feedback.video.mic_muted_notice" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Microphone access is off. Recorded without sound."
+          }
+        }
+      }
+    },
     "feedback.video.trim" : {
       "extractionState" : "manual",
       "localizations" : {

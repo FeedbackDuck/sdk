@@ -192,6 +192,12 @@ final class FeedbackDuckRuntime {
                     isAvailable: true
                 )
             },
+            allowsMicAudio: {
+                FeedbackDuckVideoRules.wantsMicAudio(
+                    fields: config.effectiveFields,
+                    isPublicRepo: config.isPublic
+                )
+            },
             onOutcome: { _ in }
         )
         videoSession.onOutcome = { [weak self] outcome in

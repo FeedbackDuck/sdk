@@ -228,8 +228,23 @@ struct VideoDraftStoreTests {
         let loaded = try #require(await reopened.pendingDraft())
         #expect(loaded.videoClip?.durationMs == 12000)
         #expect(loaded.videoClip?.sizeBytes == 1_200_000)
+        #expect(loaded.videoClip?.hasAudio == false)
         #expect(loaded.videoClip?.fileURL.lastPathComponent == clips.names.first)
         #expect(loaded.videoClip?.fileURL.path.hasPrefix(clips.directory.path) == true)
+    }
+
+    @Test("Schema 4 round trip preserves videoClip hasAudio flag across restarts")
+    func roundTripPreservesHasAudio() async throws {
+        let memory = FeedbackDuckMemoryStore()
+        let clips = FakeDraftClips()
+        let clip = try VideoTests.makeClip(durationMs: 9000, sizeBytes: 500_000, hasAudio: true)
+        let report = try VideoTests.report(clip: clip)
+        let store = FeedbackDuckDraftStore(files: memory, clips: clips)
+
+        try await store.saveDraft(report)
+        let reopened = FeedbackDuckDraftStore(files: memory, clips: clips)
+        let loaded = try #require(await reopened.pendingDraft())
+        #expect(loaded.videoClip?.hasAudio == true)
     }
 
     @Test("A schema 3 draft still loads and upgrades to 4 on the next save")

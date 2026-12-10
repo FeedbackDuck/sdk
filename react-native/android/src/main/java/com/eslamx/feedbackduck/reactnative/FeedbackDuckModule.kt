@@ -70,6 +70,7 @@ private class FieldsRecord : Record {
   @Field var markup: Boolean = true
   @Field var voice: String = "off"
   @Field var video: String = "off"
+  @Field var videoAudio: Boolean = false
 }
 
 private class TypeOptionRecord : Record {
@@ -267,6 +268,7 @@ class FeedbackDuckModule : Module() {
         markup = fieldsRecord.markup,
         voice = parseVoiceMode(fieldsRecord.voice),
         video = parseVideoMode(fieldsRecord.video),
+        videoAudio = fieldsRecord.videoAudio,
       ),
       types = types?.mapNotNull { it.toNativeOption() } ?: FeedbackDuckTypeOption.Defaults,
       sounds = FeedbackDuckSounds(

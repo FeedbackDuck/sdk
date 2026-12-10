@@ -44,6 +44,11 @@ data class FeedbackDuckFields(
     val voice: FeedbackDuckVoiceMode = FeedbackDuckVoiceMode.Off,
     /** Screen video recording. Private repos only. Default [FeedbackDuckVideoMode.Off]. */
     val video: FeedbackDuckVideoMode = FeedbackDuckVideoMode.Off,
+    /**
+     * Opt-in microphone narration inside screen video. Private repos only. Default `false`.
+     * Host apps that enable this must declare `RECORD_AUDIO` in their own manifest.
+     */
+    val videoAudio: Boolean = false,
 )
 
 /** The wire feedback kinds. The server still receives `bug`, `idea`, or `other`. */
@@ -208,6 +213,7 @@ data class FeedbackDuckConfig(
                 markup = false,
                 voice = FeedbackDuckVoiceMode.Off,
                 video = FeedbackDuckVideoMode.Off,
+                videoAudio = false,
             )
         } else {
             fields
