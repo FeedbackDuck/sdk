@@ -2,6 +2,17 @@
 
 All notable changes to `@feedback-duck/react-native`.
 
+## 3.3.0 - 2026-12-10
+
+### Added
+
+- `fields.videoAudio` (`boolean`, default `false`) on `FeedbackDuckFields` and `videoAudio?: boolean` on the Expo config plugin (adds only `NSMicrophoneUsageDescription` on iOS and `RECORD_AUDIO` on Android, without speech recognition). Private repos only; `publicRepo` forces `videoAudio` off. FeedbackDuck/sdk#25.
+- Vendored iOS and Android SDK 3.3.0: opt-in microphone audio inside screen video (zero mic permission when off, safe muted fallback on missing permission or denial, stop pill icon parity with live mic indicator, audio-preserving trim/re-encode, and draft `hasAudio` persistence).
+
+### Fixed
+
+- Vendored iOS SDK 3.3.0: long-pressing the floating duck bubble now starts screen video recording when `fields.video` is `optional`. FeedbackDuck/sdk#23.
+
 ## 3.2.2 - 2026-12-09
 
 ### Fixed
