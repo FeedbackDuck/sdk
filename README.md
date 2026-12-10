@@ -43,7 +43,7 @@ Run `./scripts/sync-skill.sh` before each release to update it.
 
 ### iOS (Swift Package Manager)
 
-Add the package by URL in Xcode. Use the package from version `3.2.2`.
+Add the package by URL in Xcode. Use the package from version `3.3.0`.
 
 ```
 https://github.com/FeedbackDuck/sdk
@@ -51,11 +51,11 @@ https://github.com/FeedbackDuck/sdk
 
 ### Android (Gradle composite build)
 
-Add the SDK as a git submodule and check out tag `v3.2.2`.
+Add the SDK as a git submodule and check out tag `v3.3.0`.
 
 ```bash
 git submodule add https://github.com/FeedbackDuck/sdk feedback-duck-sdk
-git -C feedback-duck-sdk checkout v3.2.2
+git -C feedback-duck-sdk checkout v3.3.0
 ```
 
 Include the build in your `settings.gradle.kts`.
@@ -68,7 +68,7 @@ Add the dependency in your module `build.gradle.kts`.
 
 ```kotlin
 dependencies {
-    implementation("com.eslamx.feedbackduck:sdk:3.2.2")
+    implementation("com.eslamx.feedbackduck:sdk:3.3.0")
 }
 ```
 
@@ -87,7 +87,7 @@ Maven Central coordinates come later.
 Install `@feedback-duck/react-native` from the release tarball (Expo SDK 58 / React Native 0.88, dev build required):
 
 ```bash
-npx expo install https://github.com/FeedbackDuck/sdk/releases/download/v3.2.2/feedback-duck-react-native-3.2.2.tgz
+npx expo install https://github.com/FeedbackDuck/sdk/releases/download/v3.3.0/feedback-duck-react-native-3.3.0.tgz
 ```
 
 Read [react-native/README.md](react-native/README.md) for plugin setup, bare React Native steps, and usage.
@@ -102,7 +102,7 @@ dependencies:
     git:
       url: https://github.com/FeedbackDuck/sdk
       path: flutter
-      ref: v3.2.2
+      ref: v3.3.0
 ```
 
 Read `flutter/README.md` for iOS 17, Android minSdk 26, and permission setup.
@@ -111,7 +111,7 @@ Read `flutter/README.md` for iOS 17, Android minSdk 26, and permission setup.
 
 The Gradle module is now `:sdk`. It was `:feedbackduck`.
 
-- Change your dependency to `com.eslamx.feedbackduck:sdk:3.2.2`.
+- Change your dependency to `com.eslamx.feedbackduck:sdk:3.3.0`.
 - Pass your base Worker URL in `FeedbackDuckConfig.endpoint` (the SDK posts to `<endpoint>/v2/feedback`).
 
 ## Configure
