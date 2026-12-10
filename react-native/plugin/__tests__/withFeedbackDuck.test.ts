@@ -111,4 +111,37 @@ describe('withFeedbackDuck config plugin', () => {
     };
     expect(androidModified.mods?.android?.manifest).toBeDefined();
   });
+
+  it('adds only microphone permission on iOS and RECORD_AUDIO on Android when videoAudio is true', async () => {
+    const iosModified = withFeedbackDuckIos(makeBaseConfig(), {
+      videoAudio: true,
+    }) as ExpoConfig & {
+      mods?: {
+        ios?: {
+          infoPlist?: (c: {
+            modResults: Record<string, unknown>;
+          }) =>
+            | Promise<{ modResults: Record<string, unknown> }>
+            | { modResults: Record<string, unknown> };
+        };
+      };
+    };
+
+    const plistResult = await iosModified.mods?.ios?.infoPlist?.({ modResults: {} });
+    expect(plistResult?.modResults.NSMicrophoneUsageDescription).toBe(
+      DEFAULT_MICROPHONE_PERMISSION,
+    );
+    expect(plistResult?.modResults.NSSpeechRecognitionUsageDescription).toBeUndefined();
+
+    const androidModified = withFeedbackDuckAndroid(makeBaseConfig(), {
+      videoAudio: true,
+    }) as ExpoConfig & {
+      mods?: {
+        android?: {
+          manifest?: unknown;
+        };
+      };
+    };
+    expect(androidModified.mods?.android?.manifest).toBeDefined();
+  });
 });

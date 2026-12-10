@@ -155,6 +155,10 @@ struct FeedbackDuckStrings: Sendable {
         "feedback.video.delete": "Delete",
         "feedback.video.play": "Play video",
         "feedback.video.note": "The video shows everything on the screen. It is kept for 90 days.",
+        "feedback.video.note_audio":
+            "The video shows everything on the screen and includes your microphone audio. It is kept for 90 days.",
+        "feedback.video.mic_active": "Microphone on",
+        "feedback.video.mic_muted_notice": "Microphone access is off. Recorded without sound.",
         "feedback.video.trim": "Trim to the last 20 s",
         "feedback.video.trim_needed": "This video is too large. Trim it to the last 20 seconds.",
         "feedback.video.error.declined": "Screen recording was not allowed. You can try again.",

@@ -2,6 +2,25 @@
 
 All notable changes to the Feedback Duck SDK.
 
+## 3.3.0 - 2026-12-10
+
+### Added
+
+- Opt-in microphone audio inside screen video (`fields.videoAudio`, default `false`). Activates only when `fields.video` is `optional`, `fields.videoAudio` is `true`, and the repository is private. Public repositories force `videoAudio` off. FeedbackDuck/sdk#25.
+- Muted hosts (`videoAudio = false`) need zero microphone permissions and zero Audio Data store declarations.
+- Host apps that omit `NSMicrophoneUsageDescription` (iOS) or `RECORD_AUDIO` (Android), or users who deny microphone permission, fall back cleanly to muted video without crashing.
+- Floating stop pill shows a live microphone indicator (`feedback.video.mic_active`) when microphone capture is active, and the preview shows `feedback.video.note_audio` when the clip carries audio.
+- Size-guard re-encode and 20-second trim preserve and retime the microphone audio track on both iOS and Android.
+- Flutter (`FeedbackDuckFields.videoAudio` + Pigeon `WireFields`) and React Native / Expo (`fields.videoAudio` + Expo config plugin `videoAudio: true`) wrappers aligned to `3.3.0`.
+
+### Changed
+
+- Android floating stop pill now renders a stop icon button matching iOS instead of text "Stop".
+
+### Fixed
+
+- iOS: long-pressing the floating duck bubble when using `.feedbackDuck()` now starts screen video recording when `fields.video` is `.optional`, matching `attachOverlay()` and Android. FeedbackDuck/sdk#23.
+
 ## 3.2.2 - 2026-12-09
 
 ### Fixed

@@ -264,6 +264,7 @@ private fun WireFields.toNative(): FeedbackDuckFields = FeedbackDuckFields(
     markup = markup,
     voice = voice.toNative(),
     video = video.toNative(),
+    videoAudio = videoAudio,
 )
 
 private fun WireTypeKind.toNative(): FeedbackDuckTypeKind = when (this) {

@@ -7,12 +7,15 @@ final class FeedbackDuckVideoAssetWriter: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.eslamx.feedbackduck.video-writer")
     private var writer: AVAssetWriter?
     private var input: AVAssetWriterInput?
+    private var audioInput: AVAssetWriterInput?
+    private var includeAudio = false
+    private var didWriteAudio = false
     private var outputURL: URL?
     private var firstPresentation: CMTime?
     private var lastPresentation: CMTime?
 
     /// Drops the previous session and makes the next start clean.
-    func reset() async {
+    func reset(includeAudio: Bool = false) async {
         await withCheckedContinuation { continuation in
             queue.async { [weak self] in
                 guard let self else {
@@ -20,11 +23,13 @@ final class FeedbackDuckVideoAssetWriter: @unchecked Sendable {
                     return
                 }
                 input?.markAsFinished()
+                audioInput?.markAsFinished()
                 writer?.cancelWriting()
                 if let outputURL {
                     try? FileManager.default.removeItem(at: outputURL)
                 }
                 clear()
+                self.includeAudio = includeAudio
                 continuation.resume()
             }
         }
@@ -35,6 +40,14 @@ final class FeedbackDuckVideoAssetWriter: @unchecked Sendable {
     func append(_ sampleBuffer: CMSampleBuffer) {
         queue.async { [weak self] in
             self?.appendOnQueue(sampleBuffer)
+        }
+    }
+
+    /// Appends one ReplayKit microphone audio buffer once the writer session has started.
+    /// Early buffers before the first video frame are dropped so both tracks share one anchor.
+    func appendAudio(_ sampleBuffer: CMSampleBuffer) {
+        queue.async { [weak self] in
+            self?.appendAudioOnQueue(sampleBuffer)
         }
     }
 
@@ -54,6 +67,7 @@ final class FeedbackDuckVideoAssetWriter: @unchecked Sendable {
         queue.async { [weak self] in
             guard let self else { return }
             input?.markAsFinished()
+            audioInput?.markAsFinished()
             writer?.cancelWriting()
             if let outputURL {
                 try? FileManager.default.removeItem(at: outputURL)
@@ -78,6 +92,29 @@ final class FeedbackDuckVideoAssetWriter: @unchecked Sendable {
             firstPresentation = presentation
         }
         lastPresentation = presentation
+    }
+
+    private func appendAudioOnQueue(_ sampleBuffer: CMSampleBuffer) {
+        guard includeAudio,
+              let audioInput,
+              let writer,
+              writer.status == .writing,
+              let firstPresentation
+        else { return }
+        let presentation = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        guard presentation.isValid,
+              presentation >= firstPresentation,
+              audioInput.isReadyForMoreMediaData,
+              audioInput.append(sampleBuffer)
+        else { return }
+        didWriteAudio = true
+        if let currentLast = lastPresentation {
+            if presentation > currentLast {
+                lastPresentation = presentation
+            }
+        } else {
+            lastPresentation = presentation
+        }
     }
 
     private func startWriter(pixelBuffer: CVImageBuffer, presentation: CMTime) -> Bool {
@@ -112,6 +149,16 @@ final class FeedbackDuckVideoAssetWriter: @unchecked Sendable {
             return false
         }
         writer.add(input)
+
+        var micInput: AVAssetWriterInput?
+        if includeAudio {
+            let candidate = makeAudioInput()
+            if writer.canAdd(candidate) {
+                writer.add(candidate)
+                micInput = candidate
+            }
+        }
+
         guard writer.startWriting() else {
             try? FileManager.default.removeItem(at: url)
             return false
@@ -122,6 +169,7 @@ final class FeedbackDuckVideoAssetWriter: @unchecked Sendable {
 
         self.writer = writer
         self.input = input
+        audioInput = micInput
         outputURL = url
         return true
     }
@@ -131,10 +179,12 @@ final class FeedbackDuckVideoAssetWriter: @unchecked Sendable {
             clear()
             return .failed
         }
-        if let lastPresentation {
+        let wroteAudio = didWriteAudio
+        if audioInput == nil, let lastPresentation {
             writer.endSession(atSourceTime: lastPresentation)
         }
         input.markAsFinished()
+        audioInput?.markAsFinished()
         let semaphore = DispatchSemaphore(value: 0)
         writer.finishWriting { semaphore.signal() }
 
@@ -162,7 +212,8 @@ final class FeedbackDuckVideoAssetWriter: @unchecked Sendable {
             VideoClip(
                 fileURL: outputURL,
                 durationMs: min(durationMs, FeedbackDuckVideoRules.maximumDurationMs),
-                sizeBytes: size
+                sizeBytes: size,
+                hasAudio: wroteAudio
             )
         )
     }
@@ -174,9 +225,25 @@ final class FeedbackDuckVideoAssetWriter: @unchecked Sendable {
         return Int((seconds * 1000).rounded())
     }
 
+    private func makeAudioInput() -> AVAssetWriterInput {
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: FeedbackDuckVideoRules.audioSampleRate,
+            AVNumberOfChannelsKey: FeedbackDuckVideoRules.audioChannels,
+            // swiftlint:disable:next trailing_comma
+            AVEncoderBitRateKey: FeedbackDuckVideoRules.audioBitrate,
+        ]
+        let candidate = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
+        candidate.expectsMediaDataInRealTime = true
+        return candidate
+    }
+
     private func clear() {
         writer = nil
         input = nil
+        audioInput = nil
+        includeAudio = false
+        didWriteAudio = false
         outputURL = nil
         firstPresentation = nil
         lastPresentation = nil

@@ -61,6 +61,7 @@ private struct FieldsRecord: Record {
     @Field var markup: Bool = true
     @Field var voice: String = "off"
     @Field var video: String = "off"
+    @Field var videoAudio: Bool = false
 }
 
 private struct TypeOptionRecord: Record {
@@ -279,6 +280,7 @@ private struct SendableConfig: Sendable {
     let markup: Bool
     let voiceMode: FeedbackDuckVoiceMode
     let videoMode: FeedbackDuckVideoMode
+    let videoAudio: Bool
     let types: [SendableTypeOption]?
     let soundsEnabled: Bool
     let openSound: SendableSoundSource
@@ -304,6 +306,7 @@ private struct SendableConfig: Sendable {
         markup = fields.markup
         voiceMode = FeedbackDuckVoiceMode(rawValue: fields.voice) ?? .off
         videoMode = FeedbackDuckVideoMode(rawValue: fields.video) ?? .off
+        videoAudio = fields.videoAudio
         types = record.types?.compactMap(SendableTypeOption.init)
         let sounds = record.sounds ?? SoundsRecord()
         soundsEnabled = sounds.enabled
@@ -336,7 +339,8 @@ private struct SendableConfig: Sendable {
                 screenshot: screenshotMode,
                 markup: markup,
                 voice: voiceMode,
-                video: videoMode
+                video: videoMode,
+                videoAudio: videoAudio
             ),
             types: types?.map { $0.toNative() } ?? FeedbackDuckTypeOption.defaultTypes,
             sounds: FeedbackDuckSounds(

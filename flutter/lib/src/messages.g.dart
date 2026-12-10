@@ -133,6 +133,7 @@ class WireFields {
     required this.markup,
     required this.voice,
     required this.video,
+    required this.videoAudio,
   });
 
   WireFieldMode title;
@@ -147,8 +148,18 @@ class WireFields {
 
   WireVideoMode video;
 
+  bool videoAudio;
+
   List<Object?> _toList() {
-    return <Object?>[title, email, screenshot, markup, voice, video];
+    return <Object?>[
+      title,
+      email,
+      screenshot,
+      markup,
+      voice,
+      video,
+      videoAudio,
+    ];
   }
 
   Object encode() {
@@ -164,6 +175,7 @@ class WireFields {
       markup: result[3]! as bool,
       voice: result[4]! as WireVoiceMode,
       video: result[5]! as WireVideoMode,
+      videoAudio: result[6]! as bool,
     );
   }
 
@@ -181,7 +193,8 @@ class WireFields {
         _deepEquals(screenshot, other.screenshot) &&
         _deepEquals(markup, other.markup) &&
         _deepEquals(voice, other.voice) &&
-        _deepEquals(video, other.video);
+        _deepEquals(video, other.video) &&
+        _deepEquals(videoAudio, other.videoAudio);
   }
 
   @override
@@ -190,7 +203,7 @@ class WireFields {
 
   @override
   String toString() {
-    return 'WireFields(title: $title, email: $email, screenshot: $screenshot, markup: $markup, voice: $voice, video: $video)';
+    return 'WireFields(title: $title, email: $email, screenshot: $screenshot, markup: $markup, voice: $voice, video: $video, videoAudio: $videoAudio)';
   }
 }
 

@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,13 +77,14 @@ import kotlinx.coroutines.delay
 internal class AndroidScreenVideoSession(
     private val context: Context,
     private val hostActivityProvider: () -> Activity?,
-    private val encoderFactory: ScreenVideoEncoderFactory = ScreenVideoEncoderFactory { width, height, bitrate, file ->
-        EglH264FrameEncoder(width, height, bitrate, file)
-    },
+    private val nanoClock: () -> Long = System::nanoTime,
+    private val encoderFactory: ScreenVideoEncoderFactory =
+        ScreenVideoEncoderFactory { width, height, bitrate, file, includeAudio ->
+            EglH264FrameEncoder(width, height, bitrate, file, includeAudio = includeAudio, nanoClock = nanoClock)
+        },
     private val requester: SurfacePixelCopyRequester = DefaultSurfacePixelCopyRequester,
     private val layerProvider: SurfaceLayerProvider = DefaultSurfaceLayerProvider,
     private val clock: () -> Long = SystemClock::elapsedRealtime,
-    private val nanoClock: () -> Long = System::nanoTime,
     private val reencoder: (VideoClip, Int) -> VideoClip? = { clip, bitrate ->
         AndroidScreenVideoReencoder.reencode(clip, bitrate, trimToLastMillis = null)
     },
@@ -162,7 +164,7 @@ internal class AndroidScreenVideoSession(
     }
 
     @Suppress("ReturnCount")
-    override fun start(listener: ScreenVideoSessionListener): Boolean {
+    override fun start(listener: ScreenVideoSessionListener, includeAudio: Boolean): Boolean {
         if (isActive || released) return false
         val host = hostActivityProvider() ?: return false
         if (host.isFinishing || host.isDestroyed) return false
@@ -174,7 +176,7 @@ internal class AndroidScreenVideoSession(
         val (width, height) = ScreenVideoRules.targetSize(decor.width, decor.height)
         if (width <= 0 || height <= 0) return false
         val output = newTempFile()
-        val newEncoder = encoderFactory.create(width, height, ScreenVideoRules.TARGET_BITRATE_BPS, output)
+        val newEncoder = encoderFactory.create(width, height, ScreenVideoRules.TARGET_BITRATE_BPS, output, includeAudio)
         if (!startEncoder(newEncoder, output)) {
             return false
         }
@@ -378,22 +380,24 @@ internal class AndroidScreenVideoSession(
         encoder = null
         val handler = encoderHandler
         if (handler == null) {
-            mainHandler.post { deliver(keep, reason, durationMs, file, encoded = false) }
+            mainHandler.post { deliver(keep, reason, durationMs, file, encoded = false, hasAudio = false) }
             return
         }
         handler.post {
             var encoded = false
+            var hasAudio = false
             try {
                 encoded = activeEncoder?.finish() == true
+                hasAudio = activeEncoder?.hasAudioTrack == true
             } finally {
                 runCatching { activeEncoder?.release() }
             }
             val guarded = if (keep && encoded && file != null) {
-                applySizeGuard(file, durationMs)
+                applySizeGuard(file, durationMs, hasAudio)
             } else {
-                file to durationMs
+                Triple(file, durationMs, hasAudio)
             }
-            mainHandler.post { deliver(keep, reason, guarded.second, guarded.first, encoded) }
+            mainHandler.post { deliver(keep, reason, guarded.second, guarded.first, encoded, guarded.third) }
         }
     }
 
@@ -403,6 +407,7 @@ internal class AndroidScreenVideoSession(
         durationMs: Long,
         file: File?,
         encoded: Boolean,
+        hasAudio: Boolean,
     ) {
         releaseFrameBuffers()
         outputFile = null
@@ -418,27 +423,28 @@ internal class AndroidScreenVideoSession(
             return
         }
         sink?.onScreenVideoStopped(
-            ScreenVideoResult(file = file, durationMs = durationMs, sizeBytes = file.length()),
+            ScreenVideoResult(file = file, durationMs = durationMs, sizeBytes = file.length(), hasAudio = hasAudio),
             reason,
         )
     }
 
     /** One re-encode at 700 kbps when the clip is over 4 MiB (decision 19). */
-    private fun applySizeGuard(file: File, durationMs: Long): Pair<File, Long> {
+    private fun applySizeGuard(file: File, durationMs: Long, hasAudio: Boolean): Triple<File, Long, Boolean> {
         val action = ScreenVideoRules.sizeGuardAction(file.length(), reencoded = false, trimmed = false)
-        if (action != ScreenVideoSizeAction.Reencode) return file to durationMs
+        if (action != ScreenVideoSizeAction.Reencode) return Triple(file, durationMs, hasAudio)
         val clip = VideoClip(
             file = file,
             durationMs = durationMs.coerceAtLeast(1L),
             sizeBytes = file.length(),
+            hasAudio = hasAudio,
         )
         val smaller = runCatching { reencoder(clip, ScreenVideoRules.REDUCED_BITRATE_BPS) }.getOrNull()
         if (smaller == null || smaller.sizeBytes <= 0L || smaller.sizeBytes >= file.length()) {
             smaller?.file?.takeIf { it != file }?.delete()
-            return file to durationMs
+            return Triple(file, durationMs, hasAudio)
         }
         if (smaller.file != file) file.delete()
-        return smaller.file to smaller.durationMs.coerceAtLeast(1L)
+        return Triple(smaller.file, smaller.durationMs.coerceAtLeast(1L), smaller.hasAudio)
     }
 
     private fun releaseFrameBuffers() {
@@ -495,6 +501,8 @@ internal class AndroidScreenVideoSession(
             ?: host.getString(R.string.feedback_video_stop)
         val recordingLabel = strings?.get("feedback.video.recording")
             ?: host.getString(R.string.feedback_video_recording)
+        val micActiveLabel = strings?.get("feedback.video.mic_active")
+            ?: host.getString(R.string.feedback_video_mic_active)
         pill = ScreenVideoPillWindow(
             activity = anchor,
             darkTheme = FeedbackDuck.hostDarkTheme ?: false,
@@ -503,6 +511,8 @@ internal class AndroidScreenVideoSession(
             clock = clock,
             stopLabel = stopLabel,
             recordingLabel = recordingLabel,
+            isMicActive = { encoder?.isAudioActive == true },
+            micActiveLabel = micActiveLabel,
             onStop = { requestStop(ScreenVideoStopReason.User) },
         ).also { window -> runCatching { window.show() } }
     }
@@ -598,6 +608,8 @@ internal class ScreenVideoPillWindow(
     private val clock: () -> Long,
     private val stopLabel: String,
     private val recordingLabel: String,
+    private val isMicActive: () -> Boolean = { false },
+    private val micActiveLabel: String = "",
     private val onStop: () -> Unit,
 ) {
     private var popup: PopupWindow? = null
@@ -621,6 +633,8 @@ internal class ScreenVideoPillWindow(
                     clock = clock,
                     stopLabel = stopLabel,
                     recordingLabel = recordingLabel,
+                    isMicActive = isMicActive,
+                    micActiveLabel = micActiveLabel,
                     onStop = onStop,
                 )
             }
@@ -678,6 +692,7 @@ internal class ScreenVideoPillWindow(
     internal fun ownersForTesting(): OverlayActivityOwners? = owners
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun ScreenVideoPill(
     palette: FeedbackDuckPalette,
@@ -686,28 +701,32 @@ private fun ScreenVideoPill(
     clock: () -> Long,
     stopLabel: String,
     recordingLabel: String,
+    isMicActive: () -> Boolean,
+    micActiveLabel: String,
     onStop: () -> Unit,
 ) {
     var elapsedMs by remember { mutableLongStateOf(0L) }
+    var micActive by remember { mutableStateOf(isMicActive()) }
     LaunchedEffect(startedAtMillis) {
         while (true) {
             elapsedMs = clock() - startedAtMillis
+            micActive = isMicActive()
             delay(ScreenVideoRules.ELAPSED_TICK_MS)
         }
     }
     val shape = RoundedCornerShape(28.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier
-            .background(palette.accent, shape)
+            .background(palette.surface, shape)
             .border(1.dp, palette.line, shape)
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 14.dp, vertical = 6.dp)
             .testTag("feedback.video.pill")
             .semantics { contentDescription = recordingLabel },
     ) {
         Canvas(modifier = Modifier.size(10.dp)) {
-            drawCircle(color = Color(0xFFE5484D))
+            drawCircle(color = palette.danger)
         }
         BasicText(
             text = ScreenVideoRules.formatDuration(elapsedMs),
@@ -715,30 +734,80 @@ private fun ScreenVideoPill(
                 fontFamily = theme.bodyFont,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 15.sp,
-                color = palette.onAccent,
+                color = palette.ink,
             ),
             modifier = Modifier.testTag("feedback.video.pill.timer"),
         )
+        if (micActive) {
+            MicPillIndicator(
+                tint = palette.danger,
+                contentDescriptionText = micActiveLabel,
+            )
+        }
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
-                .background(palette.onAccent, RoundedCornerShape(20.dp))
-                .padding(horizontal = 12.dp)
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 .testTag("feedback.video.pill.stop")
                 .semantics { contentDescription = stopLabel }
                 .clickable(role = Role.Button, onClick = onStop),
         ) {
-            BasicText(
-                text = stopLabel,
-                style = TextStyle(
-                    fontFamily = theme.bodyFont,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    color = palette.accent,
-                ),
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(palette.danger, CircleShape),
+            ) {
+                Canvas(modifier = Modifier.size(14.dp)) {
+                    drawRoundRect(
+                        color = palette.onAccent,
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun MicPillIndicator(
+    tint: Color,
+    contentDescriptionText: String,
+) {
+    Canvas(
+        modifier = Modifier
+            .size(16.dp)
+            .testTag("feedback.video.pill.mic")
+            .semantics { contentDescription = contentDescriptionText },
+    ) {
+        val w = size.width
+        val h = size.height
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = 1.6.dp.toPx(),
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+        )
+        drawRoundRect(
+            color = tint,
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.34f, h * 0.12f),
+            size = androidx.compose.ui.geometry.Size(w * 0.32f, h * 0.48f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.16f, w * 0.16f),
+        )
+        drawArc(
+            color = tint,
+            startAngle = 0f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.20f, h * 0.34f),
+            size = androidx.compose.ui.geometry.Size(w * 0.60f, h * 0.38f),
+            style = stroke,
+        )
+        drawLine(
+            color = tint,
+            start = androidx.compose.ui.geometry.Offset(w * 0.50f, h * 0.72f),
+            end = androidx.compose.ui.geometry.Offset(w * 0.50f, h * 0.90f),
+            strokeWidth = 1.6.dp.toPx(),
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+        )
     }
 }
 

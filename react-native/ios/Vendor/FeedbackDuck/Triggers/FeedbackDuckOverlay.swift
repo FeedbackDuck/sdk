@@ -44,23 +44,9 @@ struct FeedbackDuckOverlayRootView: View {
             .allowsHitTesting(false)
             .overlay {
                 if let runtime, showBubble {
-                    FeedbackBubbleOverlay(
-                        theme: runtime.config.theme,
-                        bottomInset: runtime.config.bubbleBottomInset,
-                        preferences: runtime.preferences,
-                        label: runtime.strings.string(for: "feedback.bubble.label"),
-                        onTap: {
-                            FeedbackDuck.present(trigger: .bubble)
-                        },
-                        canStartRecording: runtime.canStartVideoFromBubble,
-                        recordLabel: runtime.strings.string(for: "feedback.video.record"),
-                        onRecord: {
-                            runtime.startVideoRecording(source: .bubble)
-                        },
-                        onBubbleFrameChange: { frame in
-                            onBubbleStateChange(true, frame)
-                        }
-                    )
+                    FeedbackBubbleOverlay(runtime: runtime) { frame in
+                        onBubbleStateChange(true, frame)
+                    }
                     .onDisappear {
                         onBubbleStateChange(false, .zero)
                     }

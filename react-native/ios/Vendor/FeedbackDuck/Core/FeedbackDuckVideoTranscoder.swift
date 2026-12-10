@@ -41,6 +41,19 @@ final class FeedbackDuckVideoTranscoder: FeedbackDuckVideoTranscoding {
             outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         )
         reader.add(readerOutput)
+
+        let audioTrack = asset.tracks(withMediaType: .audio).first
+        var audioReaderOutput: AVAssetReaderTrackOutput?
+        if let audioTrack {
+            let candidate = AVAssetReaderTrackOutput(
+                track: audioTrack,
+                outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM]
+            )
+            if reader.canAdd(candidate) {
+                reader.add(candidate)
+                audioReaderOutput = candidate
+            }
+        }
         reader.timeRange = timeRange
         guard reader.startReading() else { return nil }
         defer {
@@ -72,28 +85,50 @@ final class FeedbackDuckVideoTranscoder: FeedbackDuckVideoTranscoding {
             return nil
         }
         writer.add(input)
+
+        var audioWriterInput: AVAssetWriterInput?
+        if audioReaderOutput != nil {
+            let audioSettings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: FeedbackDuckVideoRules.audioSampleRate,
+                AVNumberOfChannelsKey: FeedbackDuckVideoRules.audioChannels,
+                // swiftlint:disable:next trailing_comma
+                AVEncoderBitRateKey: FeedbackDuckVideoRules.audioBitrate,
+            ]
+            let candidate = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+            candidate.expectsMediaDataInRealTime = false
+            if writer.canAdd(candidate) {
+                writer.add(candidate)
+                audioWriterInput = candidate
+            } else {
+                audioReaderOutput = nil
+            }
+        }
+
         guard writer.startWriting() else {
             try? FileManager.default.removeItem(at: outputURL)
             return nil
         }
         writer.startSession(atSourceTime: .zero)
 
-        while let sample = readerOutput.copyNextSampleBuffer() {
-            while !input.isReadyForMoreMediaData {
-                if writer.status != .writing {
-                    break
-                }
-                Thread.sleep(forTimeInterval: 0.005)
-            }
-            guard writer.status == .writing else { break }
-            guard let retimed = retime(sample, subtracting: startTime) else { continue }
-            input.append(retimed)
-        }
+        let pumpContext = TranscoderPumpContext(
+            writer: writer,
+            videoOutput: readerOutput,
+            videoInput: input,
+            audioOutput: audioReaderOutput,
+            audioInput: audioWriterInput,
+            startTime: startTime
+        )
+        let pumpResult = pumpTracks(pumpContext)
 
         if reader.status == .reading {
             reader.cancelReading()
         }
-        input.markAsFinished()
+        guard pumpResult.completed else {
+            writer.cancelWriting()
+            try? FileManager.default.removeItem(at: outputURL)
+            return nil
+        }
         let finished = waitForFinish(writer)
         guard finished, writer.status == .completed else {
             try? FileManager.default.removeItem(at: outputURL)
@@ -105,7 +140,78 @@ final class FeedbackDuckVideoTranscoder: FeedbackDuckVideoTranscoding {
             try? FileManager.default.removeItem(at: outputURL)
             return nil
         }
-        return VideoClip(fileURL: outputURL, durationMs: durationMs, sizeBytes: size)
+        return VideoClip(
+            fileURL: outputURL,
+            durationMs: durationMs,
+            sizeBytes: size,
+            hasAudio: pumpResult.wroteAudio
+        )
+    }
+
+    /// Pumps video and optional audio concurrently via `requestMediaDataWhenReady` on one serial
+    /// queue so multi-track AVAssetWriter interleaving never deadlocks.
+    private static func pumpTracks(_ context: TranscoderPumpContext) -> TranscoderPumpResult {
+        let queue = DispatchQueue(label: "com.eslamx.feedbackduck.video-transcode")
+        let group = DispatchGroup()
+        let videoState = TranscoderTrackPumpState()
+        let audioState = TranscoderTrackPumpState()
+
+        schedulePump(
+            writer: context.writer,
+            output: context.videoOutput,
+            input: context.videoInput,
+            startTime: context.startTime,
+            state: videoState,
+            queue: queue,
+            group: group
+        )
+        if let audioOutput = context.audioOutput, let audioInput = context.audioInput {
+            schedulePump(
+                writer: context.writer,
+                output: audioOutput,
+                input: audioInput,
+                startTime: context.startTime,
+                state: audioState,
+                queue: queue,
+                group: group
+            )
+        }
+        let completed = group.wait(timeout: .now() + 30) == .success
+        let wroteAudio = completed ? queue.sync { audioState.wroteSample } : false
+        return TranscoderPumpResult(completed: completed, wroteAudio: wroteAudio)
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    private static func schedulePump(
+        writer: AVAssetWriter,
+        output: AVAssetReaderTrackOutput,
+        input: AVAssetWriterInput,
+        startTime: CMTime,
+        state: TranscoderTrackPumpState,
+        queue: DispatchQueue,
+        group: DispatchGroup
+    ) {
+        group.enter()
+        input.requestMediaDataWhenReady(on: queue) {
+            while !state.done, input.isReadyForMoreMediaData {
+                if writer.status != .writing {
+                    state.done = true
+                    input.markAsFinished()
+                    group.leave()
+                    return
+                }
+                guard let sample = output.copyNextSampleBuffer() else {
+                    state.done = true
+                    input.markAsFinished()
+                    group.leave()
+                    return
+                }
+                guard let retimed = retime(sample, subtracting: startTime) else { continue }
+                if input.append(retimed) {
+                    state.wroteSample = true
+                }
+            }
+        }
     }
 
     /// Counts `offset` in device uptime for one semaphore wait, then frees the semaphore.
@@ -140,10 +246,12 @@ final class FeedbackDuckVideoTranscoder: FeedbackDuckVideoTranscoding {
         }
         for index in timing.indices {
             if timing[index].presentationTimeStamp.isValid {
-                timing[index].presentationTimeStamp = CMTimeSubtract(timing[index].presentationTimeStamp, offset)
+                let shifted = CMTimeSubtract(timing[index].presentationTimeStamp, offset)
+                timing[index].presentationTimeStamp = shifted < .zero ? .zero : shifted
             }
             if timing[index].decodeTimeStamp.isValid {
-                timing[index].decodeTimeStamp = CMTimeSubtract(timing[index].decodeTimeStamp, offset)
+                let shifted = CMTimeSubtract(timing[index].decodeTimeStamp, offset)
+                timing[index].decodeTimeStamp = shifted < .zero ? .zero : shifted
             }
         }
         var output: CMSampleBuffer?
@@ -156,4 +264,23 @@ final class FeedbackDuckVideoTranscoder: FeedbackDuckVideoTranscoding {
         )
         return status == noErr ? output : nil
     }
+}
+
+private struct TranscoderPumpContext: @unchecked Sendable {
+    let writer: AVAssetWriter
+    let videoOutput: AVAssetReaderTrackOutput
+    let videoInput: AVAssetWriterInput
+    let audioOutput: AVAssetReaderTrackOutput?
+    let audioInput: AVAssetWriterInput?
+    let startTime: CMTime
+}
+
+private final class TranscoderTrackPumpState: @unchecked Sendable {
+    var done = false
+    var wroteSample = false
+}
+
+private struct TranscoderPumpResult {
+    let completed: Bool
+    let wroteAudio: Bool
 }

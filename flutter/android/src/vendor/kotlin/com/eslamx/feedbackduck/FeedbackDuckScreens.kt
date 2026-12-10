@@ -196,7 +196,12 @@ internal fun FeedbackDuckFlow(
                 onVoicePermissionResult = model::onVoicePermissionResult,
                 onVoiceAttachToggled = model::onVoiceAttachToggled,
                 onVoiceDelete = model::onVoiceNoteDeleted,
-                onRecordScreen = { model.beginScreenRecording() },
+                onRecordScreen = { micGranted, micDeniedFallback ->
+                    model.beginScreenRecording(
+                        micPermissionGranted = micGranted,
+                        micPermissionDeniedFallback = micDeniedFallback,
+                    )
+                },
                 onVideoDelete = model::onVideoDeleted,
                 onVideoTrim = { model.onScreenVideoTrimTapped() },
                 onPreview = { model.onPreviewTapped() },
@@ -290,7 +295,7 @@ private fun FeedbackFormScreen(
     onVoicePermissionResult: (Boolean) -> Unit,
     onVoiceAttachToggled: (Boolean) -> Unit,
     onVoiceDelete: () -> Unit,
-    onRecordScreen: () -> Unit,
+    onRecordScreen: (micPermissionGranted: Boolean, micPermissionDeniedFallback: Boolean) -> Unit,
     onVideoDelete: () -> Unit,
     onVideoTrim: () -> Unit,
     onPreview: () -> Unit,
@@ -305,6 +310,26 @@ private fun FeedbackFormScreen(
     ) { granted ->
         onVoicePermissionResult(granted)
         if (granted) onVoiceStart()
+    }
+    val videoMicPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        onRecordScreen(granted, !granted)
+    }
+    val recordScreenAction = {
+        if (!uiState.canRecordVideoAudio) {
+            onRecordScreen(false, false)
+        } else {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                onRecordScreen(true, false)
+            } else {
+                videoMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
     }
     val micAction = {
         val granted = ContextCompat.checkSelfPermission(
@@ -510,7 +535,7 @@ private fun FeedbackFormScreen(
                     enabled = !uiState.isSending,
                     theme = theme,
                     palette = palette,
-                    onRecord = onRecordScreen,
+                    onRecord = recordScreenAction,
                 )
             }
 
@@ -1319,6 +1344,7 @@ private fun noticeText(notice: ScreenVideoNotice?): String? = when (notice) {
     ScreenVideoNotice.TooShort -> stringResource(R.string.feedback_form_video_notice_short)
     ScreenVideoNotice.CaptureFailed -> stringResource(R.string.feedback_form_video_notice_failed)
     ScreenVideoNotice.TooLarge -> stringResource(R.string.feedback_form_video_notice_large)
+    ScreenVideoNotice.MicMutedFallback -> stringResource(R.string.feedback_form_video_notice_mic_muted)
     null -> null
 }
 
@@ -1620,7 +1646,13 @@ private fun FeedbackPreviewScreen(
                     palette = palette,
                     onDelete = onVideoDelete,
                     onTrim = null,
-                    retentionNote = stringResource(R.string.feedback_preview_video_note),
+                    retentionNote = stringResource(
+                        if (preview.videoClip.hasAudio) {
+                            R.string.feedback_preview_video_note_audio
+                        } else {
+                            R.string.feedback_preview_video_note
+                        },
+                    ),
                 )
             }
 

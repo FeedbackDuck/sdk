@@ -273,7 +273,8 @@ actor FeedbackDuckDraftStore {
         draft.videoClip = VideoClip(
             fileURL: url,
             durationMs: stored.durationMs,
-            sizeBytes: stored.sizeBytes
+            sizeBytes: stored.sizeBytes,
+            hasAudio: stored.hasAudio ?? false
         )
         state.draft = draft
     }
@@ -285,7 +286,8 @@ actor FeedbackDuckDraftStore {
         return FeedbackDuckStoredVideoClip(
             path: name,
             durationMs: clip.durationMs,
-            sizeBytes: clip.sizeBytes
+            sizeBytes: clip.sizeBytes,
+            hasAudio: clip.hasAudio
         )
     }
 

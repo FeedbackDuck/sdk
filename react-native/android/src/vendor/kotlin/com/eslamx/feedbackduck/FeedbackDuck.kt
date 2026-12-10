@@ -1122,9 +1122,20 @@ object FeedbackDuck {
      */
     internal fun startScreenRecordingFromBubble(context: Context): Boolean {
         if (_state.value.isPresented) return false
+        val currentRuntime = synchronized(lock) { runtime } ?: return false
         val model = obtainFormModel() ?: return false
         if (!model.uiState.value.canRecordScreen) return false
-        return model.beginScreenRecording(openFormAfterStop = true)
+        val wantsAudio = ScreenVideoEntryRules.wantsMicAudio(
+            videoMode = currentRuntime.config.effectiveFields.video,
+            videoAudio = currentRuntime.config.effectiveFields.videoAudio,
+            isPublicRepo = currentRuntime.config.isPublic,
+        ) && currentRuntime.hostDeclaresRecordAudio
+        val micGranted = wantsAudio && appHoldsRecordAudio(context)
+        return model.beginScreenRecording(
+            openFormAfterStop = true,
+            micPermissionGranted = micGranted,
+            micPermissionDeniedFallback = wantsAudio && !micGranted,
+        )
     }
 
     /** The open form activity. The stop pill anchors to it, above the captured host window. */

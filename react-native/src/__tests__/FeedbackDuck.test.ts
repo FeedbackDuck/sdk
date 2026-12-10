@@ -84,6 +84,7 @@ describe('config mapping', () => {
         markup: true,
         voice: 'off',
         video: 'off',
+        videoAudio: false,
       },
       sounds: {
         enabled: true,
@@ -115,6 +116,7 @@ describe('config mapping', () => {
           markup: false,
           voice: 'optional',
           video: 'optional',
+          videoAudio: true,
         },
         types: [
           {
@@ -165,6 +167,7 @@ describe('config mapping', () => {
         markup: false,
         voice: 'optional',
         video: 'optional',
+        videoAudio: false,
       },
       types: [
         {
@@ -194,6 +197,22 @@ describe('config mapping', () => {
       previewPlacement: 'topBar',
       attachOverlay: false,
     });
+  });
+
+  it('preserves videoAudio true for private repos', () => {
+    const result = mapConfigToNative({
+      appId: 'my-app',
+      appName: 'My App',
+      endpoint: 'https://feedback.example.com',
+      fields: {
+        video: 'optional',
+        videoAudio: true,
+      },
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.payload.fields.video).toBe('optional');
+    expect(result.payload.fields.videoAudio).toBe(true);
   });
 
   it('rejects invalid endpoints without throwing', () => {

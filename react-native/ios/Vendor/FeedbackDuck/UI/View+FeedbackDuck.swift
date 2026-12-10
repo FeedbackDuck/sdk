@@ -1,8 +1,13 @@
 import SwiftUI
 import UIKit
 
-private struct FeedbackDuckHostModifier: ViewModifier {
+struct FeedbackDuckHostModifier: ViewModifier {
     @State private var isKeyboardVisible = false
+
+    @MainActor
+    static func makeBubbleOverlay(runtime: FeedbackDuckRuntime) -> FeedbackBubbleOverlay {
+        FeedbackBubbleOverlay(runtime: runtime)
+    }
 
     func body(content: Content) -> some View {
         let state = FeedbackDuck.state
@@ -12,15 +17,7 @@ private struct FeedbackDuckHostModifier: ViewModifier {
         content
             .overlay {
                 if let runtime, showBubble {
-                    FeedbackBubbleOverlay(
-                        theme: runtime.config.theme,
-                        bottomInset: runtime.config.bubbleBottomInset,
-                        preferences: runtime.preferences,
-                        label: runtime.strings.string(for: "feedback.bubble.label"),
-                        onTap: {
-                            FeedbackDuck.present(trigger: .bubble)
-                        }
-                    )
+                    Self.makeBubbleOverlay(runtime: runtime)
                 }
             }
             .background(

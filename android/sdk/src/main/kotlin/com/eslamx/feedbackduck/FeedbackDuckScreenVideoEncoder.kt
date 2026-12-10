@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
+import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
@@ -29,6 +30,14 @@ import kotlin.math.max
  * https://developer.android.com/reference/android/media/MediaCodec#createInputSurface()
  */
 internal interface ScreenVideoFrameEncoder {
+    /** True when microphone audio capture is actively running on this encoder. */
+    val isAudioActive: Boolean
+        get() = false
+
+    /** True when at least one encoded audio sample was written to the output MP4. */
+    val hasAudioTrack: Boolean
+        get() = false
+
     /** Prepare the codec, EGL, and the output file. False means the encoder is unusable. */
     fun start(): Boolean
 
@@ -44,26 +53,55 @@ internal interface ScreenVideoFrameEncoder {
 
 /** Creates the production encoder. Tests inject a fake recorder instead. */
 internal fun interface ScreenVideoEncoderFactory {
-    fun create(width: Int, height: Int, bitrateBps: Int, outputFile: File): ScreenVideoFrameEncoder
+    fun create(
+        width: Int,
+        height: Int,
+        bitrateBps: Int,
+        outputFile: File,
+        includeAudio: Boolean,
+    ): ScreenVideoFrameEncoder
 }
 
 /** The H.264 encoder used on devices. One instance per recording. */
+@Suppress("TooManyFunctions")
 internal class EglH264FrameEncoder(
     private val width: Int,
     private val height: Int,
     private val bitrateBps: Int,
     private val outputFile: File,
+    private val includeAudio: Boolean = false,
+    private val nanoClock: () -> Long = System::nanoTime,
+    private val passthroughAudioFormat: MediaFormat? = null,
 ) : ScreenVideoFrameEncoder {
+    private val muxerLock = Any()
     private var codec: MediaCodec? = null
     private var inputSurface: Surface? = null
     private var muxer: MediaMuxer? = null
     private var egl: EglWindow? = null
+    private var micCapture: ScreenVideoMicCapture? = null
     private var trackIndex = -1
+    private var audioTrackIndex = -1
+    private var expectAudioTrack = false
+    @Volatile
+    private var audioDropped = false
+    private var videoFormatAtNanos = 0L
     private var muxerStarted = false
     private var muxerStopped = false
     private var started = false
     private var released = false
     private var finished = false
+
+    @Volatile
+    private var wroteAudioSamples = false
+
+    private val pendingVideoSamples = ArrayList<PendingMuxSample>()
+    private val pendingAudioSamples = ArrayList<PendingMuxSample>()
+
+    override val isAudioActive: Boolean
+        get() = micCapture != null && !audioDropped
+
+    override val hasAudioTrack: Boolean
+        get() = wroteAudioSamples
 
     override fun start(): Boolean {
         if (started) return true
@@ -113,6 +151,25 @@ internal class EglH264FrameEncoder(
                 muxer = sink
                 inputSurface = surface
                 egl = window
+                if (passthroughAudioFormat != null) {
+                    synchronized(muxerLock) {
+                        audioTrackIndex = sink.addTrack(passthroughAudioFormat)
+                        expectAudioTrack = audioTrackIndex >= 0
+                    }
+                } else if (includeAudio) {
+                    val capture = ScreenVideoMicCapture(
+                        nanoClock = nanoClock,
+                        onOutputFormat = ::onAudioFormatChanged,
+                        onEncodedSample = ::writeAudioSample,
+                        onAudioError = ::onAudioCaptureFailed,
+                    )
+                    if (capture.start()) {
+                        micCapture = capture
+                        expectAudioTrack = true
+                    } else {
+                        audioDropped = true
+                    }
+                }
                 started = true
                 true
             } catch (_: RuntimeException) {
@@ -157,13 +214,14 @@ internal class EglH264FrameEncoder(
     override fun finish(): Boolean {
         if (!started || released) return false
         finished = true
+        micCapture?.stopAndJoin()
         val encoder = codec ?: return false
         return try {
             // The input surface needs an explicit end of stream before the drain.
             // https://developer.android.com/reference/android/media/MediaCodec#signalEndOfInputStream()
             encoder.signalEndOfInputStream()
-            val deadline = System.currentTimeMillis() + FINISH_TIMEOUT_MS
-            while (!reachedEndOfStream() && System.currentTimeMillis() < deadline) {
+            val deadlineNanos = nanoClock() + FINISH_TIMEOUT_MS * NANOS_PER_MILLIS
+            while (!reachedEndOfStream() && nanoClock() < deadlineNanos) {
                 drain(endOfStream = true)
             }
             stopMuxer()
@@ -177,6 +235,8 @@ internal class EglH264FrameEncoder(
     override fun release() {
         if (released) return
         released = true
+        runCatching { micCapture?.release() }
+        micCapture = null
         runCatching { egl?.release() }
         egl = null
         runCatching { codec?.stop() }
@@ -185,18 +245,76 @@ internal class EglH264FrameEncoder(
         runCatching { inputSurface?.release() }
         inputSurface = null
         if (!muxerStopped) stopMuxer()
-        runCatching { muxer?.release() }
-        muxer = null
+        synchronized(muxerLock) {
+            runCatching { muxer?.release() }
+            muxer = null
+        }
+    }
+
+    internal fun writePassthroughAudio(buffer: ByteBuffer, info: MediaCodec.BufferInfo) {
+        writeAudioSample(buffer, info)
     }
 
     private var sawEndOfStream = false
 
     private fun reachedEndOfStream(): Boolean = sawEndOfStream
 
-    private fun stopMuxer(): Boolean {
+    private fun stopMuxer(): Boolean = synchronized(muxerLock) {
         if (!muxerStarted || muxerStopped) return muxerStarted
         muxerStopped = true
-        return runCatching { muxer?.stop() }.isSuccess
+        runCatching { muxer?.stop() }.isSuccess
+    }
+
+    private fun onAudioFormatChanged(format: MediaFormat) = synchronized(muxerLock) {
+        if (muxerStarted || audioDropped || audioTrackIndex >= 0) return
+        audioTrackIndex = muxer?.addTrack(format) ?: -1
+        tryStartMuxerLocked(forceVideoOnly = false)
+    }
+
+    private fun writeAudioSample(buffer: ByteBuffer, info: MediaCodec.BufferInfo) = synchronized(muxerLock) {
+        if (muxerStopped || audioDropped || info.size <= 0) return
+        if (!muxerStarted) {
+            if (passthroughAudioFormat != null || (expectAudioTrack && pendingAudioSamples.size < MAX_PENDING_AUDIO)) {
+                pendingAudioSamples += PendingMuxSample.copyOf(buffer, info)
+            }
+            return
+        }
+        if (audioTrackIndex < 0) return
+        muxer?.writeSampleData(audioTrackIndex, buffer, info)
+        wroteAudioSamples = true
+    }
+
+    private fun onAudioCaptureFailed() = synchronized(muxerLock) {
+        audioDropped = true
+        tryStartMuxerLocked(forceVideoOnly = true)
+    }
+
+    private fun tryStartMuxerLocked(forceVideoOnly: Boolean) {
+        if (muxerStarted || trackIndex < 0) return
+        if (expectAudioTrack && audioTrackIndex < 0 && !audioDropped) {
+            val elapsedNanos = nanoClock() - videoFormatAtNanos
+            if (!forceVideoOnly && elapsedNanos < ScreenVideoRules.MUXER_AUDIO_WAIT_MS * NANOS_PER_MILLIS) return
+            // Audio did not arrive in time. Start video-only and permanently drop late audio.
+            audioDropped = true
+        }
+        muxer?.start()
+        muxerStarted = true
+        flushPendingSamplesLocked()
+    }
+
+    private fun flushPendingSamplesLocked() {
+        val activeMuxer = muxer ?: return
+        for (sample in pendingVideoSamples) {
+            activeMuxer.writeSampleData(trackIndex, sample.buffer, sample.info)
+        }
+        pendingVideoSamples.clear()
+        if (!audioDropped && audioTrackIndex >= 0) {
+            for (sample in pendingAudioSamples) {
+                activeMuxer.writeSampleData(audioTrackIndex, sample.buffer, sample.info)
+                wroteAudioSamples = true
+            }
+        }
+        pendingAudioSamples.clear()
     }
 
     private fun drain(endOfStream: Boolean) {
@@ -205,20 +323,33 @@ internal class EglH264FrameEncoder(
         while (true) {
             val index = encoder.dequeueOutputBuffer(info, if (endOfStream) DRAIN_TIMEOUT_US else 0L)
             when {
-                index == MediaCodec.INFO_TRY_AGAIN_LATER -> return
+                index == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                    synchronized(muxerLock) { tryStartMuxerLocked(forceVideoOnly = endOfStream) }
+                    return
+                }
                 index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    if (!muxerStarted) {
-                        trackIndex = muxer?.addTrack(encoder.outputFormat) ?: -1
-                        muxer?.start()
-                        muxerStarted = trackIndex >= 0
+                    synchronized(muxerLock) {
+                        if (!muxerStarted && trackIndex < 0) {
+                            trackIndex = muxer?.addTrack(encoder.outputFormat) ?: -1
+                            videoFormatAtNanos = nanoClock()
+                            tryStartMuxerLocked(forceVideoOnly = endOfStream)
+                        }
                     }
                 }
                 index >= 0 -> {
                     val buffer = encoder.getOutputBuffer(index)
-                    if (buffer != null && info.size > 0 && muxerStarted) {
-                        buffer.position(info.offset)
-                        buffer.limit(info.offset + info.size)
-                        muxer?.writeSampleData(trackIndex, buffer, info)
+                    synchronized(muxerLock) {
+                        tryStartMuxerLocked(forceVideoOnly = endOfStream)
+                        val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                        if (buffer != null && info.size > 0 && !isConfig && !muxerStopped) {
+                            buffer.position(info.offset)
+                            buffer.limit(info.offset + info.size)
+                            if (muxerStarted) {
+                                muxer?.writeSampleData(trackIndex, buffer, info)
+                            } else if (pendingVideoSamples.size < MAX_PENDING_VIDEO) {
+                                pendingVideoSamples += PendingMuxSample.copyOf(buffer, info)
+                            }
+                        }
                     }
                     encoder.releaseOutputBuffer(index, false)
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
@@ -231,9 +362,31 @@ internal class EglH264FrameEncoder(
         }
     }
 
+    private class PendingMuxSample(
+        val buffer: ByteBuffer,
+        val info: MediaCodec.BufferInfo,
+    ) {
+        companion object {
+            fun copyOf(source: ByteBuffer, info: MediaCodec.BufferInfo): PendingMuxSample {
+                val copy = ByteArray(info.size)
+                val slice = source.duplicate()
+                slice.position(info.offset)
+                slice.limit(info.offset + info.size)
+                slice.get(copy)
+                val clonedInfo = MediaCodec.BufferInfo().apply {
+                    set(0, copy.size, info.presentationTimeUs, info.flags)
+                }
+                return PendingMuxSample(ByteBuffer.wrap(copy), clonedInfo)
+            }
+        }
+    }
+
     private companion object {
         const val DRAIN_TIMEOUT_US = 10_000L
         const val FINISH_TIMEOUT_MS = 4_000L
+        const val NANOS_PER_MILLIS = 1_000_000L
+        const val MAX_PENDING_VIDEO = 30
+        const val MAX_PENDING_AUDIO = 128
     }
 }
 
@@ -498,8 +651,18 @@ internal object AndroidScreenVideoReencoder {
                 0L
             }
             val output = File(clip.file.parentFile, "feedback-duck-video-${UUID.randomUUID()}.mp4")
-            val encoder = EglH264FrameEncoder(width, height, bitrateBps, output)
-            if (!encoder.start()) return null
+            val sourceAudio = openSourceAudio(clip.file)
+            val encoder = EglH264FrameEncoder(
+                width = width,
+                height = height,
+                bitrateBps = bitrateBps,
+                outputFile = output,
+                passthroughAudioFormat = sourceAudio?.format,
+            )
+            if (!encoder.start()) {
+                runCatching { sourceAudio?.extractor?.release() }
+                return null
+            }
             try {
                 var timeMs = startMs
                 var index = 0
@@ -511,7 +674,8 @@ internal object AndroidScreenVideoReencoder {
                     } else {
                         frame
                     }
-                    val ptsNanos = index.toLong() * 1_000_000_000L / ScreenVideoRules.FRAME_RATE
+                    // Use actual source offset so narration never drifts against dropped frames.
+                    val ptsNanos = (timeMs - startMs).coerceAtLeast(0L) * 1_000_000L
                     encoder.encodeFrame(scaled, ptsNanos)
                     if (scaled !== frame) scaled.recycle()
                     frame.recycle()
@@ -519,14 +683,23 @@ internal object AndroidScreenVideoReencoder {
                     timeMs += ScreenVideoRules.FRAME_INTERVAL_MS
                 }
                 if (index <= 0) return null
+                if (sourceAudio != null) {
+                    copyAudioSamples(sourceAudio.extractor, encoder, startMs * 1_000L, durationMs * 1_000L)
+                }
                 if (!encoder.finish()) return null
                 val size = output.length()
                 if (size <= 0L) return null
                 val spanMs = (durationMs - startMs).coerceAtLeast(1L)
                 val encodedDurationMs = (index.toLong() * 1_000L / ScreenVideoRules.FRAME_RATE)
                     .coerceIn(1L, spanMs)
-                return VideoClip(file = output, durationMs = encodedDurationMs, sizeBytes = size)
+                return VideoClip(
+                    file = output,
+                    durationMs = encodedDurationMs,
+                    sizeBytes = size,
+                    hasAudio = encoder.hasAudioTrack,
+                )
             } finally {
+                runCatching { sourceAudio?.extractor?.release() }
                 encoder.release()
             }
         } catch (_: RuntimeException) {
@@ -539,5 +712,68 @@ internal object AndroidScreenVideoReencoder {
             runCatching { retriever.release() }
         }
     }
+
+    private class SourceAudio(
+        val extractor: MediaExtractor,
+        val format: MediaFormat,
+    )
+
+    private fun openSourceAudio(file: File): SourceAudio? {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(file.absolutePath)
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("audio/")) {
+                    extractor.selectTrack(i)
+                    return SourceAudio(extractor, format)
+                }
+            }
+            extractor.release()
+            null
+        } catch (_: IOException) {
+            runCatching { extractor.release() }
+            null
+        } catch (_: RuntimeException) {
+            runCatching { extractor.release() }
+            null
+        }
+    }
+
+    private fun copyAudioSamples(
+        extractor: MediaExtractor,
+        encoder: EglH264FrameEncoder,
+        startUs: Long,
+        endUs: Long,
+    ) {
+        if (startUs > 0L) {
+            extractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+        }
+        val buffer = ByteBuffer.allocate(AUDIO_COPY_BUFFER_BYTES)
+        val info = MediaCodec.BufferInfo()
+        while (true) {
+            val size = extractor.readSampleData(buffer, 0)
+            if (size < 0) break
+            val sampleTimeUs = extractor.sampleTime
+            if (sampleTimeUs > endUs) break
+            if (sampleTimeUs >= startUs) {
+                info.offset = 0
+                info.size = size
+                info.presentationTimeUs = (sampleTimeUs - startUs).coerceAtLeast(0L)
+                info.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                    MediaCodec.BUFFER_FLAG_KEY_FRAME
+                } else {
+                    0
+                }
+                buffer.position(0)
+                buffer.limit(size)
+                encoder.writePassthroughAudio(buffer, info)
+            }
+            extractor.advance()
+        }
+    }
+
+    private const val AUDIO_COPY_BUFFER_BYTES = 65_536
 }
 

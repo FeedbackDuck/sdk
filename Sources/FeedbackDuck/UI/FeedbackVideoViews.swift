@@ -46,6 +46,14 @@ struct FeedbackStopPillView: View {
                 .accessibilityValue(FeedbackDuckVideoRules.clock(durationMs: session.elapsedSeconds * 1000))
                 .accessibilityIdentifier("feedback.video.timer")
 
+            if session.isRecordingAudio {
+                Image(systemName: "mic.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.danger)
+                    .accessibilityLabel(strings.string(for: "feedback.video.mic_active"))
+                    .accessibilityIdentifier("feedback.video.mic_active")
+            }
+
             Spacer(minLength: 8)
 
             Button {
@@ -107,13 +115,9 @@ struct FeedbackFormVideoSectionView: View {
             HStack(spacing: 12) {
                 thumbnail
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(palette.ink)
+                    Text(title).font(.subheadline.weight(.medium)).foregroundStyle(palette.ink)
                     Text(FeedbackDuckVideoRules.clock(durationMs: clip.durationMs))
-                        .font(.footnote)
-                        .monospacedDigit()
-                        .foregroundStyle(palette.muted)
+                        .font(.footnote).monospacedDigit().foregroundStyle(palette.muted)
                         .environment(\.layoutDirection, .leftToRight)
                         .accessibilityLabel(
                             FeedbackDuckTranscriptMerger.voiceOverDuration(durationMs: clip.durationMs)
@@ -124,7 +128,7 @@ struct FeedbackFormVideoSectionView: View {
                 playButton(clip: clip)
                 deleteButton(title: deleteTitle)
             }
-            Text(model.strings.string(for: "feedback.video.note"))
+            Text(model.strings.string(for: clip.hasAudio ? "feedback.video.note_audio" : "feedback.video.note"))
                 .font(.footnote)
                 .foregroundStyle(palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -303,7 +307,7 @@ struct FeedbackPreviewVideoPanelView: View {
                 .accessibilityIdentifier("feedback.video.delete")
             }
 
-            Text(model.strings.string(for: "feedback.video.note"))
+            Text(model.strings.string(for: clip.hasAudio ? "feedback.video.note_audio" : "feedback.video.note"))
                 .font(.footnote)
                 .foregroundStyle(palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -326,7 +330,6 @@ struct FeedbackPreviewVideoPanelView: View {
 /// A URL wrapper for `.sheet(item:)`.
 struct IdentifiableURL: Identifiable {
     let url: URL
-
     var id: String {
         url.absoluteString
     }

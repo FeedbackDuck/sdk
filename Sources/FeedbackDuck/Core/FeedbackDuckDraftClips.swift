@@ -5,6 +5,8 @@ struct FeedbackDuckStoredVideoClip: Codable, Sendable, Equatable {
     let path: String
     let durationMs: Int
     let sizeBytes: Int
+    /// Optional so older v4 drafts decode without audio as `nil` (treated as `false`).
+    let hasAudio: Bool?
 }
 
 /// Seam for the draft's media folder so tests never touch the file system.
