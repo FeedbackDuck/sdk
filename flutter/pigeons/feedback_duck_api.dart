@@ -34,6 +34,7 @@ class WireFields {
     required this.markup,
     required this.voice,
     required this.video,
+    required this.videoAudio,
   });
 
   WireFieldMode title;
@@ -43,6 +44,8 @@ class WireFields {
   WireVoiceMode voice;
   // Appended after `voice` so existing wire field order does not move.
   WireVideoMode video;
+  // Appended after `video` so existing wire field order does not move.
+  bool videoAudio;
 }
 
 class WireTypeOption {

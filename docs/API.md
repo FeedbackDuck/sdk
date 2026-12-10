@@ -72,11 +72,12 @@ Beta build: iOS `AppTransaction.shared` verified with `environment` `.sandbox` (
 
 ### 2.1 Fields
 
-`FeedbackDuckFields` has `title`, `email`, `screenshot`, `markup`, `voice`, and `video`.
+`FeedbackDuckFields` has `title`, `email`, `screenshot`, `markup`, `voice`, `video`, and `videoAudio`.
 `title`, `email`, and `screenshot` use `FeedbackDuckFieldMode`: `off`,
 `optional`, or `required`. `voice` uses `FeedbackDuckVoiceMode`: `off` or
 `optional`. `video` uses `FeedbackDuckVideoMode`: `off` or `optional`.
-The defaults are `optional`, `markup: true`, `voice: off`, and `video: off`.
+`videoAudio` is a `Bool` / `Boolean` that defaults to `false`.
+The defaults are `optional`, `markup: true`, `voice: off`, `video: off`, and `videoAudio: false`.
 `message` is required unless a voice note or a screen video is attached.
 
 - `off` hides the field and omits its value from the report.
@@ -85,8 +86,13 @@ The defaults are `optional`, `markup: true`, `voice: off`, and `video: off`.
   SDK shows `feedback.form.error.required` when the user tries to continue.
 - A required screenshot blocks Preview until the user turns the attach switch
   on. If no capture exists, the check does nothing.
-- A public repo forces `email`, `screenshot`, `voice`, and `video` to `off`
-  and `markup` to `false`.
+- `videoAudio: true` records device microphone narration inside the screen video
+  when `video` is `optional` and the repo is private. Host apps that enable it
+  must declare `NSMicrophoneUsageDescription` (iOS) or `RECORD_AUDIO` (Android).
+  When `videoAudio` is `false` (default), the SDK never requests microphone
+  permission for screen video.
+- A public repo forces `email`, `screenshot`, `voice`, and `video` to `off`,
+  and `markup` and `videoAudio` to `false`.
 
 
 ### 2.2 Types
@@ -243,6 +249,9 @@ to underscores.
 | `feedback.video.play` | Play video |
 | `feedback.video.delete` | Delete |
 | `feedback.video.note` | The video shows everything on the screen. It is kept for 90 days. |
+| `feedback.video.note_audio` | The video shows everything on the screen and includes your microphone audio. It is kept for 90 days. |
+| `feedback.video.mic_active` | Microphone on |
+| `feedback.video.mic_muted_notice` | Microphone access is off. Recorded without sound. |
 | `feedback.video.trim` | Trim to the last 20 s |
 | `feedback.video.trim_needed` | This video is too large. Trim it to the last 20 seconds. |
 | `feedback.video.error.declined` | Screen recording was not allowed. You can try again. |
@@ -519,6 +528,20 @@ rules, keys, and limits.
 
 ### 12.1 Config and entry points
 - `fields.video`: `off | optional`, default `off`. A public repo forces `off`.
+- `fields.videoAudio`: `bool`, default `false`. Opt-in microphone narration
+  inside screen video. Activates only when `fields.video == optional`,
+  `fields.videoAudio == true`, and the repo is private. A public repo forces
+  `false`.
+- When `fields.videoAudio == false`, the SDK never checks or requests
+  microphone permission for screen video, and host apps need no microphone
+  permission entries or Audio Data privacy declarations.
+- When `fields.videoAudio == true`, host apps must declare
+  `NSMicrophoneUsageDescription` (iOS) or `android.permission.RECORD_AUDIO`
+  (Android) and declare Audio Data in store privacy labels. If the host omits
+  the OS permission, the SDK logs one warning and records muted video without
+  crashing. If the user denies microphone permission (or mic capture drops at
+  runtime), the SDK records muted video and shows
+  `feedback.video.mic_muted_notice`.
 - The form shows `feedback.video.record` only when `fields.video == optional`,
   the repo is private, and the platform can record (iOS
   `RPScreenRecorder.isAvailable`, Android compositor available).
@@ -526,9 +549,10 @@ rules, keys, and limits.
   medium haptic. A move of 6 pt/dp cancels the long-press and keeps the drag.
   The bubble also offers the accessibility action `feedback.video.record`.
   With video off, the long-press does nothing.
-- The form hides while recording. A stop pill shows the `m:ss` timer and
-  `feedback.video.stop`. Stop returns to the form with the video row. A start
-  from the bubble opens the form after stop.
+- The form hides while recording. A stop pill shows the `m:ss` timer, a stop
+  icon (`feedback.video.stop`), and a live microphone indicator
+  (`feedback.video.mic_active`) when mic audio is active. Stop returns to the
+  form with the video row. A start from the bubble opens the form after stop.
 - The recording stops and keeps the clip on: the 30 s cap (soft haptic),
   background, an audio interruption, screen lock, rotation, a system stop, or
   3 capture errors in a row. A clip under 1 s is dropped with
@@ -540,11 +564,16 @@ rules, keys, and limits.
 - H.264 in `.mp4`, 720 px short side with the aspect ratio kept and even
   dimensions, 1 Mbps target, up to 30 fps. iOS sets
   `shouldOptimizeForNetworkUse = true` (`moov` first).
-- No audio track and no masking in v1.
-- Over 4 MiB after stop: one re-encode at 700 kbps. Still over: the form offers
-  `feedback.video.trim` (last 20 s, 700 kbps). Still over: reject with
+- Video-only by default (`fields.videoAudio == false`). When
+  `fields.videoAudio == true` and microphone capture succeeds, mono AAC-LC
+  audio (64 kbps) from the device microphone is muxed into the same `.mp4`
+  (app playback audio is never recorded).
+- Over 4 MiB after stop: one re-encode at 700 kbps (preserving the audio track
+  when present). Still over: the form offers `feedback.video.trim` (last 20 s,
+  700 kbps, preserving the retimed audio track). Still over: reject with
   `feedback.video.error.too_large`.
-- The video row and the preview show `feedback.video.note`.
+- The video row and the preview show `feedback.video.note` for muted clips,
+  and `feedback.video.note_audio` when the clip contains an audio track.
 
 ### 12.3 Report rules
 - A report with a video may have an empty message on a private repo.
@@ -556,7 +585,12 @@ rules, keys, and limits.
 
 ### 12.4 Drafts
 - `schemaVersion` 4. The clip is a sidecar `.mp4` in the draft folder. The JSON
-  keeps only the relative path, `durationMs`, and `sizeBytes`.
+  keeps only the relative path, `durationMs`, `sizeBytes`, and optional
+  `hasAudio` (defaults to `false` when omitted by older drafts).
+- On iOS, when `fields.videoAudio == true` and microphone permission is
+  granted, the SDK snapshots the host `AVAudioSession` and activates
+  `.playAndRecord` with `.defaultToSpeaker`, `.mixWithOthers`, and
+  `.allowBluetoothA2DP`, restoring the snapshot on stop or cancel.
 - Schema versions 1 to 3 still load. A missing sidecar file drops the clip
   silently.
 - Delete the sidecar on send success, on discard, and when the user deletes the

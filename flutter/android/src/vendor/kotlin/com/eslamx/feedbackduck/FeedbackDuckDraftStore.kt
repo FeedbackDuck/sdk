@@ -208,7 +208,7 @@ internal class FeedbackDuckDraftStore(
             if (!target.exists() || size <= 0L) {
                 null
             } else {
-                VideoClip(file = target, durationMs = clip.durationMs, sizeBytes = size)
+                VideoClip(file = target, durationMs = clip.durationMs, sizeBytes = size, hasAudio = clip.hasAudio)
             }
         } catch (_: IOException) {
             runCatching { target.delete() }
@@ -397,6 +397,7 @@ internal class FeedbackDuckDraftStore(
                     "file" to JsonValue.TextValue(clip.file.name),
                     "durationMs" to JsonValue.IntValue(clip.durationMs),
                     "sizeBytes" to JsonValue.IntValue(clip.sizeBytes),
+                    "hasAudio" to JsonValue.BoolValue(clip.hasAudio),
                 ),
             )
         }
@@ -466,7 +467,8 @@ internal class FeedbackDuckDraftStore(
         val sizeBytes = FeedbackJson.intField(value, "sizeBytes") ?: return null
         if (durationMs <= 0L || sizeBytes <= 0L) return null
         if (!file.isFile || file.length() <= 0L) return null
-        return VideoClip(file = file, durationMs = durationMs, sizeBytes = file.length())
+        val hasAudio = FeedbackJson.boolField(value, "hasAudio") ?: false
+        return VideoClip(file = file, durationMs = durationMs, sizeBytes = file.length(), hasAudio = hasAudio)
     }
 
     private fun decodeBase64(value: String): ByteArray? = try {

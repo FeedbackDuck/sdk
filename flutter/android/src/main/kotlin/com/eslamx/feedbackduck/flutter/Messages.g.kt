@@ -303,7 +303,8 @@ data class WireFields (
   val screenshot: WireFieldMode,
   val markup: Boolean,
   val voice: WireVoiceMode,
-  val video: WireVideoMode
+  val video: WireVideoMode,
+  val videoAudio: Boolean
 )
  {
   companion object {
@@ -314,7 +315,8 @@ data class WireFields (
       val markup = pigeonVar_list[3] as Boolean
       val voice = pigeonVar_list[4] as WireVoiceMode
       val video = pigeonVar_list[5] as WireVideoMode
-      return WireFields(title, email, screenshot, markup, voice, video)
+      val videoAudio = pigeonVar_list[6] as Boolean
+      return WireFields(title, email, screenshot, markup, voice, video, videoAudio)
     }
   }
   fun toList(): List<Any?> {
@@ -325,6 +327,7 @@ data class WireFields (
       markup,
       voice,
       video,
+      videoAudio,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -335,7 +338,7 @@ data class WireFields (
       return true
     }
     val other = other as WireFields
-    return MessagesPigeonUtils.deepEquals(this.title, other.title) && MessagesPigeonUtils.deepEquals(this.email, other.email) && MessagesPigeonUtils.deepEquals(this.screenshot, other.screenshot) && MessagesPigeonUtils.deepEquals(this.markup, other.markup) && MessagesPigeonUtils.deepEquals(this.voice, other.voice) && MessagesPigeonUtils.deepEquals(this.video, other.video)
+    return MessagesPigeonUtils.deepEquals(this.title, other.title) && MessagesPigeonUtils.deepEquals(this.email, other.email) && MessagesPigeonUtils.deepEquals(this.screenshot, other.screenshot) && MessagesPigeonUtils.deepEquals(this.markup, other.markup) && MessagesPigeonUtils.deepEquals(this.voice, other.voice) && MessagesPigeonUtils.deepEquals(this.video, other.video) && MessagesPigeonUtils.deepEquals(this.videoAudio, other.videoAudio)
   }
 
   override fun hashCode(): Int {
@@ -346,10 +349,11 @@ data class WireFields (
     result = 31 * result + MessagesPigeonUtils.deepHash(this.markup)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.voice)
     result = 31 * result + MessagesPigeonUtils.deepHash(this.video)
+    result = 31 * result + MessagesPigeonUtils.deepHash(this.videoAudio)
     return result
   }
   override fun toString(): String {
-    return "WireFields(title=$title, email=$email, screenshot=$screenshot, markup=$markup, voice=$voice, video=$video)"
+    return "WireFields(title=$title, email=$email, screenshot=$screenshot, markup=$markup, voice=$voice, video=$video, videoAudio=$videoAudio)"
   }
 }
 

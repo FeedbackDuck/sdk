@@ -104,6 +104,14 @@ struct VideoClip: Sendable, Equatable {
     let fileURL: URL
     let durationMs: Int
     let sizeBytes: Int
+    let hasAudio: Bool
+
+    init(fileURL: URL, durationMs: Int, sizeBytes: Int, hasAudio: Bool = false) {
+        self.fileURL = fileURL
+        self.durationMs = durationMs
+        self.sizeBytes = sizeBytes
+        self.hasAudio = hasAudio
+    }
 }
 
 /// One media kind of the upload contract.

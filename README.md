@@ -194,9 +194,11 @@ The config has grouped options with the same names on iOS and Android:
 
 `title`, `email`, and `screenshot` can be `off`, `optional`, or `required`.
 `voice` and `video` can each be `off` (default) or `optional`.
+`videoAudio` is a boolean (`false` by default) that opts into microphone
+narration inside screen video.
 The message is always required unless a voice note or a screen video is
 attached. A required field blocks Preview until the user fills it. On a public
-repo `email`, `screenshot`, `voice`, and `video` are always off.
+repo `email`, `screenshot`, `voice`, `video`, and `videoAudio` are always off.
 
 ```swift
 let config = FeedbackDuckConfig(
@@ -237,25 +239,35 @@ and a long-press on the bubble starts a recording. The form hides while
 recording and a stop pill shows the timer. Stop returns to the form with a
 thumbnail, the duration, play, and delete.
 
-- Up to 30 seconds, H.264 `.mp4`, 720 px short side, 1 Mbps, no audio track.
+- Up to 30 seconds, H.264 `.mp4`, 720 px short side, 1 Mbps. Video-only by
+  default (`videoAudio: false`).
+- Set `videoAudio: true` alongside `video: optional` on a private repo to mux
+  device microphone audio (mono AAC-LC, 64 kbps) into the same `.mp4`. Host
+  apps that enable `videoAudio` must declare `NSMicrophoneUsageDescription`
+  (iOS) or `android.permission.RECORD_AUDIO` (Android) and Audio Data privacy
+  labels. Leaving `videoAudio` off requires no microphone permission.
+- If a host sets `videoAudio: true` without declaring the OS permission, or
+  the user denies microphone access, the SDK records muted video instead of
+  blocking the report.
 - The clip stops and keeps on background, a call, screen lock, rotation, or
   three capture errors in a row. A clip under 1 second is dropped.
 - Over 4 MiB: one re-encode at 700 kbps, then an offer to trim to the last
-  20 seconds.
+  20 seconds (preserving the audio track when present).
 - Only the app windows are recorded. iOS uses the app-level ReplayKit capture
   and the Android compositor. The SDK bubble hides while recording. The iOS
   stop pill is a separate window. ReplayKit has no documented window
   exclusion, so check a device build if the pill must never appear.
 - The video is kept for 90 days, like every other media type.
-- No permission is needed. ReplayKit consent is a system alert on the first
-  recording.
+- Muted screen video needs no OS permission. ReplayKit consent is a system
+  alert on the first recording (first-ever `videoAudio: true` recording on iOS
+  chains the microphone permission alert and ReplayKit consent alert).
 
 ```swift
-fields: FeedbackDuckFields(video: .optional)
+fields: FeedbackDuckFields(video: .optional, videoAudio: false)
 ```
 
 ```kotlin
-fields = FeedbackDuckFields(video = FeedbackDuckVideoMode.Optional),
+fields = FeedbackDuckFields(video = FeedbackDuckVideoMode.Optional, videoAudio = false),
 ```
 
 ### Types

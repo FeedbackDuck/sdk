@@ -124,4 +124,96 @@ struct VideoSessionTests {
         await unavailableSession.start(source: .bubble)
         #expect(unavailableBox.outcome == .unavailable)
     }
+
+    @Test("Opt-in videoAudio checks permission only when enabled and falls back cleanly")
+    func optInVideoMicAudioFlow() async {
+        // Default off: never requests microphone permission.
+        let audioDefault = FakeAudioSessionController()
+        let recorderDefault = FakeVideoRecorder()
+        let sessionDefault = FeedbackDuckVideoSession(
+            recorder: recorderDefault,
+            transcoder: FakeVideoTranscoder(),
+            haptics: FakeVideoHaptics(),
+            strings: FeedbackDuckStrings(appName: "Demo"),
+            timer: FakeVideoTimer(),
+            audioSession: audioDefault,
+            allowsRecording: { true },
+            allowsMicAudio: { false },
+            onOutcome: { _ in }
+        )
+        await sessionDefault.start(source: .form)
+        #expect(audioDefault.requestPermissionCalls == 0)
+        #expect(recorderDefault.lastIncludeAudio == false)
+        #expect(!sessionDefault.isRecordingAudio)
+        sessionDefault.cancel()
+
+        // Opt-in enabled but host omitted NSMicrophoneUsageDescription: never prompts, records muted.
+        let audioMissingKey = FakeAudioSessionController()
+        audioMissingKey.hasMicrophoneUsageDescription = false
+        let recorderMissingKey = FakeVideoRecorder()
+        let sessionMissingKey = FeedbackDuckVideoSession(
+            recorder: recorderMissingKey,
+            transcoder: FakeVideoTranscoder(),
+            haptics: FakeVideoHaptics(),
+            strings: FeedbackDuckStrings(appName: "Demo"),
+            timer: FakeVideoTimer(),
+            audioSession: audioMissingKey,
+            allowsRecording: { true },
+            allowsMicAudio: { true },
+            onOutcome: { _ in }
+        )
+        await sessionMissingKey.start(source: .form)
+        #expect(audioMissingKey.requestPermissionCalls == 0)
+        #expect(recorderMissingKey.lastIncludeAudio == false)
+        #expect(!sessionMissingKey.isRecordingAudio)
+        sessionMissingKey.cancel()
+    }
+
+    @Test("Opt-in videoAudio handles permission denial and zero-audio fallback")
+    func optInVideoMicAudioDeniedAndGranted() async throws {
+        // Opt-in enabled and user denies mic: records muted with fallback flag set.
+        let audioDenied = FakeAudioSessionController()
+        audioDenied.requestedPermissionResult = false
+        let recorderDenied = FakeVideoRecorder()
+        let sessionDenied = FeedbackDuckVideoSession(
+            recorder: recorderDenied,
+            transcoder: FakeVideoTranscoder(),
+            haptics: FakeVideoHaptics(),
+            strings: FeedbackDuckStrings(appName: "Demo"),
+            timer: FakeVideoTimer(),
+            audioSession: audioDenied,
+            allowsRecording: { true },
+            allowsMicAudio: { true },
+            onOutcome: { _ in }
+        )
+        await sessionDenied.start(source: .form)
+        #expect(audioDenied.requestPermissionCalls == 1)
+        #expect(recorderDenied.lastIncludeAudio == false)
+        #expect(sessionDenied.didFallbackToMutedAudio)
+        sessionDenied.cancel()
+
+        // Opt-in enabled and granted: records with mic active, zero captured audio triggers fallback note.
+        let audioGranted = FakeAudioSessionController()
+        audioGranted.requestedPermissionResult = true
+        let recorderGranted = FakeVideoRecorder()
+        recorderGranted.stopResult = try .finished(VideoTests.makeClip(hasAudio: false))
+        let sessionGranted = FeedbackDuckVideoSession(
+            recorder: recorderGranted,
+            transcoder: FakeVideoTranscoder(),
+            haptics: FakeVideoHaptics(),
+            strings: FeedbackDuckStrings(appName: "Demo"),
+            timer: FakeVideoTimer(),
+            audioSession: audioGranted,
+            allowsRecording: { true },
+            allowsMicAudio: { true },
+            onOutcome: { _ in }
+        )
+        await sessionGranted.start(source: .bubble)
+        #expect(audioGranted.requestPermissionCalls == 1)
+        #expect(recorderGranted.lastIncludeAudio == true)
+        #expect(sessionGranted.isRecordingAudio)
+        await sessionGranted.stop()
+        #expect(!sessionGranted.isRecordingAudio)
+        #expect(sessionGranted.didFallbackToMutedAudio)
+    }
 }

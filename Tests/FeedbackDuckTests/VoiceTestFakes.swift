@@ -4,6 +4,7 @@ import Foundation
 
 @MainActor
 final class FakeAudioSessionController: FeedbackDuckAudioSessionControlling {
+    var hasMicrophoneUsageDescription = true
     var permission: AVAudioApplication.recordPermission = .granted
     var requestedPermissionResult = true
     var requestPermissionCalls = 0

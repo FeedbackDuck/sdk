@@ -117,19 +117,22 @@ internal class VideoClip(
     val file: File,
     val durationMs: Long,
     val sizeBytes: Long,
+    val hasAudio: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean =
         this === other || (
             other is VideoClip &&
                 file == other.file &&
                 durationMs == other.durationMs &&
-                sizeBytes == other.sizeBytes
+                sizeBytes == other.sizeBytes &&
+                hasAudio == other.hasAudio
             )
 
     override fun hashCode(): Int {
         var result = file.hashCode()
         result = 31 * result + durationMs.hashCode()
         result = 31 * result + sizeBytes.hashCode()
+        result = 31 * result + hasAudio.hashCode()
         return result
     }
 }

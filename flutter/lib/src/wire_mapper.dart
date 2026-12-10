@@ -13,7 +13,7 @@ extension WireConfigMapper on FeedbackDuckConfig {
       bubble: bubble.toWire(),
       shake: shake.toWire(),
       bubbleBottomInset: bubbleBottomInset,
-      fields: fields.toWire(),
+      fields: fields.toWire(isPublicRepo: publicRepo != null),
       types: types.map((option) => option.toWire()).toList(growable: false),
       sounds: sounds.toWire(),
       strings: Map<String, String>.from(strings),
@@ -55,13 +55,14 @@ extension on FeedbackDuckVideoMode {
 }
 
 extension on FeedbackDuckFields {
-  WireFields toWire() => WireFields(
+  WireFields toWire({required bool isPublicRepo}) => WireFields(
     title: title.toWire(),
     email: email.toWire(),
     screenshot: screenshot.toWire(),
     markup: markup,
     voice: voice.toWire(),
     video: video.toWire(),
+    videoAudio: isPublicRepo ? false : videoAudio,
   );
 }
 

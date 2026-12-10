@@ -112,6 +112,8 @@ extension FeedbackDuckFormModel {
         recordedVideoClip = clip
         videoNeedsTrim = needsTrim
         videoThumbnail = nil
-        videoError = nil
+        videoError = videoSession.didFallbackToMutedAudio
+            ? strings.string(for: "feedback.video.mic_muted_notice")
+            : nil
     }
 }

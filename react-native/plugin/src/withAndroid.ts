@@ -41,7 +41,7 @@ export const withFeedbackDuckAndroid: ConfigPlugin<FeedbackDuckPluginProps> = (c
     return c;
   });
 
-  if (props.voice) {
+  if (props.voice || props.videoAudio) {
     nextConfig = AndroidConfig.Permissions.withPermissions(nextConfig, [
       'android.permission.RECORD_AUDIO',
     ]);

@@ -104,6 +104,7 @@ internal data class FeedbackDuckUiState(
     val editorError: FeedbackFormFieldError? = null,
     val isEncodingScreenshot: Boolean = false,
     val canRecordScreen: Boolean = false,
+    val canRecordVideoAudio: Boolean = false,
     val isRecordingScreen: Boolean = false,
     val isFinalizingScreenVideo: Boolean = false,
     val screenRecordingElapsedMs: Long = 0L,
@@ -254,6 +255,12 @@ internal class FeedbackDuckFormModel(
         hostDeclaresRecordAudio = hostDeclaresRecordAudio,
     )
     private val videoEnabled = fields.video != FeedbackDuckVideoMode.Off && !isPublic
+    private val videoAudioRequested = ScreenVideoEntryRules.wantsMicAudio(
+        videoMode = fields.video,
+        videoAudio = fields.videoAudio,
+        isPublicRepo = isPublic,
+    )
+    private val canRecordVideoAudio = videoAudioRequested && hostDeclaresRecordAudio
     private val canRecordScreen = ScreenVideoEntryRules.canRecordScreen(
         videoMode = fields.video,
         isPublicRepo = isPublic,
@@ -266,6 +273,8 @@ internal class FeedbackDuckFormModel(
     private var videoStopRequested: Boolean = false
     private var videoDiscardNextResult: Boolean = false
     private var videoOpenFormAfterStop: Boolean = false
+    private var videoRequestedAudio: Boolean = false
+    private var videoMicFallbackPending: Boolean = false
 
     // Voice dictation state. Every writer runs on the main thread.
     private var voiceBaseText: String = ""
@@ -462,6 +471,7 @@ internal class FeedbackDuckFormModel(
             appName = config.appName,
             canRecordVoice = canRecordVoice,
             canRecordScreen = canRecordScreen,
+            canRecordVideoAudio = canRecordVideoAudio,
             videoClip = if (videoEnabled) initialVideoClip else null,
             hasScreenshotCapture = originalCapture != null,
             isScreenshotAttached = fields.screenshot == FeedbackDuckFieldMode.Required &&
@@ -772,7 +782,11 @@ internal class FeedbackDuckFormModel(
      * opens once the clip is ready (decision 4).
      */
     @Suppress("ReturnCount")
-    fun beginScreenRecording(openFormAfterStop: Boolean = false): Boolean {
+    fun beginScreenRecording(
+        openFormAfterStop: Boolean = false,
+        micPermissionGranted: Boolean = false,
+        micPermissionDeniedFallback: Boolean = false,
+    ): Boolean {
         val session = screenVideoSession ?: return false
         if (!canRecordScreen) return false
         val current = _uiState.value
@@ -782,10 +796,16 @@ internal class FeedbackDuckFormModel(
             return false
         }
         if (current.isRecordingVoice) stopVoiceRecording()
+        if (videoAudioRequested && !hostDeclaresRecordAudio) {
+            logMissingRecordAudioOnce()
+        }
+        val includeAudio = canRecordVideoAudio && micPermissionGranted
         videoOpenFormAfterStop = openFormAfterStop
         videoStopRequested = false
         videoDiscardNextResult = false
-        if (!session.start(videoListener)) return false
+        videoRequestedAudio = includeAudio
+        videoMicFallbackPending = canRecordVideoAudio && !includeAudio && micPermissionDeniedFallback
+        if (!session.start(videoListener, includeAudio = includeAudio)) return false
         _uiState.update {
             it.copy(
                 isRecordingScreen = true,
@@ -919,15 +939,24 @@ internal class FeedbackDuckFormModel(
             file = result.file,
             durationMs = ScreenVideoRules.clampedDurationMillis(result.durationMs),
             sizeBytes = result.sizeBytes,
+            hasAudio = result.hasAudio,
         )
         val overCap = clip.sizeBytes > ScreenVideoRules.MAX_FILE_BYTES
+        val micFallback = videoMicFallbackPending || (videoRequestedAudio && !clip.hasAudio)
+        videoRequestedAudio = false
+        videoMicFallbackPending = false
+        val notice = when {
+            overCap -> ScreenVideoNotice.TooLarge
+            micFallback -> ScreenVideoNotice.MicMutedFallback
+            else -> null
+        }
         _uiState.update { state ->
             state.copy(
                 isRecordingScreen = false,
                 isFinalizingScreenVideo = false,
                 screenRecordingElapsedMs = clip.durationMs,
                 videoClip = clip,
-                videoNotice = if (overCap) ScreenVideoNotice.TooLarge else null,
+                videoNotice = notice,
                 videoTrimAvailable = overCap,
                 videoError = null,
                 screenRecordingAutoStopCount = if (reason == ScreenVideoStopReason.Auto) {
@@ -1732,6 +1761,22 @@ internal class FeedbackDuckFormModel(
                     videoError = FeedbackFormFieldError.VIDEO_INVALID,
                 )
                 FeedbackProblem.BAD_APP_ID -> state.copy(messageError = FeedbackFormFieldError.REJECTED)
+            }
+        }
+    }
+
+    private companion object {
+        @Volatile
+        private var didLogMissingRecordAudio = false
+
+        fun logMissingRecordAudioOnce() {
+            if (didLogMissingRecordAudio) return
+            didLogMissingRecordAudio = true
+            runCatching {
+                android.util.Log.w(
+                    "FeedbackDuck",
+                    "fields.videoAudio is enabled, but RECORD_AUDIO is missing from the host manifest. Recording muted.",
+                )
             }
         }
     }

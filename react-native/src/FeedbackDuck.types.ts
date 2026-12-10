@@ -18,6 +18,11 @@ export interface FeedbackDuckFields {
   voice?: FeedbackDuckVoiceMode;
   /** Screen video recording. Private repos only. Default: `'off'`. */
   video?: FeedbackDuckVideoMode;
+  /**
+   * Opt-in microphone audio inside screen video. Private repos only. Default: `false`.
+   * Requires host microphone permissions (`NSMicrophoneUsageDescription` on iOS, `RECORD_AUDIO` on Android).
+   */
+  videoAudio?: boolean;
 }
 
 export interface FeedbackDuckTypeIcon {

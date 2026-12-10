@@ -235,6 +235,7 @@ struct WireFields: Hashable, CustomStringConvertible {
   var markup: Bool
   var voice: WireVoiceMode
   var video: WireVideoMode
+  var videoAudio: Bool
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -245,6 +246,7 @@ struct WireFields: Hashable, CustomStringConvertible {
     let markup = pigeonVar_list[3] as! Bool
     let voice = pigeonVar_list[4] as! WireVoiceMode
     let video = pigeonVar_list[5] as! WireVideoMode
+    let videoAudio = pigeonVar_list[6] as! Bool
 
     return WireFields(
       title: title,
@@ -252,7 +254,8 @@ struct WireFields: Hashable, CustomStringConvertible {
       screenshot: screenshot,
       markup: markup,
       voice: voice,
-      video: video
+      video: video,
+      videoAudio: videoAudio
     )
   }
   func toList() -> [Any?] {
@@ -263,13 +266,14 @@ struct WireFields: Hashable, CustomStringConvertible {
       markup,
       voice,
       video,
+      videoAudio,
     ]
   }
   static func == (lhs: WireFields, rhs: WireFields) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return MessagesPigeonInternal.deepEquals(lhs.title, rhs.title) && MessagesPigeonInternal.deepEquals(lhs.email, rhs.email) && MessagesPigeonInternal.deepEquals(lhs.screenshot, rhs.screenshot) && MessagesPigeonInternal.deepEquals(lhs.markup, rhs.markup) && MessagesPigeonInternal.deepEquals(lhs.voice, rhs.voice) && MessagesPigeonInternal.deepEquals(lhs.video, rhs.video)
+    return MessagesPigeonInternal.deepEquals(lhs.title, rhs.title) && MessagesPigeonInternal.deepEquals(lhs.email, rhs.email) && MessagesPigeonInternal.deepEquals(lhs.screenshot, rhs.screenshot) && MessagesPigeonInternal.deepEquals(lhs.markup, rhs.markup) && MessagesPigeonInternal.deepEquals(lhs.voice, rhs.voice) && MessagesPigeonInternal.deepEquals(lhs.video, rhs.video) && MessagesPigeonInternal.deepEquals(lhs.videoAudio, rhs.videoAudio)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -280,10 +284,11 @@ struct WireFields: Hashable, CustomStringConvertible {
     MessagesPigeonInternal.deepHash(value: markup, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: voice, hasher: &hasher)
     MessagesPigeonInternal.deepHash(value: video, hasher: &hasher)
+    MessagesPigeonInternal.deepHash(value: videoAudio, hasher: &hasher)
   }
 
   public var description: String {
-    return "WireFields(title: \(String(describing: title)), email: \(String(describing: email)), screenshot: \(String(describing: screenshot)), markup: \(String(describing: markup)), voice: \(String(describing: voice)), video: \(String(describing: video)))"
+    return "WireFields(title: \(String(describing: title)), email: \(String(describing: email)), screenshot: \(String(describing: screenshot)), markup: \(String(describing: markup)), voice: \(String(describing: voice)), video: \(String(describing: video)), videoAudio: \(String(describing: videoAudio)))"
   }
 }
 

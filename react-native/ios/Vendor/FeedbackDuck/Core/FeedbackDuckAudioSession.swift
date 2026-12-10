@@ -77,13 +77,25 @@ extension AVAudioSession: FeedbackDuckAudioSessionBacking {}
 
 @MainActor
 protocol FeedbackDuckAudioSessionControlling: AnyObject {
+    var hasMicrophoneUsageDescription: Bool { get }
     func currentRecordPermission() -> AVAudioApplication.recordPermission
     func requestRecordPermission() async -> Bool
     func beginRecordingSession() throws -> AudioSessionSnapshot
+    func beginVideoRecordingSession() throws -> AudioSessionSnapshot
     func beginPlaybackSession() throws -> AudioSessionSnapshot
     func restoreSession(_ snapshot: AudioSessionSnapshot)
     func startObservingEvents(onEvent: @escaping @MainActor (AudioSessionInterruptionEvent) -> Void) -> AnyObject?
     func stopObservingEvents(_ token: AnyObject?)
+}
+
+extension FeedbackDuckAudioSessionControlling {
+    var hasMicrophoneUsageDescription: Bool {
+        true
+    }
+
+    func beginVideoRecordingSession() throws -> AudioSessionSnapshot {
+        try beginRecordingSession()
+    }
 }
 
 @MainActor
@@ -106,6 +118,10 @@ final class AVAudioSessionController: FeedbackDuckAudioSessionControlling {
         self.notificationCenter = notificationCenter
     }
 
+    var hasMicrophoneUsageDescription: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") != nil
+    }
+
     func currentRecordPermission() -> AVAudioApplication.recordPermission {
         AVAudioApplication.shared.recordPermission
     }
@@ -117,7 +133,7 @@ final class AVAudioSessionController: FeedbackDuckAudioSessionControlling {
         case .denied:
             return false
         case .undetermined:
-            guard Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") != nil else {
+            guard hasMicrophoneUsageDescription else {
                 return false
             }
             return await AVAudioApplication.requestRecordPermission()
@@ -128,6 +144,15 @@ final class AVAudioSessionController: FeedbackDuckAudioSessionControlling {
 
     func beginRecordingSession() throws -> AudioSessionSnapshot {
         try activateSession(category: .record)
+    }
+
+    /// Uses `.playAndRecord` with `.defaultToSpeaker` and `.mixWithOthers` so screen video
+    /// narration never silences the host app's own playback during bug repros.
+    func beginVideoRecordingSession() throws -> AudioSessionSnapshot {
+        try activateSession(
+            category: .playAndRecord,
+            options: [.defaultToSpeaker, .mixWithOthers, .allowBluetoothA2DP]
+        )
     }
 
     func beginPlaybackSession() throws -> AudioSessionSnapshot {
@@ -157,10 +182,13 @@ final class AVAudioSessionController: FeedbackDuckAudioSessionControlling {
         (token as? SessionObserverToken)?.stop()
     }
 
-    private func activateSession(category: AVAudioSession.Category) throws -> AudioSessionSnapshot {
+    private func activateSession(
+        category: AVAudioSession.Category,
+        options: AVAudioSession.CategoryOptions = []
+    ) throws -> AudioSessionSnapshot {
         let snapshot = currentSnapshot()
         do {
-            try session.setCategory(category, mode: .default, options: [])
+            try session.setCategory(category, mode: .default, options: options)
             try session.setActive(true, options: [])
             return snapshot.activatingSession()
         } catch {

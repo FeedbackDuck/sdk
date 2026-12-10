@@ -9,7 +9,13 @@ export interface FeedbackDuckPluginProps {
    */
   voice?: boolean;
   /**
-   * Override iOS NSMicrophoneUsageDescription when `voice` is true.
+   * Enable microphone permission for opt-in screen video audio (`fields.videoAudio`).
+   * Adds only NSMicrophoneUsageDescription (iOS) and RECORD_AUDIO (Android), without
+   * speech recognition. Default: false
+   */
+  videoAudio?: boolean;
+  /**
+   * Override iOS NSMicrophoneUsageDescription when `voice` or `videoAudio` is true.
    */
   microphonePermission?: string;
   /**
@@ -35,4 +41,4 @@ const withFeedbackDuck: ConfigPlugin<FeedbackDuckPluginProps | undefined> = (
   return nextConfig;
 };
 
-export default createRunOncePlugin(withFeedbackDuck, '@feedback-duck/react-native', '3.2.2');
+export default createRunOncePlugin(withFeedbackDuck, '@feedback-duck/react-native', '3.3.0');

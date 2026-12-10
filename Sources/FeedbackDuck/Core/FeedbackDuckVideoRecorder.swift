@@ -13,9 +13,15 @@ protocol FeedbackDuckVideoRecording: AnyObject {
     /// Three capture errors in a row. Stop and keep.
     var onCaptureFailure: (@MainActor () -> Void)? { get set }
 
-    func start() async -> FeedbackDuckVideoStartOutcome
+    func start(includeAudio: Bool) async -> FeedbackDuckVideoStartOutcome
     func stop() async -> FeedbackDuckVideoStopOutcome
     func cancel()
+}
+
+extension FeedbackDuckVideoRecording {
+    func start() async -> FeedbackDuckVideoStartOutcome {
+        await start(includeAudio: false)
+    }
 }
 
 /// ReplayKit app capture into H.264 MP4.
@@ -32,17 +38,23 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
     var onCaptureFailure: (@MainActor () -> Void)?
 
     private let recorder: RPScreenRecorder
+    private let audioSession: any FeedbackDuckAudioSessionControlling
     private let writer = FeedbackDuckVideoAssetWriter()
     private let captureErrors = FeedbackDuckCaptureErrorTracker()
     private var availabilityObservation: NSKeyValueObservation?
     private var recordingObservation: NSKeyValueObservation?
     private var observerTokens: [NSObjectProtocol] = []
+    private var savedAudioSession: AudioSessionSnapshot?
     private var isCapturing = false
     private var didRequestStop = false
     private var startOrientation: UIDeviceOrientation = .portrait
 
-    init(recorder: RPScreenRecorder = .shared()) {
+    init(
+        recorder: RPScreenRecorder = .shared(),
+        audioSession: any FeedbackDuckAudioSessionControlling = AVAudioSessionController()
+    ) {
         self.recorder = recorder
+        self.audioSession = audioSession
         super.init()
         recorder.isMicrophoneEnabled = false
         recorder.isCameraEnabled = false
@@ -65,12 +77,22 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
         recorder.isAvailable
     }
 
-    func start() async -> FeedbackDuckVideoStartOutcome {
+    func start(includeAudio: Bool) async -> FeedbackDuckVideoStartOutcome {
         guard recorder.isAvailable else { return .unavailable }
         guard !isCapturing else { return .started }
         captureErrors.reset()
         didRequestStop = false
-        await writer.reset()
+
+        var effectiveAudio = false
+        if includeAudio {
+            if let snapshot = try? audioSession.beginVideoRecordingSession() {
+                savedAudioSession = snapshot
+                effectiveAudio = true
+            }
+        }
+        // Always set explicitly so ReplayKit never carries over a prior session's mic flag.
+        recorder.isMicrophoneEnabled = effectiveAudio
+        await writer.reset(includeAudio: effectiveAudio)
 
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
         startOrientation = UIDevice.current.orientation
@@ -78,11 +100,12 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
 
         let started: FeedbackDuckVideoStartOutcome = await withCheckedContinuation { continuation in
             recorder.startCapture(
-                handler: Self.makeSampleHandler(owner: self),
+                handler: Self.makeSampleHandler(owner: self, includeAudio: effectiveAudio),
                 completionHandler: Self.makeStartCompletion(owner: self, continuation: continuation)
             )
         }
         if started != .started {
+            restoreAudioSessionAndMicFlag()
             await writer.reset()
         }
         return started
@@ -94,6 +117,7 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
         guard isCapturing else {
             removeObservers()
             endOrientationNotifications()
+            restoreAudioSessionAndMicFlag()
             return await writer.finish()
         }
         didRequestStop = true
@@ -101,6 +125,7 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
         isCapturing = false
         removeObservers()
         endOrientationNotifications()
+        restoreAudioSessionAndMicFlag()
         return await writer.finish()
     }
 
@@ -109,6 +134,7 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
         didRequestStop = true
         removeObservers()
         endOrientationNotifications()
+        restoreAudioSessionAndMicFlag()
         // Capture recorder and writer strongly so teardown/reconfigure never leaves
         // ReplayKit capturing after this wrapper deallocates.
         let activeRecorder = recorder
@@ -129,9 +155,17 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
 
     typealias SampleHandler = @Sendable (CMSampleBuffer, RPSampleBufferType, (any Error)?) -> Void
 
-    nonisolated static func makeSampleHandler(owner: FeedbackDuckReplayKitRecorder) -> SampleHandler {
+    nonisolated static func makeSampleHandler(
+        owner: FeedbackDuckReplayKitRecorder,
+        includeAudio: Bool = false
+    ) -> SampleHandler {
         { [weak owner] sampleBuffer, bufferType, error in
-            owner?.handle(sampleBuffer: sampleBuffer, type: bufferType, error: error)
+            owner?.handle(
+                sampleBuffer: sampleBuffer,
+                type: bufferType,
+                error: error,
+                includeAudio: includeAudio
+            )
         }
     }
 
@@ -213,9 +247,18 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
     private nonisolated func handle(
         sampleBuffer: CMSampleBuffer,
         type: RPSampleBufferType,
-        error: (any Error)?
+        error: (any Error)?,
+        includeAudio: Bool
     ) {
-        // No audio track: only video buffers reach the writer.
+        if type == .audioMic {
+            guard includeAudio, error == nil,
+                  CMSampleBufferDataIsReady(sampleBuffer),
+                  CMSampleBufferGetNumSamples(sampleBuffer) > 0
+            else { return }
+            writer.appendAudio(sampleBuffer)
+            return
+        }
+        // Only video and (when enabled) mic audio reach the writer. Skip `.audioApp`.
         guard type == .video else { return }
         if error != nil {
             if captureErrors.recordError() {
@@ -230,6 +273,14 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
             return
         }
         writer.append(sampleBuffer)
+    }
+
+    private func restoreAudioSessionAndMicFlag() {
+        recorder.isMicrophoneEnabled = false
+        if let snapshot = savedAudioSession {
+            savedAudioSession = nil
+            audioSession.restoreSession(snapshot)
+        }
     }
 
     private func stopCapture() async {
@@ -261,9 +312,11 @@ final class FeedbackDuckReplayKitRecorder: NSObject, FeedbackDuckVideoRecording 
         guard taskID != .invalid else { return }
         UIApplication.shared.endBackgroundTask(taskID)
     }
+}
 
-    // MARK: - Interruptions
+// MARK: - Interruptions
 
+extension FeedbackDuckReplayKitRecorder {
     private func installObservers() {
         guard observerTokens.isEmpty else { return }
         // A background jump, a phone call, or data protection ends the clip and keeps it.

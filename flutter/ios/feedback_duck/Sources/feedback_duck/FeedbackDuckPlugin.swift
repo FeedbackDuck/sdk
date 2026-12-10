@@ -161,7 +161,8 @@ public final class FeedbackDuckPlugin: NSObject, FlutterPlugin, FeedbackDuckHost
             screenshot: mapFieldMode(fields.screenshot),
             markup: fields.markup,
             voice: mapVoiceMode(fields.voice),
-            video: mapVideoMode(fields.video)
+            video: mapVideoMode(fields.video),
+            videoAudio: fields.videoAudio
         )
     }
 

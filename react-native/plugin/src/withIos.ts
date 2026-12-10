@@ -60,7 +60,7 @@ export const withFeedbackDuckIos: ConfigPlugin<FeedbackDuckPluginProps> = (confi
     return c;
   });
 
-  if (props.voice) {
+  if (props.voice || props.videoAudio) {
     nextConfig = withInfoPlist(nextConfig, (c) => {
       if (props.microphonePermission !== undefined) {
         c.modResults.NSMicrophoneUsageDescription = props.microphonePermission;
@@ -68,10 +68,12 @@ export const withFeedbackDuckIos: ConfigPlugin<FeedbackDuckPluginProps> = (confi
         c.modResults.NSMicrophoneUsageDescription = DEFAULT_MICROPHONE_PERMISSION;
       }
 
-      if (props.speechRecognitionPermission !== undefined) {
-        c.modResults.NSSpeechRecognitionUsageDescription = props.speechRecognitionPermission;
-      } else if (!c.modResults.NSSpeechRecognitionUsageDescription) {
-        c.modResults.NSSpeechRecognitionUsageDescription = DEFAULT_SPEECH_RECOGNITION_PERMISSION;
+      if (props.voice) {
+        if (props.speechRecognitionPermission !== undefined) {
+          c.modResults.NSSpeechRecognitionUsageDescription = props.speechRecognitionPermission;
+        } else if (!c.modResults.NSSpeechRecognitionUsageDescription) {
+          c.modResults.NSSpeechRecognitionUsageDescription = DEFAULT_SPEECH_RECOGNITION_PERMISSION;
+        }
       }
 
       return c;
