@@ -12,6 +12,75 @@ enum FeedbackBubbleInteraction {
     static func isDrag(_ translation: CGSize) -> Bool {
         hypot(translation.width, translation.height) >= dragThreshold
     }
+
+    /// True when movement should start dragging the bubble. A touch that already triggered
+    /// a long-press recording ignores later finger shift as the user lifts.
+    static func shouldStartDrag(_ translation: CGSize, didFireLongPress: Bool) -> Bool {
+        !didFireLongPress && isDrag(translation)
+    }
+}
+
+/// Pure touch state machine for the floating bubble. Keeps tap, drag, long-press,
+/// and system-alert cancellation race-free regardless of SwiftUI callback ordering.
+struct FeedbackBubbleTouchState: Equatable {
+    private(set) var touchActive = false
+    private(set) var isDragging = false
+    private(set) var didFireLongPress = false
+
+    enum ChangeAction: Equatable { case none, startLongPress, beginDrag, continueDrag }
+    enum EndAction: Equatable { case none, tap, finishDrag }
+
+    /// Processes a touch/move event and returns the side effect to run.
+    mutating func handleChanged(translation: CGSize, canStartRecording: Bool) -> ChangeAction {
+        var startedLongPress = false
+        if !touchActive {
+            touchActive = true
+            didFireLongPress = false
+            startedLongPress = canStartRecording
+        }
+        guard FeedbackBubbleInteraction.shouldStartDrag(
+            translation,
+            didFireLongPress: didFireLongPress
+        ) else {
+            return startedLongPress ? .startLongPress : .none
+        }
+        if !isDragging {
+            isDragging = true
+            return .beginDrag
+        }
+        return .continueDrag
+    }
+
+    /// Marks that the hold timer fired. Returns false if the touch already dragged or ended.
+    mutating func handleLongPressFired() -> Bool {
+        guard touchActive, !isDragging, !didFireLongPress else { return false }
+        didFireLongPress = true
+        return true
+    }
+
+    /// Processes normal gesture end. If cancellation already cleared `touchActive`, returns `.none`.
+    mutating func handleEnded() -> EndAction {
+        guard touchActive else { return .none }
+        let wasDragging = isDragging
+        let hadLongPress = didFireLongPress
+        touchActive = false
+        isDragging = false
+        didFireLongPress = false
+        if wasDragging {
+            return .finishDrag
+        }
+        return hadLongPress ? .none : .tap
+    }
+
+    /// Clears state when a system alert (such as ReplayKit consent) cancels a live gesture.
+    /// Returns true when an active touch was aborted.
+    mutating func handleCancelled() -> Bool {
+        guard touchActive else { return false }
+        touchActive = false
+        isDragging = false
+        didFireLongPress = false
+        return true
+    }
 }
 
 /// Visual circle and Feedback Duck mark for the 52 pt floating bubble.
@@ -57,11 +126,9 @@ struct FeedbackBubbleOverlay: View {
     @State private var savedPosition: BubblePosition
     /// Window-space center while the finger moves the bubble. Nil at rest.
     @State private var dragCenter: CGPoint?
-    @State private var isDragging = false
-    /// True from the first change of one touch until it ends. Starts one long-press timer.
-    @State private var touchActive = false
-    @State private var didFireLongPress = false
+    @State private var touchState = FeedbackBubbleTouchState()
     @State private var longPressTask: Task<Void, Never>?
+    @GestureState private var isGestureActive = false
 
     init(
         theme: FeedbackDuckTheme,
@@ -137,6 +204,10 @@ struct FeedbackBubbleOverlay: View {
                 }
         }
         .ignoresSafeArea(.all)
+        .onChange(of: isGestureActive) { _, active in
+            guard !active else { return }
+            resetCancelledGestureIfNeeded()
+        }
         .onDisappear {
             cancelLongPress()
             onBubbleFrameChange?(.zero)
@@ -167,6 +238,9 @@ struct FeedbackBubbleOverlay: View {
         isRTL: Bool
     ) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .updating($isGestureActive) { _, state, _ in
+                state = true
+            }
             .onChanged { value in
                 handleDragChanged(
                     value,
@@ -192,15 +266,20 @@ struct FeedbackBubbleOverlay: View {
         containerSize: CGSize,
         safeMargins: BubbleGeometry.SafeMargins
     ) {
-        if !touchActive {
-            touchActive = true
-            didFireLongPress = false
+        let action = touchState.handleChanged(
+            translation: value.translation,
+            canStartRecording: canStartRecording && onRecord != nil
+        )
+        switch action {
+        case .none:
+            return
+        case .startLongPress:
             scheduleLongPress()
-        }
-        guard FeedbackBubbleInteraction.isDrag(value.translation) else { return }
-        if !isDragging {
-            isDragging = true
+            return
+        case .beginDrag:
             cancelLongPress()
+        case .continueDrag:
+            break
         }
         // 1:1 tracking in physical window coordinates: no easing or animation while dragging.
         dragCenter = BubbleGeometry.clampedDragCenter(
@@ -222,15 +301,14 @@ struct FeedbackBubbleOverlay: View {
         isRTL: Bool
     ) {
         cancelLongPress()
-        defer {
-            touchActive = false
-            isDragging = false
-        }
-        guard isDragging else {
-            if !didFireLongPress {
-                onTap()
-            }
+        switch touchState.handleEnded() {
+        case .none:
             return
+        case .tap:
+            onTap()
+            return
+        case .finishDrag:
+            break
         }
         let proposed = CGPoint(
             x: restedCenter.x + value.translation.width,
@@ -255,8 +333,7 @@ struct FeedbackBubbleOverlay: View {
         longPressTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(FeedbackBubbleInteraction.longPressDuration))
             longPressTask = nil
-            guard !Task.isCancelled, !isDragging else { return }
-            didFireLongPress = true
+            guard !Task.isCancelled, touchState.handleLongPressFired() else { return }
             onRecord?()
         }
     }
@@ -264,6 +341,17 @@ struct FeedbackBubbleOverlay: View {
     private func cancelLongPress() {
         longPressTask?.cancel()
         longPressTask = nil
+    }
+
+    /// SwiftUI cancels DragGesture without calling `.onEnded` when a system alert (such as
+    /// ReplayKit consent) interrupts a live touch. Clear touch state so the next hold works.
+    private func resetCancelledGestureIfNeeded() {
+        cancelLongPress()
+        guard touchState.handleCancelled() else { return }
+        // A gesture cancelled mid-drag returns to the last saved edge without overwriting it.
+        if dragCenter != nil {
+            dragCenter = nil
+        }
     }
 
     private func reportBubbleFrame(center: CGPoint) {
@@ -275,6 +363,30 @@ struct FeedbackBubbleOverlay: View {
                 width: BubbleGeometry.diameter,
                 height: BubbleGeometry.diameter
             )
+        )
+    }
+}
+
+@MainActor
+extension FeedbackBubbleOverlay {
+    init(
+        runtime: FeedbackDuckRuntime,
+        onBubbleFrameChange: ((CGRect) -> Void)? = nil
+    ) {
+        self.init(
+            theme: runtime.config.theme,
+            bottomInset: runtime.config.bubbleBottomInset,
+            preferences: runtime.preferences,
+            label: runtime.strings.string(for: "feedback.bubble.label"),
+            onTap: {
+                FeedbackDuck.present(trigger: .bubble)
+            },
+            canStartRecording: runtime.canStartVideoFromBubble,
+            recordLabel: runtime.strings.string(for: "feedback.video.record"),
+            onRecord: {
+                runtime.startVideoRecording(source: .bubble)
+            },
+            onBubbleFrameChange: onBubbleFrameChange
         )
     }
 }

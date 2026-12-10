@@ -23,13 +23,103 @@ struct VideoRulesTests {
         )
     }
 
-    @Test("Long-press cancels at 6 points of movement")
+    @Test("Long-press cancels at 6 points of movement and suppresses drag after firing")
     func dragThreshold() {
         #expect(!FeedbackBubbleInteraction.isDrag(CGSize(width: 0, height: 0)))
         #expect(!FeedbackBubbleInteraction.isDrag(CGSize(width: 5.9, height: 0)))
         #expect(!FeedbackBubbleInteraction.isDrag(CGSize(width: 0, height: -5.9)))
         #expect(FeedbackBubbleInteraction.isDrag(CGSize(width: 6, height: 0)))
         #expect(FeedbackBubbleInteraction.isDrag(CGSize(width: 4.3, height: 4.3)))
+        #expect(FeedbackBubbleInteraction.shouldStartDrag(CGSize(width: 8, height: 0), didFireLongPress: false))
+        #expect(!FeedbackBubbleInteraction.shouldStartDrag(CGSize(width: 8, height: 0), didFireLongPress: true))
+    }
+
+    @Test("Bubble touch state handles tap, drag, long-press suppression, and system cancellation")
+    func bubbleTouchStateTransitions() {
+        // Plain tap without long-press firing.
+        var tapState = FeedbackBubbleTouchState()
+        let tapStart = tapState.handleChanged(translation: .zero, canStartRecording: true)
+        let tapEnd = tapState.handleEnded()
+        let tapCancelAfterEnd = tapState.handleCancelled()
+        #expect(tapStart == .startLongPress)
+        #expect(tapEnd == .tap)
+        #expect(!tapCancelAfterEnd)
+
+        // Drag cancels long-press and prevents late timer fire.
+        var dragState = FeedbackBubbleTouchState()
+        let dragStart = dragState.handleChanged(translation: .zero, canStartRecording: true)
+        let dragMove = dragState.handleChanged(translation: CGSize(width: 8, height: 0), canStartRecording: true)
+        let lateFire = dragState.handleLongPressFired()
+        let dragEnd = dragState.handleEnded()
+        #expect(dragStart == .startLongPress)
+        #expect(dragMove == .beginDrag)
+        #expect(!lateFire)
+        #expect(dragEnd == .finishDrag)
+
+        // Long-press suppresses later drag and tap on normal end.
+        var longPressState = FeedbackBubbleTouchState()
+        let lpStart = longPressState.handleChanged(translation: .zero, canStartRecording: true)
+        let lpFired = longPressState.handleLongPressFired()
+        let lpMove = longPressState.handleChanged(translation: CGSize(width: 12, height: 0), canStartRecording: true)
+        let lpEnd = longPressState.handleEnded()
+        #expect(lpStart == .startLongPress)
+        #expect(lpFired)
+        #expect(lpMove == .none)
+        #expect(lpEnd == .none)
+
+        // System alert cancels gesture (no onEnded) or resets before onEnded: never taps, next hold works.
+        var cancelledState = FeedbackBubbleTouchState()
+        let cancelStart = cancelledState.handleChanged(translation: .zero, canStartRecording: true)
+        let cancelFired = cancelledState.handleLongPressFired()
+        let didCancel = cancelledState.handleCancelled()
+        let endAfterCancel = cancelledState.handleEnded()
+        let nextHold = cancelledState.handleChanged(translation: .zero, canStartRecording: true)
+        #expect(cancelStart == .startLongPress)
+        #expect(cancelFired)
+        #expect(didCancel)
+        #expect(endAfterCancel == .none)
+        #expect(nextHold == .startLongPress)
+    }
+
+    @Test("SwiftUI .feedbackDuck() modifier passes recording config and callback to bubble overlay")
+    @MainActor
+    func hostModifierPassesRecordingWiring() async throws {
+        let suite = "feedback-duck-host-modifier-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let recorder = FakeVideoRecorder()
+        let draftURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("feedback-duck-host-modifier-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: draftURL) }
+        let runtime = FeedbackDuckRuntime(
+            config: FeedbackDuckConfig(
+                appId: "demo-ios",
+                appName: "Demo",
+                endpoint: TestSupport.endpoint,
+                fields: FeedbackDuckFields(video: .optional)
+            ),
+            state: FeedbackDuckState(bubbleEnabled: true),
+            store: FeedbackDuckDraftStore(fileURL: draftURL),
+            client: FeedbackDuckClient(
+                transport: FakeTransport(responses: []),
+                endpoint: TestSupport.endpoint
+            ),
+            preferences: FeedbackDuckPreferences(defaults: defaults),
+            diagnostics: UploadFixtures.diagnostics,
+            betaCheck: { false },
+            videoRecorder: recorder,
+            videoTranscoder: FakeVideoTranscoder()
+        )
+
+        let bubble = FeedbackDuckHostModifier.makeBubbleOverlay(runtime: runtime)
+        #expect(bubble.canStartRecording)
+        #expect(bubble.recordLabel == runtime.strings.string(for: "feedback.video.record"))
+        #expect(bubble.onRecord != nil)
+
+        bubble.onRecord?()
+        #expect(await waitUntil { recorder.startCalls == 1 })
+        runtime.videoSession.cancel()
     }
 
     @Test("Timer text, cap, minimum length, and 20 s trim window")
