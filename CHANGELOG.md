@@ -2,6 +2,13 @@
 
 All notable changes to the Feedback Duck SDK.
 
+## 3.3.1 - Unreleased
+
+### Fixed
+
+- Android: Google Play pre-launch report robots no longer send empty feedback reports. On a Firebase Test Lab device (`Settings.System` `firebase.test.lab` is `"true"`), the SDK turns the bubble and shake off, ignores `setBubbleEnabled` and `setShakeEnabled`, ignores `present()`, and never starts a screen recording. Before, the robot crawler long-pressed the bubble on each new Play upload and sent a 2-second video-only report. FeedbackDuck/sdk#31.
+- The Flutter and React Native wrappers include the fixed Android sources.
+
 ## 3.3.0 - 2026-12-10
 
 ### Added

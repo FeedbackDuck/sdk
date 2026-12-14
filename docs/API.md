@@ -70,6 +70,8 @@ with a valid endpoint to enable it again.
 `FeedbackDuckTrigger`: `off` (forced off, toggle has no effect, state reads `false`), `beta` (user toggle, default ON in beta builds, OFF otherwise), `on` (user toggle, default ON).
 Beta build: iOS `AppTransaction.shared` verified with `environment` `.sandbox` (TestFlight) or `.xcode`, or a `DEBUG` build. Android `ApplicationInfo.FLAG_DEBUGGABLE`. Error or unknown: not beta. The user choice, once set, always wins over the default.
 
+Test Lab devices (Android): Google Play pre-launch reports run on Firebase Test Lab, and the robot crawler taps any button it finds. When `Settings.System` `firebase.test.lab` is `"true"`, the SDK turns the bubble and shake off, ignores the setters, ignores `present()`, and never starts a screen recording. No report leaves a Test Lab device. iOS has no such robot.
+
 ### 2.1 Fields
 
 `FeedbackDuckFields` has `title`, `email`, `screenshot`, `markup`, `voice`, `video`, and `videoAudio`.
