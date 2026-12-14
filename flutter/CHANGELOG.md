@@ -2,7 +2,7 @@
 
 All notable changes to the `feedback_duck` Flutter plugin.
 
-## 3.3.1 - Unreleased
+## 3.3.1 - 2026-12-14
 
 ### Fixed
 
