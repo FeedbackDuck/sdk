@@ -2,6 +2,13 @@
 
 All notable changes to `@feedback-duck/react-native`.
 
+## 3.3.1 - 2026-12-14
+
+### Fixed
+
+- Vendored Android SDK 3.3.1: on a Firebase Test Lab device (Google Play pre-launch report), the bubble, shake, `present()`, and bubble screen recording stay off, so the robot crawler sends no empty reports. FeedbackDuck/sdk#31.
+- Aligned the native package versions to 3.3.1. Before, the 3.3.0 release left them at 3.2.2.
+
 ## 3.3.0 - 2026-12-10
 
 ### Added

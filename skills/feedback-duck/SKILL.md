@@ -52,12 +52,12 @@ Search the code for `import FeedbackDuck`, `FeedbackDuck.configure`, `.feedbackD
 
 Ask the user: "Do you already have a deployed Feedback Duck Worker? If yes, send the base Worker URL (https://<your-domain>) and the appId for this app."
 
-- **Yes:** check that the appId is in that Worker's `apps.json` (ask the user). Ask which Worker version runs there. SDK 3.2.1 needs Worker 4.0.0 or later with the R2 token. For an older Worker, do steps A5 to A7 on the user's Worker copy first. Then skip the rest of Part A and go to the part for this platform: B (iOS), C (Android), D (Flutter), or E (React Native / Expo).
+- **Yes:** check that the appId is in that Worker's `apps.json` (ask the user). Ask which Worker version runs there. SDK 3.3.0 needs Worker 4.0.0 or later with the R2 token. For an older Worker, do steps A5 to A7 on the user's Worker copy first. Then skip the rest of Part A and go to the part for this platform: B (iOS), C (Android), D (Flutter), or E (React Native / Expo).
 - **No:** do Part A first.
 
 ## Rules
 
-- **Do not pin versions from memory.** Find the latest SDK tag with `git ls-remote --tags https://github.com/FeedbackDuck/sdk`. Use that tag in place of `v3.2.1` (and the version without "v" in place of `3.2.1`) in the snippets below.
+- **Do not pin versions from memory.** Find the latest SDK tag with `git ls-remote --tags https://github.com/FeedbackDuck/sdk`. Use that tag in place of `v3.3.0` (and the version without "v" in place of `3.3.0`) in the snippets below.
 - **Never read or print secrets.** Do not open, print, or copy `.env`, `.dev.vars`, the `.pem` key file, or any token. Pipe the key file straight into `wrangler secret put`.
 - **Never commit secrets.** Do not commit `.env`, `.dev.vars`, or any `.pem` file.
 - **Keep the Worker fork private.** `apps.json` lists the user's repositories.
@@ -241,7 +241,7 @@ targets:
 Call `FeedbackDuck.configure` once at launch, for example in the `App` initializer. Add `.feedbackDuck()` to the root view. The modifier installs the floating bubble, the shake trigger, and the presenter.
 
 ```swift
-// SwiftPM: https://github.com/FeedbackDuck/sdk (v3.2.1)
+// SwiftPM: https://github.com/FeedbackDuck/sdk (v3.3.0)
 import FeedbackDuck
 
 let config = FeedbackDuckConfig(
@@ -269,7 +269,7 @@ FeedbackDuck.configure(config)
 ContentView().feedbackDuck()
 ```
 
-Optional: add a "Send feedback" row in Settings that calls `FeedbackDuck.present()`. If you set `fields.voice` to `.optional` on a private repo, add `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` to `Info.plist`. Screen video (`fields.video: .optional`) needs no Info.plist key. iOS shows its own consent alert on the first recording.
+Optional: add a "Send feedback" row in Settings that calls `FeedbackDuck.present()`. If you set `fields.voice` to `.optional` on a private repo, add `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` to `Info.plist`. Muted screen video (`fields.video: .optional`, `fields.videoAudio: false`) needs no Info.plist key; iOS shows its own consent alert on the first recording. If you enable `fields.videoAudio: true`, add `NSMicrophoneUsageDescription` to `Info.plist`.
 
 ## Part C: Android SDK
 
@@ -281,7 +281,7 @@ Use the latest tag from the Rules section:
 
 ```bash
 git submodule add https://github.com/FeedbackDuck/sdk feedback-duck-sdk
-git -C feedback-duck-sdk checkout v3.2.1
+git -C feedback-duck-sdk checkout v3.3.0
 ```
 
 CI checkouts must fetch submodules (for GitHub Actions: `submodules: recursive` in `actions/checkout`).
@@ -294,7 +294,7 @@ includeBuild("feedback-duck-sdk/android")
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.eslamx.feedbackduck:sdk:3.2.1")
+    implementation("com.eslamx.feedbackduck:sdk:3.3.0")
 }
 ```
 
@@ -304,7 +304,7 @@ Call `FeedbackDuck.configure` in `Application.onCreate`. If the app has no `Appl
 
 ```kotlin
 // settings.gradle.kts: includeBuild("feedback-duck-sdk/android")
-// dependency: implementation("com.eslamx.feedbackduck:sdk:3.2.1")
+// dependency: implementation("com.eslamx.feedbackduck:sdk:3.3.0")
 val config = FeedbackDuckConfig(
   appId = "my-app-android",
   appName = "My App",
@@ -336,7 +336,7 @@ FeedbackDuckHost { AppContent() }
 
 Call `enableEdgeToEdge()` in the host Activity `onCreate` before `setContent`. The floating bubble needs it to track the keyboard.
 
-Optional: add a "Send feedback" row in Settings that calls `FeedbackDuck.present(context)`. If you set `fields.voice` to `FeedbackDuckVoiceMode.Optional` on a private repo, declare `android.permission.RECORD_AUDIO` in `AndroidManifest.xml`. Screen video (`FeedbackDuckVideoMode.Optional`) needs no permission and no MediaProjection.
+Optional: add a "Send feedback" row in Settings that calls `FeedbackDuck.present(context)`. If you set `fields.voice` to `FeedbackDuckVoiceMode.Optional` on a private repo, declare `android.permission.RECORD_AUDIO` in `AndroidManifest.xml`. Muted screen video (`FeedbackDuckVideoMode.Optional`, `videoAudio = false`) needs no permission and no MediaProjection. If you enable `videoAudio = true`, declare `android.permission.RECORD_AUDIO` in `AndroidManifest.xml`.
 
 ## Part D: Flutter wrapper
 
@@ -353,7 +353,7 @@ dependencies:
     git:
       url: https://github.com/FeedbackDuck/sdk
       path: flutter
-      ref: v3.2.1
+      ref: v3.3.0
 ```
 
 Set the iOS deployment target to `17.0` in `ios/Runner.xcodeproj`. Set `minSdk = 26` in `android/app/build.gradle.kts`.
@@ -376,7 +376,7 @@ await FeedbackDuck.configure(
 await FeedbackDuck.present();
 ```
 
-Open the form from any button with `FeedbackDuck.present()`. If you set `fields.voice` to `optional` on a private repo, add `NSMicrophoneUsageDescription`, `NSSpeechRecognitionUsageDescription`, and `RECORD_AUDIO` as Part B and Part C describe.
+Open the form from any button with `FeedbackDuck.present()`. If you set `fields.voice` to `optional` on a private repo, add `NSMicrophoneUsageDescription`, `NSSpeechRecognitionUsageDescription`, and `RECORD_AUDIO` as Part B and Part C describe. If you enable `fields.videoAudio: true` without voice notes, add `NSMicrophoneUsageDescription` and `RECORD_AUDIO`.
 
 ## Part E: React Native / Expo wrapper
 
@@ -385,7 +385,7 @@ Requirements: Expo SDK 58 or later, React Native 0.88 or later, Node 22.13 or la
 ### E1. Install the tarball and the config plugin
 
 ```bash
-npx expo install https://github.com/FeedbackDuck/sdk/releases/download/v3.2.1/feedback-duck-react-native-3.2.1.tgz
+npx expo install https://github.com/FeedbackDuck/sdk/releases/download/v3.3.0/feedback-duck-react-native-3.3.0.tgz
 ```
 
 Add the config plugin to `app.json`:
@@ -418,11 +418,11 @@ FeedbackDuck.configure({
 FeedbackDuck.present();
 ```
 
-Read live state with `useFeedbackDuckState()`. Set `"voice": true` in the plugin options only when the app turns on voice notes.
+Read live state with `useFeedbackDuckState()`. Set `"voice": true` in the plugin options when the app turns on voice notes, or `"videoAudio": true` when it turns on microphone audio inside screen video.
 
 ### SDK options
 
-The config uses grouped options: `fields`, `types`, `sounds`, `strings`, and `publicRepo`. There are no flat flags. `fields.voice` and `fields.video` stay `off` unless the user asks for them. Read every string key in https://github.com/FeedbackDuck/sdk/blob/v3.2.1/docs/API.md.
+The config uses grouped options: `fields`, `types`, `sounds`, `strings`, and `publicRepo`. There are no flat flags. `fields.voice` and `fields.video` stay `off` and `fields.videoAudio` stays `false` unless the user asks for them. Read every string key in https://github.com/FeedbackDuck/sdk/blob/v3.3.0/docs/API.md.
 
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -479,8 +479,8 @@ Use one host path only. Add the SwiftUI modifier .feedbackDuck() or the Compose 
 Tell the user to do these steps. You cannot do them.
 
 - When `fields.screenshot` is not `off` (the default is `optional`), add **Photos** (optional, user-initiated) to the App Store privacy form and to the Google Play Data safety form.
-- When `fields.voice` is `optional` (the default is `off`) on a private repo, add Apple **Audio Data** and Google Play **Voice or sound recordings** (optional, user-initiated, app functionality, not linked, no tracking). On-device transcription alone adds no store privacy label.
-- When `fields.video` is `optional` (the default is `off`) on a private repo, add Apple **Photos or Videos** and Google Play **Videos** (optional, user-initiated, app functionality, not linked, no tracking).
+- When `fields.voice` is `optional` (the default is `off`) or `fields.videoAudio` is `true` (the default is `false`) on a private repo, add Apple **Audio Data** and Google Play **Voice or sound recordings** (optional, user-initiated, app functionality, not linked, no tracking). On-device transcription alone adds no store privacy label.
+- When `fields.video` is `optional` (the default is `off`) on a private repo, add Apple **Photos or Videos** and Google Play **Videos** (optional, user-initiated, app functionality, not linked, no tracking). Muted screen video (`fields.videoAudio: false`) needs no Audio Data declaration.
 - State on the app privacy page that Feedback Duck stores attached screenshots, voice notes, and screen videos in Cloudflare R2 for 90 days (private repos only, when the user chooses to attach them).
 
 ## Fallback links

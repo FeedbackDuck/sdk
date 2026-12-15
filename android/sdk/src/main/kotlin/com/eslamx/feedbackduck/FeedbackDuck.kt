@@ -230,6 +230,8 @@ object FeedbackDuck {
         val sendExecutor: FeedbackSendExecutor,
         val appContext: Context,
         val hostDeclaresRecordAudio: Boolean,
+        /** Firebase Test Lab (Play pre-launch report). Every entry point stays off. */
+        val isTestLabDevice: Boolean,
     ) {
         var launchJob: Job? = null
 
@@ -263,6 +265,10 @@ object FeedbackDuck {
         val appContext = context.applicationContext ?: context
         ensureActivityCallbacksRegistered(appContext as? Application)
         val isBetaBuild = (appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        val isTestLabDevice = isFirebaseTestLabDevice(appContext)
+        if (isTestLabDevice) {
+            Log.i(TAG, "Firebase Test Lab device: feedback entry points are off.")
+        }
         val prefs = FeedbackDuckPrefs.from(appContext)
         val draftStore = FeedbackDuckDraftStore(File(appContext.noBackupFilesDir, DRAFT_DIR_NAME))
         val client = FeedbackDuckClient(
@@ -311,6 +317,7 @@ object FeedbackDuck {
             sendExecutor = sendExecutor,
             appContext = appContext,
             hostDeclaresRecordAudio = appDeclaresRecordAudio(appContext),
+            isTestLabDevice = isTestLabDevice,
         )
 
         synchronized(lock) {
@@ -334,8 +341,10 @@ object FeedbackDuck {
         }
 
         _state.value = FeedbackDuckState(
-            bubbleEnabled = resolveTriggerEnabled(config.bubble, isBetaBuild, prefs.bubbleUserChoice()),
-            shakeEnabled = resolveTriggerEnabled(config.shake, isBetaBuild, prefs.shakeUserChoice()),
+            bubbleEnabled = !isTestLabDevice &&
+                resolveTriggerEnabled(config.bubble, isBetaBuild, prefs.bubbleUserChoice()),
+            shakeEnabled = !isTestLabDevice &&
+                resolveTriggerEnabled(config.shake, isBetaBuild, prefs.shakeUserChoice()),
             hasWaitingDraft = false,
             isPresented = false,
         )
@@ -434,6 +443,7 @@ object FeedbackDuck {
             }
             return
         }
+        if (currentRuntime.isTestLabDevice) return
         if (_state.value.isPresented || !isPresenting.compareAndSet(false, true)) return
         openSoundPending.set(trigger.playsOpenSound)
         val launchToken: Long
@@ -952,7 +962,7 @@ object FeedbackDuck {
     /** Persist and apply the user preference for the floating feedback button. */
     fun setBubbleEnabled(enabled: Boolean) {
         val currentRuntime = runtime ?: return
-        if (currentRuntime.config.bubble == FeedbackDuckTrigger.Off) {
+        if (currentRuntime.config.bubble == FeedbackDuckTrigger.Off || currentRuntime.isTestLabDevice) {
             _state.update { it.copy(bubbleEnabled = false) }
             return
         }
@@ -963,7 +973,7 @@ object FeedbackDuck {
     /** Persist and apply the user preference for shake-to-feedback. */
     fun setShakeEnabled(enabled: Boolean) {
         val currentRuntime = runtime ?: return
-        if (currentRuntime.config.shake == FeedbackDuckTrigger.Off) {
+        if (currentRuntime.config.shake == FeedbackDuckTrigger.Off || currentRuntime.isTestLabDevice) {
             _state.update { it.copy(shakeEnabled = false) }
             return
         }
@@ -1123,6 +1133,7 @@ object FeedbackDuck {
     internal fun startScreenRecordingFromBubble(context: Context): Boolean {
         if (_state.value.isPresented) return false
         val currentRuntime = synchronized(lock) { runtime } ?: return false
+        if (currentRuntime.isTestLabDevice) return false
         val model = obtainFormModel() ?: return false
         if (!model.uiState.value.canRecordScreen) return false
         val wantsAudio = ScreenVideoEntryRules.wantsMicAudio(
