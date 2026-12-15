@@ -209,4 +209,18 @@ struct VideoRulesTests {
         let untouched = try VideoTests.makeClip(sizeBytes: 1000)
         #expect(await preparer.prepare(untouched) == .ready(untouched))
     }
+
+    @Test("The abandoned-clip sweep keeps clips younger than 60 s, the same as Android")
+    func sweepKeepsFreshClips() throws {
+        let fresh = try VideoTests.makeClip()
+        let old = try VideoTests.makeClip()
+        defer { FeedbackDuckVideoFiles.removeIfTemporary(fresh.fileURL) }
+        let oldDate = Date().addingTimeInterval(-(FeedbackDuckVideoFiles.abandonedAge + 60))
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: old.fileURL.path)
+
+        FeedbackDuckVideoFiles.removeAbandonedTemporaryClips()
+
+        #expect(FileManager.default.fileExists(atPath: fresh.fileURL.path))
+        #expect(!FileManager.default.fileExists(atPath: old.fileURL.path))
+    }
 }

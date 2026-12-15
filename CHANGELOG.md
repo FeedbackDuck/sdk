@@ -2,6 +2,13 @@
 
 All notable changes to the Feedback Duck SDK.
 
+## Unreleased
+
+### Fixed
+
+- iOS: a new video session no longer deletes a temp clip that is younger than 60 seconds. Before, it deleted every clip in the cache folder, so a reconfigure or a new recording could delete a clip that a form or an upload still used. The rule now matches Android. FeedbackDuck/sdk#30.
+- CI: the iOS tests and the iOS Maestro smoke flows no longer fail at random on slow macOS runners. FeedbackDuck/sdk#30.
+
 ## 3.3.1 - 2026-12-14
 
 ### Fixed

@@ -198,16 +198,23 @@ enum FeedbackDuckVideoFiles {
             .appendingPathExtension("mp4")
     }
 
+    /// A clip older than this is abandoned. The same value as Android `ABANDONED_TEMP_MS`.
+    static let abandonedAge: TimeInterval = 60
+
     /// Removes clips a crash or a kill left behind. Never touches the draft folder.
-    static func removeAbandonedTemporaryClips(fileManager: FileManager = .default) {
+    /// A clip younger than `abandonedAge` stays, because a live form or upload can own it.
+    static func removeAbandonedTemporaryClips(now: Date = Date(), fileManager: FileManager = .default) {
         let directory = temporaryDirectory(fileManager: fileManager)
         guard let contents = try? fileManager.contentsOfDirectory(
             at: directory,
-            includingPropertiesForKeys: nil
+            includingPropertiesForKeys: [.contentModificationDateKey]
         ) else {
             return
         }
+        let cutoff = now.addingTimeInterval(-abandonedAge)
         for url in contents where url.pathExtension.lowercased() == "mp4" {
+            let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            guard let modified, modified < cutoff else { continue }
             try? fileManager.removeItem(at: url)
         }
     }

@@ -117,7 +117,8 @@ struct VideoFormModelTests {
 
         #expect(model.resultKind == .delivered)
         let requests = transport.requests
-        #expect(requests.count == 3)
+        // `#require` stops here, so a short list fails the test and does not crash the run.
+        try #require(requests.count == 3)
         let uploadsJSON = try TestSupport.json(requests[0].body)
         let files = try #require(uploadsJSON["files"] as? [[String: Any]])
         #expect(files.first?["kind"] as? String == "video")

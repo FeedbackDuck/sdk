@@ -2,6 +2,12 @@
 
 All notable changes to the `feedback_duck` Flutter plugin.
 
+## Unreleased
+
+### Fixed
+
+- iOS: the wrapper includes the iOS fix that keeps temp video clips younger than 60 seconds. FeedbackDuck/sdk#30.
+
 ## 3.3.1 - 2026-12-14
 
 ### Fixed
