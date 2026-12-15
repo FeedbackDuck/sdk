@@ -1,6 +1,6 @@
 ---
 name: feedback-duck
-description: Add Feedback Duck in-app feedback to an iOS (SwiftUI), Android (Jetpack Compose), Flutter, or React Native / Expo app. Each user report becomes a GitHub issue through a self-hosted Cloudflare Worker. Use this skill when the user asks to add in-app feedback, bug reports, a feedback button, shake to report, or Feedback Duck to a mobile app, or to self-host the Feedback Duck Worker.
+description: Add Feedback Duck in-app feedback to an iOS (SwiftUI), Android (Jetpack Compose), Flutter, or React Native / Expo app. A self-hosted Cloudflare Worker stores reports in D1 with a built-in triage Dashboard and fans out to GitHub, Linear, Jira Cloud, GitLab, and HMAC webhooks. Use this skill when the user asks to add in-app feedback, bug reports, a feedback button, shake to report, or Feedback Duck to a mobile app, or to self-host the Feedback Duck Worker.
 license: MIT
 metadata:
   homepage: https://feedbackduck.eslamx.com/
