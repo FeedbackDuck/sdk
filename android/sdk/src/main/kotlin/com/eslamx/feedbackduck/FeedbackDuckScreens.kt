@@ -540,6 +540,17 @@ private fun FeedbackFormScreen(
             }
 
             val videoClip = uiState.videoClip
+            if (videoClip == null) {
+                VideoNoticeLabel(
+                    notice = uiState.videoNotice,
+                    testTagPrefix = "feedback.video",
+                    theme = theme,
+                    palette = palette,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                )
+            }
             if (videoClip != null) {
                 VideoNoteCard(
                     clip = videoClip,
@@ -1311,18 +1322,12 @@ private fun VideoNoteCard(
             )
         }
 
-        noticeText(notice)?.let { text ->
-            BasicText(
-                text = text,
-                style = TextStyle(
-                    fontFamily = theme.bodyFont,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                    color = palette.muted,
-                ),
-                modifier = Modifier.testTag("$testTagPrefix.notice"),
-            )
-        }
+        VideoNoticeLabel(
+            notice = notice,
+            testTagPrefix = testTagPrefix,
+            theme = theme,
+            palette = palette,
+        )
 
         if (errorText != null) {
             BasicText(
@@ -1336,6 +1341,28 @@ private fun VideoNoteCard(
                 modifier = Modifier.testTag("$testTagPrefix.error"),
             )
         }
+    }
+}
+
+@Composable
+private fun VideoNoticeLabel(
+    notice: ScreenVideoNotice?,
+    testTagPrefix: String,
+    theme: FeedbackDuckTheme,
+    palette: FeedbackDuckPalette,
+    modifier: Modifier = Modifier,
+) {
+    noticeText(notice)?.let { text ->
+        BasicText(
+            text = text,
+            style = TextStyle(
+                fontFamily = theme.bodyFont,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                color = palette.muted,
+            ),
+            modifier = modifier.testTag("$testTagPrefix.notice"),
+        )
     }
 }
 
