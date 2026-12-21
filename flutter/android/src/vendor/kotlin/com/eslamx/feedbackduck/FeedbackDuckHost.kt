@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -32,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -219,7 +219,12 @@ private fun FeedbackBubbleOverlay(
     val edgeMarginPx = with(density) { 12.dp.toPx() }
     val bottomInsetPx = with(density) { config.bubbleBottomInset.toPx() }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    // BubbleSnapMath and detectDragGestures use physical left-to-right pixels.
+    // Anchor at AbsoluteAlignment.TopLeft with absoluteOffset so RTL does not mirror or invert drags.
+    BoxWithConstraints(
+        contentAlignment = AbsoluteAlignment.TopLeft,
+        modifier = Modifier.fillMaxSize(),
+    ) {
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
         val bounds = BubbleSnapBounds(
@@ -272,7 +277,7 @@ private fun FeedbackBubbleOverlay(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .offset { IntOffset(displayX.roundToInt(), displayY.roundToInt()) }
+                .absoluteOffset { IntOffset(displayX.roundToInt(), displayY.roundToInt()) }
                 .size(bubbleSizeDp)
                 .onGloballyPositioned { coordinates ->
                     val rect = coordinates.boundsInRoot()
