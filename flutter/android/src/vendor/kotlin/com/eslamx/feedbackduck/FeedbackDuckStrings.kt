@@ -82,6 +82,7 @@ internal class FeedbackDuckStrings(
             "feedback.form.video.notice.short" to R.string.feedback_form_video_notice_short,
             "feedback.form.video.notice.failed" to R.string.feedback_form_video_notice_failed,
             "feedback.form.video.notice.large" to R.string.feedback_form_video_notice_large,
+            "feedback.form.video.notice.needs_text" to R.string.feedback_form_video_notice_needs_text,
             "feedback.video.mic_muted_notice" to R.string.feedback_form_video_notice_mic_muted,
             "feedback.form.error.video_invalid" to R.string.feedback_form_error_video_invalid,
             "feedback.video.stop" to R.string.feedback_video_stop,

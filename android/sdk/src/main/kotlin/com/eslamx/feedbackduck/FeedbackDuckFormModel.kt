@@ -117,12 +117,27 @@ internal data class FeedbackDuckUiState(
     val preview: FeedbackDuckPreviewUi? = null,
     val result: FeedbackDuckResult? = null,
 ) {
+    /** A very short screen video says too little alone (FeedbackDuck/sdk#43). */
+    val videoNeedsText: Boolean
+        get() = !isPublicRepo &&
+            videoClip != null &&
+            videoClip.durationMs < ScreenVideoRules.MIN_ALONE_DURATION_MS &&
+            !VoiceSendRules.hasUsableContent(message, voiceAttached = voiceNote != null)
+
+    /** The one note to show for the video. A clip that is too large comes first, because text does not fix it. */
+    val visibleVideoNotice: ScreenVideoNotice?
+        get() = if (videoNeedsText && videoNotice != ScreenVideoNotice.TooLarge) {
+            ScreenVideoNotice.NeedsText
+        } else {
+            videoNotice
+        }
+
     val canPreview: Boolean
         get() {
             if (isRecordingScreen || isFinalizingScreenVideo) return false
             val hasVoice = !isPublicRepo && voiceNote != null
             val hasVideo = !isPublicRepo && videoClip != null
-            if (!VoiceSendRules.hasUsableContent(message, hasVoice, hasVideo)) return false
+            if (!VoiceSendRules.hasUsableContent(message, hasVoice, hasVideo) || videoNeedsText) return false
             if (hasVideo && videoClip!!.sizeBytes > ScreenVideoRules.MAX_FILE_BYTES) return false
             if (fields.title == FeedbackDuckFieldMode.Required && title.trimFeedbackEdges().isEmpty()) {
                 return false
@@ -1164,6 +1179,7 @@ internal class FeedbackDuckFormModel(
         val current = _uiState.value
         if (current.screen != FeedbackDuckScreen.Form) return@launch
         if (current.isRecordingVoice) stopVoiceRecording()
+        if (_uiState.value.videoNeedsText) return@launch
         val diagnostics = diagnosticsProvider()
 
         var screenshotBytes: ByteArray? = null
@@ -1331,6 +1347,9 @@ internal class FeedbackDuckFormModel(
         _uiState.update { state ->
             if (state.isSending) {
                 state
+            } else if (state.videoNeedsText) {
+                // The text or the voice note went away after Preview opened. Go back and show why.
+                state.copy(screen = FeedbackDuckScreen.Form, preview = null)
             } else {
                 accepted = true
                 localSending = true

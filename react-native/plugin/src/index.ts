@@ -41,4 +41,4 @@ const withFeedbackDuck: ConfigPlugin<FeedbackDuckPluginProps | undefined> = (
   return nextConfig;
 };
 
-export default createRunOncePlugin(withFeedbackDuck, '@feedback-duck/react-native', '3.3.1');
+export default createRunOncePlugin(withFeedbackDuck, '@feedback-duck/react-native', '3.3.2');

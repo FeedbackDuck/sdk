@@ -542,7 +542,7 @@ private fun FeedbackFormScreen(
             val videoClip = uiState.videoClip
             if (videoClip == null) {
                 VideoNoticeLabel(
-                    notice = uiState.videoNotice,
+                    notice = uiState.visibleVideoNotice,
                     testTagPrefix = "feedback.video",
                     theme = theme,
                     palette = palette,
@@ -555,7 +555,7 @@ private fun FeedbackFormScreen(
                 VideoNoteCard(
                     clip = videoClip,
                     thumbnail = uiState.videoThumbnail,
-                    notice = uiState.videoNotice,
+                    notice = uiState.visibleVideoNotice,
                     trimAvailable = uiState.videoTrimAvailable,
                     errorText = fieldErrorMessage(uiState.videoError),
                     isBusy = uiState.isSending,
@@ -1372,6 +1372,7 @@ private fun noticeText(notice: ScreenVideoNotice?): String? = when (notice) {
     ScreenVideoNotice.CaptureFailed -> stringResource(R.string.feedback_form_video_notice_failed)
     ScreenVideoNotice.TooLarge -> stringResource(R.string.feedback_form_video_notice_large)
     ScreenVideoNotice.MicMutedFallback -> stringResource(R.string.feedback_form_video_notice_mic_muted)
+    ScreenVideoNotice.NeedsText -> stringResource(R.string.feedback_form_video_notice_needs_text)
     null -> null
 }
 

@@ -81,6 +81,7 @@ Test Lab devices (Android): Google Play pre-launch reports run on Firebase Test 
 `videoAudio` is a `Bool` / `Boolean` that defaults to `false`.
 The defaults are `optional`, `markup: true`, `voice: off`, `video: off`, and `videoAudio: false`.
 `message` is required unless a voice note or a screen video is attached.
+Android form rule: a screen video shorter than 5 seconds needs a message or a voice note. The form keeps Preview off and shows `feedback.form.video.notice.needs_text`. Store test robots send such clips. The wire contract does not change.
 
 - `off` hides the field and omits its value from the report.
 - `optional` shows the field and allows an empty value.
@@ -578,7 +579,7 @@ rules, keys, and limits.
   and `feedback.video.note_audio` when the clip contains an audio track.
 
 ### 12.3 Report rules
-- A report with a video may have an empty message on a private repo.
+- A report with a video may have an empty message on a private repo. On Android the video must then be 5 seconds or longer.
 - The Worker builds the issue title. When the message is empty it uses
   `<Type>: Screen video (0:24)`. When a voice note and a video both exist and
   the message is empty, the voice-note title wins.

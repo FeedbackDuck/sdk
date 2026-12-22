@@ -45,6 +45,7 @@ internal enum class ScreenVideoNotice {
     CaptureFailed,
     TooLarge,
     MicMutedFallback,
+    NeedsText,
 }
 
 /** One finished clip before it becomes a [VideoClip]. */
@@ -109,6 +110,9 @@ internal object ScreenVideoRules {
     const val TARGET_BITRATE_BPS = 1_000_000
     const val REDUCED_BITRATE_BPS = 700_000
     const val MIN_DURATION_MS = 1_000L
+
+    /** A shorter clip needs a text or a voice note. Store test robots send 2 to 3 second clips alone. */
+    const val MIN_ALONE_DURATION_MS = 5_000L
     const val ELAPSED_TICK_MS = 200L
     const val MAX_CONSECUTIVE_FRAME_ERRORS = 3
     const val TRIM_WINDOW_MS = 20_000L
