@@ -173,7 +173,7 @@ class FeedbackDuckVideoNoticeUiTest {
         assertTrue(model.beginScreenRecording())
         assertNull(model.uiState.value.videoNotice)
 
-        session.finish(clipFile(bytes = 64), durationMs = 3_000L, sizeBytes = 64L, reason = ScreenVideoStopReason.User)
+        session.finish(clipFile(bytes = 64), durationMs = 6_000L, sizeBytes = 64L, reason = ScreenVideoStopReason.User)
         composeRule.waitForIdle()
 
         assertEquals(null, model.uiState.value.videoNotice)

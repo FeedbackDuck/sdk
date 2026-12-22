@@ -2,10 +2,12 @@
 
 All notable changes to `@feedback-duck/react-native`.
 
-## Unreleased
+## 3.3.2 - 2026-12-22
 
 ### Fixed
 
+- Vendored Android SDK 3.3.2: a screen video shorter than 5 seconds needs a few words or a voice note, so store test robots cannot send empty reports. FeedbackDuck/sdk#43.
+- Vendored Android SDK 3.3.2: the floating bubble follows the finger in right-to-left languages. FeedbackDuck/sdk#41.
 - iOS: the wrapper includes the iOS fix that keeps temp video clips younger than 60 seconds. FeedbackDuck/sdk#30.
 
 ## 3.3.1 - 2026-12-14
