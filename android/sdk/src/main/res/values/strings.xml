@@ -93,7 +93,7 @@
     <string name="feedback_form_video_notice_short">That clip was too short. Record at least one second.</string>
     <string name="feedback_form_video_notice_failed">The screen could not be recorded. Try again.</string>
     <string name="feedback_form_video_notice_large">The video is too large to send. Trim it to the last 20 seconds.</string>
-    <string name="feedback_form_video_notice_needs_text">This video is very short. Write a few words to send it.</string>
+    <string name="feedback_form_video_notice_needs_text">This video is very short. To send it, write what happened.</string>
     <string name="feedback_form_video_notice_mic_muted">Microphone access is off. Recorded without sound.</string>
     <string name="feedback_form_error_video_invalid">Remove the video and try again.</string>
     <string name="feedback_video_stop">Stop</string>

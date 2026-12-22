@@ -1347,6 +1347,9 @@ internal class FeedbackDuckFormModel(
         _uiState.update { state ->
             if (state.isSending) {
                 state
+            } else if (state.videoNeedsText) {
+                // The text or the voice note went away after Preview opened. Go back and show why.
+                state.copy(screen = FeedbackDuckScreen.Form, preview = null)
             } else {
                 accepted = true
                 localSending = true

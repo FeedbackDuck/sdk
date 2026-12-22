@@ -3,6 +3,8 @@ package com.eslamx.feedbackduck
 import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -156,6 +158,28 @@ class FeedbackDuckVideoNoticeUiTest {
         composeRule.onNodeWithTag("feedback.video.row").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("feedback.video.notice").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(largeText).assertExists()
+    }
+
+    @Test
+    fun aVeryShortVideoShowsWhyPreviewIsOffUntilTheMessageHasText() {
+        val session = FakeScreenVideoSession()
+        val (model, _) = createModel(session)
+        setFormContent(model)
+
+        assertTrue(model.beginScreenRecording())
+        session.finish(clipFile(), durationMs = 2_000L, sizeBytes = 64L, reason = ScreenVideoStopReason.User)
+        model.onTitleChanged("Only a title")
+        model.onMessageChanged("   ")
+        composeRule.waitForIdle()
+
+        val needsText = context.getString(R.string.feedback_form_video_notice_needs_text)
+        composeRule.onNodeWithText(needsText).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("feedback.form.preview").assertIsNotEnabled()
+
+        model.onMessageChanged("The list jumps")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(needsText).assertDoesNotExist()
+        composeRule.onNodeWithTag("feedback.form.preview").assertIsEnabled()
     }
 
     @Test

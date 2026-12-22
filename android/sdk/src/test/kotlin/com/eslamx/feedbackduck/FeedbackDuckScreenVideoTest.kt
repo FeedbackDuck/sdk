@@ -201,6 +201,31 @@ class FeedbackDuckScreenVideoTest {
     }
 
     @Test
+    fun aVeryShortVideoIsNotSentWhenTheTextGoesAwayAfterPreview() = runBlocking {
+        var requests = 0
+        val worker = FakeWorker()
+        val (model, _, session) = newModel(
+            handler = { request ->
+                requests += 1
+                worker.execute(request)
+            },
+        )
+        assertTrue(model.beginScreenRecording())
+        session!!.finish(clipFile(), durationMs = 2_000L, sizeBytes = 32L, reason = ScreenVideoStopReason.User)
+        model.onMessageChanged("The list jumps")
+        model.onPreviewTapped().join()
+
+        model.onMessageChanged("")
+        model.onSendTapped().join()
+
+        val state = model.uiState.value
+        assertEquals(FeedbackDuckScreen.Form, state.screen)
+        assertFalse(state.isSending)
+        assertNotNull(state.videoClip)
+        assertEquals(0, requests)
+    }
+
+    @Test
     fun aVideoOfFiveSecondsCanGoAlone() {
         val (model, _, session) = newModel()
         assertTrue(model.beginScreenRecording())
