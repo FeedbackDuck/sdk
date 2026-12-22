@@ -97,13 +97,13 @@ class FeedbackDuckScreenVideoTest {
 
         model.stopScreenRecording(ScreenVideoStopReason.User)
         assertEquals(listOf(ScreenVideoStopReason.User), session.stopReasons)
-        session.finish(file, durationMs = 4_000L, sizeBytes = 64L, reason = ScreenVideoStopReason.User)
+        session.finish(file, durationMs = 6_000L, sizeBytes = 64L, reason = ScreenVideoStopReason.User)
 
         val state = model.uiState.value
         assertFalse(state.isRecordingScreen)
         assertEquals(file, state.videoClip!!.file)
-        assertEquals(4_000L, state.videoClip!!.durationMs)
-        assertEquals(4_000L, state.screenRecordingElapsedMs)
+        assertEquals(6_000L, state.videoClip!!.durationMs)
+        assertEquals(6_000L, state.screenRecordingElapsedMs)
         assertTrue(state.canPreview)
         assertNull(state.videoNotice)
     }
@@ -183,11 +183,73 @@ class FeedbackDuckScreenVideoTest {
     }
 
     @Test
+    fun aVeryShortVideoAloneNeedsAText() = runBlocking {
+        val (model, _, session) = newModel()
+        assertTrue(model.beginScreenRecording())
+        session!!.finish(clipFile(), durationMs = 4_999L, sizeBytes = 32L, reason = ScreenVideoStopReason.User)
+
+        assertFalse(model.uiState.value.canPreview)
+        assertEquals(ScreenVideoNotice.NeedsText, model.uiState.value.visibleVideoNotice)
+        model.onPreviewTapped().join()
+        assertEquals(FeedbackDuckScreen.Form, model.uiState.value.screen)
+
+        model.onMessageChanged("The list jumps")
+        assertTrue(model.uiState.value.canPreview)
+        assertNull(model.uiState.value.visibleVideoNotice)
+        model.onPreviewTapped().join()
+        assertEquals(FeedbackDuckScreen.Preview, model.uiState.value.screen)
+    }
+
+    @Test
+    fun aVeryShortVideoIsNotSentWhenTheTextGoesAwayAfterPreview() = runBlocking {
+        var requests = 0
+        val worker = FakeWorker()
+        val (model, _, session) = newModel(
+            handler = { request ->
+                requests += 1
+                worker.execute(request)
+            },
+        )
+        assertTrue(model.beginScreenRecording())
+        session!!.finish(clipFile(), durationMs = 2_000L, sizeBytes = 32L, reason = ScreenVideoStopReason.User)
+        model.onMessageChanged("The list jumps")
+        model.onPreviewTapped().join()
+
+        model.onMessageChanged("")
+        model.onSendTapped().join()
+
+        val state = model.uiState.value
+        assertEquals(FeedbackDuckScreen.Form, state.screen)
+        assertFalse(state.isSending)
+        assertNotNull(state.videoClip)
+        assertEquals(0, requests)
+    }
+
+    @Test
+    fun aVideoOfFiveSecondsCanGoAlone() {
+        val (model, _, session) = newModel()
+        assertTrue(model.beginScreenRecording())
+        session!!.finish(clipFile(), durationMs = 5_000L, sizeBytes = 32L, reason = ScreenVideoStopReason.User)
+
+        assertTrue(model.uiState.value.canPreview)
+        assertNull(model.uiState.value.visibleVideoNotice)
+    }
+
+    @Test
+    fun aVoiceNoteIsEnoughForAVeryShortVideo() {
+        val clip = VideoClip(file = clipFile(), durationMs = 2_000L, sizeBytes = 64L)
+        val voice = VoiceNote(byteArrayOf(1, 2, 3, 4), durationMs = 3_200, dictated = false)
+
+        assertTrue(FeedbackDuckUiState(videoClip = clip, voiceNote = voice).canPreview)
+        assertFalse(FeedbackDuckUiState(videoClip = clip).canPreview)
+    }
+
+    @Test
     fun anEmptyMessageIsAllowedWithAVideoAndTheVoiceNoteTitleStillWins() = runBlocking {
         val (model, _, session) = newModel()
         assertFalse(model.uiState.value.canPreview)
         assertTrue(model.beginScreenRecording())
-        session!!.finish(clipFile(), durationMs = 3_000L, sizeBytes = 32L, reason = ScreenVideoStopReason.User)
+        session!!.finish(clipFile(), durationMs = 6_000L, sizeBytes = 32L, reason = ScreenVideoStopReason.User)
 
         assertTrue(model.uiState.value.canPreview)
         model.onPreviewTapped().join()
@@ -197,7 +259,7 @@ class FeedbackDuckScreenVideoTest {
         assertEquals("", preview!!.message)
         assertNotNull(preview.videoClip)
         assertTrue(preview.hasVideo)
-        // The SDK never invents a wire title. The Worker builds `<Type>: Screen video (0:03)`.
+        // The SDK never invents a wire title. The Worker builds `<Type>: Screen video (0:06)`.
         assertNull(preview.title)
     }
 
@@ -399,7 +461,7 @@ class FeedbackDuckScreenVideoTest {
 
         session.finish(
             file = clipFile(),
-            durationMs = 4_000L,
+            durationMs = 6_000L,
             sizeBytes = 64L,
             reason = ScreenVideoStopReason.User,
             hasAudio = true,

@@ -540,11 +540,22 @@ private fun FeedbackFormScreen(
             }
 
             val videoClip = uiState.videoClip
+            if (videoClip == null) {
+                VideoNoticeLabel(
+                    notice = uiState.visibleVideoNotice,
+                    testTagPrefix = "feedback.video",
+                    theme = theme,
+                    palette = palette,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                )
+            }
             if (videoClip != null) {
                 VideoNoteCard(
                     clip = videoClip,
                     thumbnail = uiState.videoThumbnail,
-                    notice = uiState.videoNotice,
+                    notice = uiState.visibleVideoNotice,
                     trimAvailable = uiState.videoTrimAvailable,
                     errorText = fieldErrorMessage(uiState.videoError),
                     isBusy = uiState.isSending,
@@ -1311,18 +1322,12 @@ private fun VideoNoteCard(
             )
         }
 
-        noticeText(notice)?.let { text ->
-            BasicText(
-                text = text,
-                style = TextStyle(
-                    fontFamily = theme.bodyFont,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                    color = palette.muted,
-                ),
-                modifier = Modifier.testTag("$testTagPrefix.notice"),
-            )
-        }
+        VideoNoticeLabel(
+            notice = notice,
+            testTagPrefix = testTagPrefix,
+            theme = theme,
+            palette = palette,
+        )
 
         if (errorText != null) {
             BasicText(
@@ -1340,11 +1345,34 @@ private fun VideoNoteCard(
 }
 
 @Composable
+private fun VideoNoticeLabel(
+    notice: ScreenVideoNotice?,
+    testTagPrefix: String,
+    theme: FeedbackDuckTheme,
+    palette: FeedbackDuckPalette,
+    modifier: Modifier = Modifier,
+) {
+    noticeText(notice)?.let { text ->
+        BasicText(
+            text = text,
+            style = TextStyle(
+                fontFamily = theme.bodyFont,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                color = palette.muted,
+            ),
+            modifier = modifier.testTag("$testTagPrefix.notice"),
+        )
+    }
+}
+
+@Composable
 private fun noticeText(notice: ScreenVideoNotice?): String? = when (notice) {
     ScreenVideoNotice.TooShort -> stringResource(R.string.feedback_form_video_notice_short)
     ScreenVideoNotice.CaptureFailed -> stringResource(R.string.feedback_form_video_notice_failed)
     ScreenVideoNotice.TooLarge -> stringResource(R.string.feedback_form_video_notice_large)
     ScreenVideoNotice.MicMutedFallback -> stringResource(R.string.feedback_form_video_notice_mic_muted)
+    ScreenVideoNotice.NeedsText -> stringResource(R.string.feedback_form_video_notice_needs_text)
     null -> null
 }
 

@@ -7,8 +7,19 @@ appId: ${APP_ID}
     id: "feedback.bubble"
 - tapOn:
     id: "feedback.bubble"
-- assertVisible:
-    id: "feedback.form.close"
+# A slow CI simulator can stretch the tap into a 7 s press, and iOS does not count it as a tap.
+# Tap once more only when no form opened. FeedbackDuck/sdk#30.
+- runFlow:
+    when:
+      notVisible:
+        id: "feedback.form.close"
+    commands:
+      - tapOn:
+          id: "feedback.bubble"
+- extendedWaitUntil:
+    visible:
+      id: "feedback.form.close"
+    timeout: 15000
 - tapOn:
     id: "feedback.form.close"
 - assertVisible: "Open Send Feedback"

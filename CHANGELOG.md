@@ -2,6 +2,16 @@
 
 All notable changes to the Feedback Duck SDK.
 
+## 3.3.2 - 2026-12-22
+
+### Fixed
+
+- Android: a screen video shorter than 5 seconds now needs a few words or a voice note before it can go. The form shows a note under the video. A video of 5 seconds or more can still go alone. Google Play test robots sent 2 to 3 second videos without text after each upload, and the 3.3.1 Test Lab check did not stop them. New string key `feedback.form.video.notice.needs_text`. FeedbackDuck/sdk#43.
+- Android: dragging the floating feedback bubble in right-to-left (RTL) locales such as Arabic now follows the user's finger instead of moving in reverse, and resting and snapped edges align on the expected physical side. The Flutter and React Native wrappers include the fixed Android sources. FeedbackDuck/sdk#41.
+- Android: the form shows the notices for a recording that is too short or that failed, also when no clip exists. FeedbackDuck/sdk#20.
+- iOS: a new video session no longer deletes a temp clip that is younger than 60 seconds. Before, it deleted every clip in the cache folder, so a reconfigure or a new recording could delete a clip that a form or an upload still used. The rule now matches Android. FeedbackDuck/sdk#30.
+- CI: the iOS tests and the iOS Maestro smoke flows no longer fail at random on slow macOS runners. FeedbackDuck/sdk#30.
+
 ## 3.3.1 - 2026-12-14
 
 ### Fixed
