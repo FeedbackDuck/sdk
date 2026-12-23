@@ -52,7 +52,7 @@ Search the code for `import FeedbackDuck`, `FeedbackDuck.configure`, `.feedbackD
 
 Ask the user: "Do you already have a deployed Feedback Duck Worker? If yes, send the base Worker URL (https://<your-domain>) and the appId for this app."
 
-- **Yes:** check that the appId is in that Worker's `apps.json` (ask the user). Ask which Worker version runs there. SDK 3.3.2 needs Worker 4.0.0 or later with the R2 token. For an older Worker, do steps A5 to A7 on the user's Worker copy first. Then skip the rest of Part A and go to the part for this platform: B (iOS), C (Android), D (Flutter), or E (React Native / Expo).
+- **Yes:** check that the app exists in that Worker (ask the user to look in the Dashboard, or in `apps.json` before version 5). Ask which Worker version runs there. SDK 3.3.2 needs Worker 4.0.0 or later with the R2 token. For an older Worker, first upgrade the user's Worker copy: follow `UPGRADING.md` in the Worker repository, and do step A6 if the R2 token is missing. Then skip the rest of Part A and go to the part for this platform: B (iOS), C (Android), D (Flutter), or E (React Native / Expo).
 - **No:** do Part A first.
 
 ## Rules
@@ -185,7 +185,36 @@ bunx wrangler secret put R2_SECRET_ACCESS_KEY
 
 Wait for "done". Without the token, POST /v2/uploads returns 503 uploads_not_configured and SDK 3.2.0 cannot send media. Apps that pin hosts must also allow <account-id>.r2.cloudflarestorage.com, the signed upload host.
 
-### A7. Set secrets, verify, and deploy
+### A7. Create the D1 database
+
+The database keeps the reports, the apps, and the routing rules for the Dashboard.
+
+```bash
+bunx wrangler d1 create feedback-duck
+```
+
+Put the returned `database_id` into `wrangler.jsonc` under `d1_databases[0]`. The ID is not a secret. Then create the tables:
+
+```bash
+bun run db:migrate:remote
+```
+
+Import the apps of A4, and set the vault key:
+
+```bash
+bun run migrate:apps-json --remote
+openssl rand -base64 32 | bunx wrangler secret put ENCRYPTION_KEY
+```
+
+Tell the user: The command does not show the key, and Cloudflare never shows it again. If you want a backup, run openssl rand -base64 32 alone in your own terminal, save the result in your password manager, and paste it at the wrangler prompt. If you lose the key, enter the channel tokens again.
+
+STOP and ask the user: run this command in their own terminal and type a new Dashboard password at the prompt. Never ask for the password in the chat. Wait for "done".
+
+```bash
+bunx wrangler secret put DASHBOARD_PASSWORD
+```
+
+### A8. Set secrets, verify, and deploy
 
 STOP and ask the user: save the key file `.github-app.pkcs8.pem` in a password manager. Do not read the file yourself. Wait for "done".
 
@@ -199,7 +228,7 @@ bunx wrangler secret put GITHUB_APP_PRIVATE_KEY < .github-app.pkcs8.pem
 
 STOP and ask the user: confirm that the key is in the password manager. Then delete the key file with `rm .github-app.pkcs8.pem`.
 
-### A8. Smoke test
+### A9. Smoke test
 
 ```bash
 ENDPOINT=https://<your-domain>/v2/feedback APP_ID=<app-id> ./scripts/smoke.sh
@@ -207,7 +236,7 @@ ENDPOINT=https://<your-domain>/v2/feedback APP_ID=<app-id> ./scripts/smoke.sh
 
 Expect `status: 201` and `smoke passed`. A new issue appears in the target repository.
 
-### A9. Commit the Worker config
+### A10. Commit the Worker config
 
 Commit `wrangler.jsonc` and `apps.json` (with `git add -f apps.json`) to the private fork and push. Never commit the `.pem` file.
 
@@ -470,7 +499,7 @@ Use one host path only. Add the SwiftUI modifier .feedbackDuck() or the Compose 
 ## Verify
 
 1. Build the app. Use the project's own build or verify script if it has one.
-2. Run the Worker smoke test (step A8) against the endpoint.
+2. Run the Worker smoke test (step A9) against the endpoint.
 3. Run a debug build. Call `FeedbackDuck.present()` on iOS, Flutter, and React Native, `FeedbackDuck.present(context)` on Android, or tap the floating bubble. Send a test report.
 4. Confirm that the GitHub issue appears. Use `gh issue list --repo <owner>/<repo> --limit 3`, or ask the user to check.
 
